@@ -11,6 +11,7 @@ from sqlalchemy.orm import declarative_base
 from yuxi.storage.postgres.models_business import Base as BusinessBase
 from yuxi.storage.postgres.models_knowledge import Base as KnowledgeBase
 from yuxi.storage.postgres import models_content as _models_content  # noqa: F401
+from yuxi.storage.postgres import models_video as _models_video  # noqa: F401
 from yuxi.utils import logger
 from yuxi.utils.singleton import SingletonMeta
 

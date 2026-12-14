@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-COVER_SIZES = {"1080x1440", "1080x1080"}
+COVER_SIZES = {"1080x1440", "1080x1080", "1080x1920"}
 AI_MODES = {"text_to_image", "image_to_image", "multi_reference", "mask"}
 
 
@@ -118,7 +118,7 @@ class CoverComposeCreate(BaseModel):
     @classmethod
     def supported_size(cls, value: str) -> str:
         if value not in COVER_SIZES:
-            raise ValueError("仅支持 1080x1440 或 1080x1080")
+            raise ValueError("仅支持 1080x1440、1080x1080 或 1080x1920")
         return value
 
 
@@ -153,7 +153,7 @@ class CoverGenerateCreate(BaseModel):
     @classmethod
     def supported_size(cls, value: str) -> str:
         if value not in COVER_SIZES:
-            raise ValueError("仅支持 1080x1440 或 1080x1080")
+            raise ValueError("仅支持 1080x1440、1080x1080 或 1080x1920")
         return value
 
     @field_validator("source_asset_ids")

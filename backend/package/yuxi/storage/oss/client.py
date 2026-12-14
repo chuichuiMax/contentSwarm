@@ -127,6 +127,13 @@ class RoutedStorageClient:
     def get_presigned_url(self, bucket_name: str, object_name: str, days: int = 7) -> str:
         return self._backend(bucket_name).get_presigned_url(bucket_name, object_name, days)
 
+    def get_browser_presigned_url(self, bucket_name: str, object_name: str, days: int = 7) -> str:
+        backend = self._backend(bucket_name)
+        signer = getattr(backend, "get_browser_presigned_url", None)
+        if signer is None:
+            return backend.get_presigned_url(bucket_name, object_name, days)
+        return signer(bucket_name, object_name, days)
+
 
 class OssStorageClient:
     """与 MinIOClient 关键方法签名兼容的 OSS 适配层。"""

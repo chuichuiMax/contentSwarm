@@ -2403,6 +2403,21 @@ class ContentCover(Base):
         }
 
 
+COVER_KIND_IMAGE_TEXT = "image_text"
+COVER_KIND_VIDEO = "video"
+COVER_KIND_LABELS = {
+    COVER_KIND_IMAGE_TEXT: "图文",
+    COVER_KIND_VIDEO: "视频",
+}
+
+
+def normalize_cover_kind(value: str | None) -> str:
+    kind = str(value or "").strip().lower()
+    if kind in {COVER_KIND_VIDEO, "视频"}:
+        return COVER_KIND_VIDEO
+    return COVER_KIND_IMAGE_TEXT
+
+
 class AiCoverTemplate(Base):
     """管理员新增的 AI 封面模板。"""
 
@@ -2412,6 +2427,7 @@ class AiCoverTemplate(Base):
     name = Column(String(64), nullable=False)
     prompt = Column(Text, nullable=False)
     enabled = Column(Boolean, nullable=False, default=True, server_default="true")
+    cover_kind = Column(String(32), nullable=False, default=COVER_KIND_IMAGE_TEXT, server_default=COVER_KIND_IMAGE_TEXT)
     content_type_names = Column(JSON, nullable=False, default=list)
     file_name = Column(String(255), nullable=False, unique=True)
     media_type = Column(String(64), nullable=False)
@@ -2420,6 +2436,7 @@ class AiCoverTemplate(Base):
     created_at = Column(DateTime, default=utc_now_naive)
 
     def to_catalog_dict(self) -> dict[str, Any]:
+        kind = normalize_cover_kind(self.cover_kind)
         return {
             "variant": self.id,
             "slot_index": 0,
@@ -2430,6 +2447,8 @@ class AiCoverTemplate(Base):
             "selectable": True,
             "prompt_body": self.prompt,
             "is_smart_random": False,
+            "cover_kind": kind,
+            "cover_kind_label": COVER_KIND_LABELS[kind],
             "content_type_names": list(self.content_type_names or []),
             "created_at": format_utc_datetime(self.created_at),
             "file_name": self.file_name,
@@ -2446,6 +2465,7 @@ class AiCoverCatalogOverride(Base):
     variant = Column(String(32), primary_key=True)
     name = Column(String(64), nullable=False)
     prompt = Column(Text, nullable=False, default="")
+    cover_kind = Column(String(32), nullable=False, default=COVER_KIND_IMAGE_TEXT, server_default=COVER_KIND_IMAGE_TEXT)
     content_type_names = Column(JSON, nullable=False, default=list)
     file_name = Column(String(255), nullable=True)
     media_type = Column(String(64), nullable=True)

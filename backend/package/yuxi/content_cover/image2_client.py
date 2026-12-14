@@ -209,6 +209,7 @@ class Image2Client:
         legacy_sizes = {
             "1080x1080": "1024x1024",
             "1080x1440": "1104x1472",
+            "1080x1920": "1024x1536",
         }
         if size in legacy_sizes:
             return legacy_sizes[size]

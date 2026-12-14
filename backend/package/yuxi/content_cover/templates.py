@@ -3,6 +3,7 @@ from __future__ import annotations
 COVER_SIZES = {
     "1080x1440": {"width": 1080, "height": 1440, "label": "小红书 3:4"},
     "1080x1080": {"width": 1080, "height": 1080, "label": "方形 1:1"},
+    "1080x1920": {"width": 1080, "height": 1920, "label": "竖版视频 9:16"},
 }
 
 COVER_THEMES = {

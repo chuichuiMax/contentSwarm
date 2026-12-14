@@ -10,6 +10,7 @@ import PageHeader from '@/components/shared/PageHeader.vue'
 const loading = ref(false)
 const keywordInput = ref('')
 const keyword = ref('')
+const kindFilter = ref('all')
 const page = ref(1)
 const pageSize = ref(20)
 const covers = ref([])
@@ -22,12 +23,15 @@ const promptOf = (item) => item.prompt_body || item.description || ''
 const coverName = (item) =>
   item.variant === 'smart-random' ? item.label || item.title : item.title || item.label
 
+const kindLabel = (item) => item.cover_kind_label || (item.cover_kind === 'video' ? '视频' : '图文')
 const filteredCovers = computed(() => {
   const text = keyword.value.trim().toLowerCase()
-  if (!text) return covers.value
   return covers.value.filter((item) => {
+    const kind = item.cover_kind === 'video' ? 'video' : 'image_text'
+    if (kindFilter.value !== 'all' && kind !== kindFilter.value) return false
+    if (!text) return true
     const types = (item.content_type_names || []).join('；')
-    return [item.title, item.label, promptOf(item), types].some((value) =>
+    return [item.title, item.label, promptOf(item), types, kindLabel(item)].some((value) =>
       String(value || '').toLowerCase().includes(text)
     )
   })
@@ -86,6 +90,7 @@ const contentTypeOptions = ref([])
 const fileInput = ref(null)
 const form = reactive({
   enabled: true,
+  coverKind: 'image_text',
   name: '',
   prompt: '',
   contentTypeNames: [],
@@ -94,9 +99,11 @@ const form = reactive({
   previewObject: false
 })
 const modalTitle = computed(() => (editingId.value ? '编辑封面' : '新增封面'))
+const isVideoCover = computed(() => form.coverKind === 'video')
 
 const resetForm = () => {
   form.enabled = true
+  form.coverKind = 'image_text'
   if (form.previewObject && form.previewUrl) URL.revokeObjectURL(form.previewUrl)
   form.name = ''
   form.prompt = ''
@@ -130,6 +137,7 @@ const openEdit = async (item) => {
   resetForm()
   editingId.value = item.variant
   form.enabled = item.enabled !== false
+  form.coverKind = item.cover_kind === 'video' ? 'video' : 'image_text'
   form.name = coverName(item)
   form.prompt = promptOf(item)
   form.contentTypeNames = [...(item.content_type_names || [])]
@@ -168,7 +176,7 @@ const saveCover = async () => {
     message.warning('请输入封面提示词')
     return
   }
-  if (!form.contentTypeNames.length) {
+  if (!isVideoCover.value && !form.contentTypeNames.length) {
     message.warning('请选择内容类型')
     return
   }
@@ -179,6 +187,7 @@ const saveCover = async () => {
   const body = new FormData()
   body.append('name', form.name.trim())
   body.append('prompt', form.prompt.trim())
+  body.append('cover_kind', form.coverKind)
   if (editingId.value !== 'smart-random') body.append('enabled', String(form.enabled))
   form.contentTypeNames.forEach((name) => body.append('content_type_names', name))
   if (form.file) body.append('file', form.file, form.file.name)
@@ -259,7 +268,12 @@ watch(filteredCovers, (list) => {
         >
           <template #prefix><Search :size="14" /></template>
         </a-input>
-        <p class="cover-manage-note">内容生产选择「AI封面」时仅展示启用的模板。上传后使用本地照片文件名，相同文件名不能重复上传。</p>
+        <a-select v-model:value="kindFilter" class="kind-filter" :options="[
+          { value: 'all', label: '全部类型' },
+          { value: 'image_text', label: '图文' },
+          { value: 'video', label: '视频' }
+        ]" @change="page = 1" />
+        <p class="cover-manage-note">图文封面给内容生产用；视频封面给视频生产随机取用。相同文件名不能重复上传。</p>
         <a-button type="primary" class="lucide-icon-btn" @click="openCreate">
           <Plus :size="14" />
           新增封面
@@ -305,9 +319,12 @@ watch(filteredCovers, (list) => {
             />
           </template>
         </a-table-column>
-        <a-table-column title="关联内容类型" key="types" :width="240">
+        <a-table-column title="类型" key="cover_kind" :width="88">
+          <template #default="{ record }">{{ kindLabel(record) }}</template>
+        </a-table-column>
+        <a-table-column title="关联内容类型" key="types" :width="220">
           <template #default="{ record }">
-            <span class="type-text">{{ (record.content_type_names || []).join('；') }}</span>
+            <span class="type-text">{{ (record.content_type_names || []).join('；') || (record.cover_kind === 'video' ? '—' : '') }}</span>
           </template>
         </a-table-column>
         <a-table-column title="创建时间" key="created_at" :width="180">
@@ -346,13 +363,23 @@ watch(filteredCovers, (list) => {
       @cancel="closeCreate"
     >
       <a-form class="cover-form" :label-col="{ style: { width: '128px' } }" :wrapper-col="{ style: { flex: 1 } }">
+        <a-form-item label="类型" required>
+          <a-radio-group v-model:value="form.coverKind">
+            <a-radio value="image_text">图文</a-radio>
+            <a-radio value="video">视频</a-radio>
+          </a-radio-group>
+        </a-form-item>
         <a-form-item label="封面名称" required>
           <a-input v-model:value="form.name" placeholder="请输入封面名称" allow-clear />
         </a-form-item>
         <a-form-item label="封面提示词" required>
-          <a-textarea v-model:value="form.prompt" placeholder="请输入封面提示词" :rows="5" />
+          <a-textarea
+            v-model:value="form.prompt"
+            :placeholder="isVideoCover ? '请输入竖版视频封面提示词（9:16）' : '请输入封面提示词'"
+            :rows="5"
+          />
         </a-form-item>
-        <a-form-item label="关联内容类型" required>
+        <a-form-item v-if="!isVideoCover" label="关联内容类型" required>
           <a-select
             v-model:value="form.contentTypeNames"
             mode="multiple"
@@ -415,6 +442,11 @@ watch(filteredCovers, (list) => {
 
   .search-input {
     width: 280px;
+    flex: none;
+  }
+
+  .kind-filter {
+    width: 120px;
     flex: none;
   }
 

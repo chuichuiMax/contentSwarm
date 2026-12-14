@@ -107,20 +107,22 @@ async def ai_cover_prompts(
 
 @content_covers.get("/ai-cover-prompts/manage")
 async def ai_cover_prompts_manage(
+    cover_kind: str | None = Query(default=None),
     current_user: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
     del current_user
-    return await list_managed_covers(db)
+    return await list_managed_covers(db, cover_kind=cover_kind or None)
 
 
 @content_covers.post("/ai-cover-prompts/manage", status_code=status.HTTP_201_CREATED)
 async def create_ai_cover_prompt(
     name: str = Form(""),
     prompt: str = Form(""),
-    content_type_names: list[str] = Form(),
+    content_type_names: list[str] = Form(default=[]),
     file: UploadFile = File(...),
     enabled: bool = Form(True),
+    cover_kind: str = Form("image_text"),
     current_user: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -129,9 +131,10 @@ async def create_ai_cover_prompt(
         current_user,
         name=name,
         prompt=prompt,
-        content_type_names=content_type_names,
+        content_type_names=content_type_names or [],
         file=file,
         enabled=enabled,
+        cover_kind=cover_kind,
     )
 
 
@@ -140,9 +143,10 @@ async def update_ai_cover_prompt(
     cover_id: str,
     name: str = Form(""),
     prompt: str = Form(""),
-    content_type_names: list[str] = Form(),
+    content_type_names: list[str] = Form(default=[]),
     file: UploadFile | None = File(None),
     enabled: bool | None = Form(None),
+    cover_kind: str | None = Form(None),
     current_user: User = Depends(get_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -152,9 +156,10 @@ async def update_ai_cover_prompt(
         cover_id,
         name=name,
         prompt=prompt,
-        content_type_names=content_type_names,
+        content_type_names=content_type_names or [],
         file=file,
         enabled=enabled,
+        cover_kind=cover_kind,
     )
 
 

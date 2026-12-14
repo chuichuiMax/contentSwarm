@@ -1953,12 +1953,20 @@ async def create_cover_generate_job(db: AsyncSession, user: User, payload: Cover
             if template_replicate
             else None
         )
-    mode_guidance = {
-        "text_to_image": "生成高点击率的小红书封面底图，构图简洁、主体突出、层次清晰。",
-        "image_to_image": "保留原图主体身份与关键细节，优化构图、光影和小红书封面氛围，不要凭空替换主体。",
-        "multi_reference": "综合所有参考图；保留原图主体，借鉴模板的布局与视觉语言，但不要照搬其中的文字或品牌元素。",
-        "mask": "只优化蒙版指定区域，未指定区域保持原图结构与主体一致。",
-    }
+    if payload.size == "1080x1920":
+        mode_guidance = {
+            "text_to_image": "生成高点击率的竖版视频封面底图，构图简洁、主体突出、层次清晰。",
+            "image_to_image": "保留原图主体身份与关键细节，优化构图与光影，做成竖版视频封面氛围，不要凭空替换主体。",
+            "multi_reference": "综合所有参考图；保留原图主体，借鉴模板的布局与视觉语言，但不要照搬其中的文字或品牌元素。",
+            "mask": "只优化蒙版指定区域，未指定区域保持原图结构与主体一致。",
+        }
+    else:
+        mode_guidance = {
+            "text_to_image": "生成高点击率的小红书封面底图，构图简洁、主体突出、层次清晰。",
+            "image_to_image": "保留原图主体身份与关键细节，优化构图、光影和小红书封面氛围，不要凭空替换主体。",
+            "multi_reference": "综合所有参考图；保留原图主体，借鉴模板的布局与视觉语言，但不要照搬其中的文字或品牌元素。",
+            "mask": "只优化蒙版指定区域，未指定区域保持原图结构与主体一致。",
+        }
     if prompt_text:
         mode_guidance["image_to_image"] = (
             "以唯一参考图作为手写报价模板例图，继承其构图、拍摄角度、信息层级和真实手写质感；"
@@ -2011,6 +2019,8 @@ async def create_cover_generate_job(db: AsyncSession, user: User, payload: Cover
             ai_cover_uses_embedded_copy,
         )
 
+        size_label = "1080×1920" if payload.size == "1080x1920" else "1080×1440"
+        aspect_label = "竖版 9:16 视频" if payload.size == "1080x1920" else "小红书"
         watermark_clause = (
             f" {AI_COVER_PRESERVE_BRAND_WATERMARK} 封面文字不得遮挡原图品牌水印。{AI_COVER_NO_GHOSTING}"
         )
@@ -2019,7 +2029,7 @@ async def create_cover_generate_job(db: AsyncSession, user: User, payload: Cover
                 "以参考原图作为完整背景，只添加文字及必要的局部明暗调整；保留空间结构、家具、材质、"
                 "灯光、色彩、拍摄视角和画面比例，不重新生成室内场景。"
                 "严格按下方提示词中的字体风格、字形结构与文案逐字绘制，不得改写、遗漏、增加或改变顺序。"
-                "输出单张完整、不透明的 1080×1440 封面图；不得添加虚构 Logo、水印或额外装饰文字。"
+                f"输出单张完整、不透明的 {size_label} {aspect_label}封面图；不得添加虚构 Logo、水印或额外装饰文字。"
                 f"{watermark_clause}"
             )
         else:
@@ -2031,7 +2041,7 @@ async def create_cover_generate_job(db: AsyncSession, user: User, payload: Cover
             copy_clause = "\n".join(copy_lines)
             output_guidance = (
                 "以参考原图作为完整背景，只添加文字及必要的局部明暗调整；保留空间结构、家具、材质、"
-                "灯光、色彩、拍摄视角和画面比例，不重新生成室内场景。输出单张完整、不透明的 1080×1440 封面图。"
+                f"灯光、色彩、拍摄视角和画面比例，不重新生成室内场景。输出单张完整、不透明的 {size_label} {aspect_label}封面图。"
                 "画面中只允许出现以下文案，必须逐字准确、完整、清晰可读，不得改写、遗漏、增加或改变顺序：\n"
                 f"{copy_clause}\n"
                 "不得添加虚构 Logo、水印或额外装饰文字。"

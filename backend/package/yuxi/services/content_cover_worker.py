@@ -100,6 +100,36 @@ async def _set_job(job_id: str, **values: Any) -> ContentCoverJob | None:
         return job
 
 
+async def _sync_video_cover(
+    cover_job_id: str,
+    *,
+    status: str,
+    asset_ids: list[str] | None = None,
+    error_message: str | None = None,
+) -> None:
+    try:
+        async with pg_manager.get_async_session_context() as db:
+            cover_job = await ContentCoverRepository(db).get_job(cover_job_id)
+            if cover_job is None:
+                return
+            video_job_id = str((cover_job.request_json or {}).get("parameters", {}).get("video_job_id") or "").strip()
+            if not video_job_id:
+                return
+            from yuxi.video.service import apply_cover_job_result
+
+            await apply_cover_job_result(
+                db,
+                video_job_id=video_job_id,
+                cover_job_id=cover_job_id,
+                status=status,
+                asset_ids=asset_ids,
+                error_message=error_message,
+            )
+            await db.commit()
+    except Exception:
+        logger.exception("sync video cover result failed: %s", cover_job_id)
+
+
 async def _record_provider_task(job: ContentCoverJob, index: int, task_id: str) -> None:
     result_json = dict(job.result_json or {})
     provider_task_ids = list(result_json.get("provider_task_ids") or [])
@@ -1105,6 +1135,7 @@ async def process_content_cover_job(ctx: dict, job_id: str) -> None:
             raise CoverJobCancelled
         await _emit(job_id, "result", {"asset_ids": asset_ids})
         await _emit(job_id, "end", {"status": "succeeded", "progress": 100})
+        await _sync_video_cover(job_id, status="succeeded", asset_ids=asset_ids)
     except CoverJobCancelled:
         await _finish_cancelled(job_id)
     except (
@@ -1136,6 +1167,7 @@ async def process_content_cover_job(ctx: dict, job_id: str) -> None:
             return
         await _emit(job_id, "error", {"code": code, "message": str(exc), "retryable": retryable})
         await _emit(job_id, "end", {"status": "failed"})
+        await _sync_video_cover(job_id, status="failed", error_message=str(exc)[:500])
     except Exception as exc:
         logger.exception("Cover job failed: %s", job_id)
         updated = await _set_job(
@@ -1150,6 +1182,7 @@ async def process_content_cover_job(ctx: dict, job_id: str) -> None:
             return
         await _emit(job_id, "error", {"code": "COVER_WORKER_FAILED", "message": "封面任务执行失败"})
         await _emit(job_id, "end", {"status": "failed"})
+        await _sync_video_cover(job_id, status="failed", error_message=str(exc)[:500])
     finally:
         await clear_cancel_signal(job_id)
         await _notify_content_workflow(job_id)
