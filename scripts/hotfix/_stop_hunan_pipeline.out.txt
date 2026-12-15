@@ -1,0 +1,8 @@
+BEFORE: (none)
+AFTER: (none)
+playwright 未安装，housedetail 回退 urllib（易遇验证码）；请在 api-dev 执行: uv pip install playwright
+[32m12-14 18:32:23[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+playwright 未安装，housedetail 回退 urllib（易遇验证码）；请在 api-dev 执行: uv pip install playwright
+api-dev python (other): root                2440061             2439971             4                   02:22               ?                   00:00:52            /usr/local/bin/python3 /usr/local/bin/uvicorn server.main:app --host 0.0.0.0 --port 5050 --reload --reload-dir /app/server --reload-dir /app/package --reload-exclude **/__pycache__/** --reload-exclude **/*.pyc --reload-exclude **/.pytest_cache/** --reload-exclude **/.*
+root                2440962             2440061             0                   02:22               ?                   00:00:00            /usr/local/bin/python3 -c from multiprocessing.resource_tracker import main;main(9)
+root                2440963             2440061             6                   02:22               ?                   00:01:15            /usr/local/bin/python3 -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=10, pipe_handle=12) --multiprocessing-fork

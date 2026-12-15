@@ -1,0 +1,21 @@
+container_detail_json_count=16
+PUT backend/scripts/hunan_fang_loupan_pipeline.py
+PUT backend/package/yuxi/services/fang_erp_fuzzy_match.py
+{
+  "steps": [
+    "match-excel"
+  ],
+  "results": {
+    "match-excel": {
+      "linked": 219,
+      "fang_unmatched": 1555,
+      "erp_unmatched": 7095
+    }
+  }
+}
+
+[stderr]
+[32m12-15 15:06:59[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+host_xlsx_bytes=458765
+LOCAL=C:\Users\10533\Desktop\楼盘\楼盘管理-房天下ERP模糊关联-20261215-1505.xlsx
+match_stats={"linked": 219, "fang_unmatched": 1555, "erp_unmatched": 7095}

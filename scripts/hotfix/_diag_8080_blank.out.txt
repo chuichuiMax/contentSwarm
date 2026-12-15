@@ -1,0 +1,216 @@
+>>> docker ps --format '{{.Names}}	{{.Status}}	{{.Ports}}' | sort
+api-dev	Up 4 days (healthy)	0.0.0.0:5050->5050/tcp, [::]:5050->5050/tcp
+contentswarm-hycanvas-app-1	Up 5 days (healthy)	0.0.0.0:3000->3000/tcp, [::]:3000->3000/tcp, 0.0.0.0:8005->8005/tcp, [::]:8005->8005/tcp
+contentswarm-hycanvas-db-1	Up 2 months (healthy)	5432/tcp
+graph	Up 7 weeks (healthy)	0.0.0.0:7474->7474/tcp, [::]:7474->7474/tcp, 7473/tcp, 0.0.0.0:7687->7687/tcp, [::]:7687->7687/tcp
+milvus-etcd-dev	Up 7 weeks (healthy)	2379-2380/tcp
+milvus	Up 7 weeks (healthy)	0.0.0.0:9091->9091/tcp, [::]:9091->9091/tcp, 0.0.0.0:19530->19530/tcp, [::]:19530->19530/tcp
+minio	Up 2 months (healthy)	0.0.0.0:9000-9001->9000-9001/tcp, [::]:9000-9001->9000-9001/tcp
+postgres	Up 5 weeks (healthy)	0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+redis	Up 2 months (healthy)	0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+sandbox-provisioner	Up 2 months (healthy)	0.0.0.0:8002->8002/tcp, [::]:8002->8002/tcp
+web-dev	Up 5 days	0.0.0.0:5173->5173/tcp, [::]:5173->5173/tcp
+worker-dev	Up 16 seconds (health: starting)	
+
+
+>>> cd /srv/contentswarm && docker compose --env-file .env ps
+NAME                          IMAGE                                      COMMAND                  SERVICE               CREATED        STATUS                             PORTS
+api-dev                       yuxi-api:0.7.0                             "sh -c 'uv pip insta…"   api                   4 weeks ago    Up 4 days (healthy)                0.0.0.0:5050->5050/tcp, [::]:5050->5050/tcp
+contentswarm-hycanvas-app-1   contentswarm-hycanvas-dev:0.7.0            "/bin/sh /app/docker…"   hycanvas-app          3 weeks ago    Up 5 days (healthy)                0.0.0.0:3000->3000/tcp, [::]:3000->3000/tcp, 0.0.0.0:8005->8005/tcp, [::]:8005->8005/tcp
+contentswarm-hycanvas-db-1    postgres:16-alpine                         "docker-entrypoint.s…"   hycanvas-db           2 months ago   Up 2 months (healthy)              5432/tcp
+graph                         neo4j:5.26                                 "tini -g -- /startup…"   graph                 2 months ago   Up 7 weeks (healthy)               0.0.0.0:7474->7474/tcp, [::]:7474->7474/tcp, 7473/tcp, 0.0.0.0:7687->7687/tcp, [::]:7687->7687/tcp
+milvus                        milvusdb/milvus:v2.5.6                     "/tini -- milvus run…"   milvus                2 months ago   Up 7 weeks (healthy)               0.0.0.0:9091->9091/tcp, [::]:9091->9091/tcp, 0.0.0.0:19530->19530/tcp, [::]:19530->19530/tcp
+milvus-etcd-dev               quay.io/coreos/etcd:v3.5.5                 "etcd -advertise-cli…"   etcd                  2 months ago   Up 7 weeks (healthy)               2379-2380/tcp
+minio                         minio/minio:RELEASE.2023-03-20T20-16-18Z   "/usr/bin/docker-ent…"   minio                 2 months ago   Up 2 months (healthy)              0.0.0.0:9000-9001->9000-9001/tcp, [::]:9000-9001->9000-9001/tcp
+postgres                      postgres:16                                "docker-entrypoint.s…"   postgres              2 months ago   Up 5 weeks (healthy)               0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp
+redis                         redis:7-alpine                             "docker-entrypoint.s…"   redis                 2 months ago   Up 2 months (healthy)              0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+sandbox-provisioner           yuxi-sandbox-provisioner:0.7.0             "sh -lc 'python -c '…"   sandbox-provisioner   2 months ago   Up 2 months (healthy)              0.0.0.0:8002->8002/tcp, [::]:8002->8002/tcp
+web-dev                       yuxi-web:0.7.0                             "docker-entrypoint.s…"   web                   3 weeks ago    Up 5 days                          0.0.0.0:5173->5173/tcp, [::]:5173->5173/tcp
+worker-dev                    yuxi-api:0.7.0                             "sh -c 'uv pip insta…"   worker                4 weeks ago    Up 16 seconds (health: starting)   
+
+
+>>> curl -sS -m 10 -o /tmp/root.html -w 'HTTP %{http_code} bytes %{size_download} ctype %{content_type}\n' http://127.0.0.1:8080/ || true
+HTTP 200 bytes 467 ctype text/html
+
+
+>>> curl -sS -m 10 -o /tmp/login.html -w 'HTTP %{http_code} bytes %{size_download} ctype %{content_type}\n' http://127.0.0.1:8080/login || true
+HTTP 200 bytes 467 ctype text/html
+
+
+>>> head -c 800 /tmp/root.html; echo; echo '---'; head -c 800 /tmp/login.html; echo
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <script type="module" src="/@vite/client"></script>
+
+    <meta charset="UTF-8">
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ContentFlow - 企业内容生产平台</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js?t=1795164540502"></script>
+  </body>
+</html>
+
+---
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <script type="module" src="/@vite/client"></script>
+
+    <meta charset="UTF-8">
+    <link rel="icon" type="image/png" href="/favicon.png">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ContentFlow - 企业内容生产平台</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.js?t=1795164540502"></script>
+  </body>
+</html>
+
+
+
+>>> curl -sS -m 10 -o /dev/null -w 'API %{http_code}\n' http://127.0.0.1:5050/api/system/health || true
+API 200
+
+
+>>> docker logs web-dev --tail 80 2>&1 || true
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue, /src/views/CreativeStyleConfigView.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less, /src/components/dashboard/StatsOverviewComponent.vue?vue&type=style&index=0&scoped=f0a01cd3&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/施工报价json模板.txt
+4:49:03 PM [vite] (client) hmr update /src/components/common/MarkdownPreview.vue, /src/components/AgentInputArea.vue, /src/components/MessageInputComponent.vue, /src/components/AgentMessageComponent.vue, /src/components/common/MentionTextRenderer.vue, /src/components/AgentChatComponent.vue, /src/views/DataBaseInfoView.vue, /src/components/workspace/WorkspaceFileList.vue, /src/components/AgentFilePreview.vue, /src/components/FileDetailModal.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/apis/graph_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentArtifactsCard.vue, /src/components/AgentPanel.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/MarkdownPreview.vue, /src/components/AgentFilePreview.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) page reload src/apis/tool_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/日常工作004.txt
+4:49:03 PM [vite] vite.config.js changed, restarting server...
+4:49:03 PM [vite] (client) hmr update /src/components/BasicSettingsSection.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/views/DashboardView.vue, /src/components/dashboard/CallStatsComponent.vue, /src/components/dashboard/FeedbackModalComponent.vue
+4:49:03 PM [vite] (client) page reload src/utils/materialUploadImage.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/content/GenerationCallLog.vue
+4:49:03 PM [vite] (client) hmr update /src/assets/css/contentflow-homepage.less?vue&type=style&index=0&src=b4e148ca&scoped=b4e148ca&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentInputArea.vue, /src/components/MessageInputComponent.vue, /src/components/AgentMessageComponent.vue, /src/components/common/MentionTextRenderer.vue, /src/components/AgentChatComponent.vue, /src/views/DataBaseInfoView.vue, /src/components/workspace/WorkspaceFileList.vue
+4:49:03 PM [vite] (client) page reload src/apis/base.js
+4:49:03 PM [vite] (client) page reload src/apis/mention_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue, /src/components/ThreadMessageList.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/日常工作003.txt
+4:49:03 PM [vite] (client) page reload src/router/index.js
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/施工报价json005.txt
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/components/DebugComponent.vue, /src/components/ToolCallingResult/tools/QueryKbTool.vue, /src/components/ToolCallingResult/tools/FindKbDocumentTool.vue, /src/components/ToolCallingResult/tools/OpenKbDocumentTool.vue, /src/views/DataBaseView.vue, /src/views/DataBaseInfoView.vue, /src/components/FileTable.vue, /src/components/FileDetailModal.vue, /src/components/TaskCenterDrawer.vue, /src/components/StatusBar.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/成都报价003.txt
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) page reload public/protocols/user-agreement.template.html
+4:49:03 PM [vite] (client) page reload src/apis/resident_population_api.js
+4:49:03 PM [vite] (client) page reload src/apis/skill_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/model-management/AgentEditModal.vue
+4:49:03 PM [vite] (client) hmr update /src/views/MaterialLibraryView.vue, /src/views/MaterialAudienceConfigView.vue
+4:49:03 PM [vite] (client) hmr update /src/views/DataBaseInfoView.vue?vue&type=style&index=0&scoped=73843d79&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/EmbeddingModelSelector.vue?vue&type=style&index=0&scoped=70b82162&lang.less, /src/components/ModelSelectorComponent.vue?vue&type=style&index=0&scoped=1e26b82d&lang.less, /src/components/RerankModelSelector.vue?vue&type=style&index=0&scoped=4aa6f790&lang.less
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/layouts/AppLayout.vue?vue&type=style&index=0&scoped=e7291ef4&lang.less
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:03 PM [vite] (client) hmr update /src/views/CoverManageView.vue
+4:49:04 PM [vite] server restarted.
+ ELIFECYCLE  Command failed with exit code 143.
+
+> yuxi-web@0.7.0 server /app
+> vite serve --host
+
+
+  VITE v8.0.11  ready in 696 ms
+
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: http://172.18.0.13:5173/
+ ELIFECYCLE  Command failed with exit code 143.
+
+> yuxi-web@0.7.0 server /app
+> vite serve --host
+
+
+  VITE v8.0.11  ready in 494 ms
+
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: http://172.18.0.13:5173/
+5:38:51 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:00 PM [vite] (client) page reload src/router/index.js
+4:49:00 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/layouts/AppLayout.vue?vue&type=style&index=0&scoped=e7291ef4&lang.less
+4:49:00 PM [vite] (client) page reload src/router/index.js
+
+
+>>> docker logs api-dev --tail 40 2>&1 || true
+11-25 15:41:03 INFO: 220.168.34.198:36716 - "GET /api/auth/check-first-run HTTP/1.1" 200 - 47ms
+11-25 15:41:03 INFO: 220.168.34.198:36724 - "GET /api/auth/oidc/config HTTP/1.1" 200 - 0ms
+11-25 15:41:21 INFO: 127.0.0.1:38058 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:41:51 INFO: 127.0.0.1:56466 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:42:21 INFO: 127.0.0.1:47462 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:42:51 INFO: 127.0.0.1:46264 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:43:21 INFO: 127.0.0.1:45906 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+[32m11-25 15:43:41[0m [34m[1mDEBUG[0m [36msystem_router.py:112[0m: [34m[1mThe config file package/yuxi/config/static/info.local.yaml does not exist, using default config[0m
+11-25 15:43:41 INFO: 220.168.34.198:47674 - "GET /api/system/info HTTP/1.1" 200 - 3ms
+11-25 15:43:41 INFO: 220.168.34.198:47680 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:43:41 INFO: 220.168.34.198:47682 - "GET /api/auth/check-first-run HTTP/1.1" 200 - 47ms
+11-25 15:43:41 INFO: 220.168.34.198:47686 - "GET /api/auth/oidc/config HTTP/1.1" 200 - 0ms
+11-25 15:43:51 INFO: 127.0.0.1:56924 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:44:21 INFO: 127.0.0.1:40120 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+[32m11-25 15:44:50[0m [34m[1mDEBUG[0m [36msystem_router.py:112[0m: [34m[1mThe config file package/yuxi/config/static/info.local.yaml does not exist, using default config[0m
+11-25 15:44:50 INFO: 220.168.34.198:52080 - "GET /api/system/info HTTP/1.1" 200 - 4ms
+11-25 15:44:50 INFO: 220.168.34.198:52084 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:44:50 INFO: 220.168.34.198:52092 - "GET /api/auth/check-first-run HTTP/1.1" 200 - 63ms
+11-25 15:44:50 INFO: 220.168.34.198:52106 - "GET /api/auth/oidc/config HTTP/1.1" 200 - 0ms
+11-25 15:44:51 INFO: 127.0.0.1:60520 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:45:00 INFO: 220.168.34.198:48934 - "GET /api/content/tasks?page=1&page_size=100 HTTP/1.1" 401 - 1ms
+[32m11-25 15:45:00[0m [31m[1mERROR[0m [36mmanager.py:1223[0m: [31m[1mPostgreSQL async operation failed: 401: 令牌已过期[0m
+11-25 15:45:00 INFO: 220.168.34.198:48942 - "GET /api/content/artifacts/ca_4c681b15878d4e328d6939dc059add01/versions HTTP/1.1" 401 - 1ms
+[32m11-25 15:45:00[0m [31m[1mERROR[0m [36mmanager.py:1223[0m: [31m[1mPostgreSQL async operation failed: 401: 令牌已过期[0m
+11-25 15:45:00 INFO: 220.168.34.198:48958 - "GET /api/content/covers/hycanvas/templates HTTP/1.1" 401 - 3ms
+11-25 15:45:00 INFO: 220.168.34.198:48964 - "GET /api/content/covers/assets/cca_7f92ba39653a403bb5e3b17e6fe85ca9/file HTTP/1.1" 401 - 2ms
+[32m11-25 15:45:00[0m [31m[1mERROR[0m [36mmanager.py:1223[0m: [31m[1mPostgreSQL async operation failed: 401: 令牌已过期[0m
+[32m11-25 15:45:00[0m [31m[1mERROR[0m [36mmanager.py:1223[0m: [31m[1mPostgreSQL async operation failed: 401: 令牌已过期[0m
+11-25 15:45:00 INFO: 220.168.34.198:48978 - "GET /api/content/bootstrap HTTP/1.1" 401 - 2ms
+[32m11-25 15:45:00[0m [31m[1mERROR[0m [36mmanager.py:1223[0m: [31m[1mPostgreSQL async operation failed: 401: 令牌已过期[0m
+[32m11-25 15:45:04[0m [34m[1mDEBUG[0m [36msystem_router.py:112[0m: [34m[1mThe config file package/yuxi/config/static/info.local.yaml does not exist, using default config[0m
+11-25 15:45:04 INFO: 220.168.34.198:54774 - "GET /api/system/info HTTP/1.1" 200 - 3ms
+11-25 15:45:04 INFO: 220.168.34.198:54778 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:45:04 INFO: 220.168.34.198:54788 - "GET /api/auth/check-first-run HTTP/1.1" 200 - 46ms
+11-25 15:45:04 INFO: 220.168.34.198:54800 - "GET /api/auth/oidc/config HTTP/1.1" 200 - 0ms
+11-25 15:45:21 INFO: 127.0.0.1:59706 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:45:51 INFO: 127.0.0.1:38412 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:46:22 INFO: 127.0.0.1:52236 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:46:52 INFO: 127.0.0.1:58068 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+11-25 15:47:15 INFO: 172.18.0.1:41280 - "GET /api/system/health HTTP/1.1" 200 - 0ms
+
+
+>>> ss -lntp | grep -E ':8080|:5050|:80 ' || true
+LISTEN 0      4096         0.0.0.0:5050       0.0.0.0:*    users:(("docker-proxy",pid=690871,fd=8))                                                                                                                                                                                                                  
+LISTEN 0      511          0.0.0.0:8080       0.0.0.0:*    users:(("nginx",pid=3909045,fd=5),("nginx",pid=3909044,fd=5),("nginx",pid=3909043,fd=5),("nginx",pid=3909042,fd=5),("nginx",pid=3909041,fd=5),("nginx",pid=3909040,fd=5),("nginx",pid=3909039,fd=5),("nginx",pid=3909038,fd=5),("nginx",pid=3909034,fd=5))
+LISTEN 0      4096            [::]:5050          [::]:*    users:(("docker-proxy",pid=690880,fd=8))                                                                                                                                                                                                                  
+LISTEN 0      511             [::]:8080          [::]:*    users:(("nginx",pid=3909045,fd=6),("nginx",pid=3909044,fd=6),("nginx",pid=3909043,fd=6),("nginx",pid=3909042,fd=6),("nginx",pid=3909041,fd=6),("nginx",pid=3909040,fd=6),("nginx",pid=3909039,fd=6),("nginx",pid=3909038,fd=6),("nginx",pid=3909034,fd=6))
+
+
+>>> ls -la /srv/contentswarm/web/src/main.* /srv/contentswarm/web/index.html 2>&1 | head
+-rw-rw-r-- 1 root root 394 Nov 19 08:42 /srv/contentswarm/web/index.html
+-rw-rw-r-- 1 root root 753 Nov 19 08:42 /srv/contentswarm/web/src/main.js
+

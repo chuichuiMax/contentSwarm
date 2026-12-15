@@ -1,0 +1,30 @@
+ Container worker-dev Restarting 
+ Container api-dev Restarting 
+ Container worker-dev Started 
+ Container api-dev Started 
+
+health[0]=000curl: (56) Recv failure: Connection reset by peer
+health[1]=000curl: (56) Recv failure: Connection reset by peer
+health[2]=000curl: (56) Recv failure: Connection reset by peer
+health[3]=000curl: (56) Recv failure: Connection reset by peer
+health[4]=000curl: (56) Recv failure: Connection reset by peer
+health[5]=000curl: (56) Recv failure: Connection reset by peer
+health[6]=000curl: (56) Recv failure: Connection reset by peer
+health[7]=000curl: (56) Recv failure: Connection reset by peer
+health[8]=000curl: (56) Recv failure: Connection reset by peer
+health[9]=curl: (56) Recv failure: Connection reset by peer
+000
+health[10]=000curl: (56) Recv failure: Connection reset by peer
+health[11]=curl: (56) Recv failure: Connection reset by peer
+000
+health[12]=200
+HTTP 401
+{"detail":"请登录后再访问"}
+postgres Up 3 minutes (healthy)
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   40G  5.9G  88% /
+
+[32m11-25 16:07:12[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+[32m11-25 16:07:13[0m [1mINFO[0m [36mmanager.py:93[0m: [1mPostgreSQL manager initialized[0m
+USER_COLS ['id', 'username', 'uid', 'phone_number', 'avatar', 'password_hash', 'role', 'department_id', 'created_at', 'last_login', 'login_failed_count', 'last_failed_login', 'login_locked_until', 'is_deleted', 'deleted_at']
+AS_USER 陈玉竹 楼盘经理 mp_7e505ae2f3a14bbcb
+SERVICE_OK total= 0 items= 0

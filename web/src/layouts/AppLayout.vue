@@ -30,6 +30,8 @@ import {
   Hammer,
   Palette,
   FolderTree,
+  Building2,
+  BookOpen,
   ChevronRight,
   ChevronDown
 } from 'lucide-vue-next'
@@ -51,6 +53,13 @@ import TaskCenterDrawer from '@/components/TaskCenterDrawer.vue'
 import SettingsModal from '@/components/SettingsModal.vue'
 import ConversationNavSection from '@/components/ConversationNavSection.vue'
 import RecentContentNavSection from '@/components/content/RecentContentNavSection.vue'
+import { ADMIN_PLATFORM_NAV_ITEMS } from '@/constants/adminPlatformNav'
+
+const ADMIN_PLATFORM_ICONS = {
+  buildings: Building2,
+  encyclopedia: BookOpen,
+  'product-solutions': Layers
+}
 
 const configStore = useConfigStore()
 const agentStore = useAgentStore()
@@ -168,6 +177,18 @@ const mainList = computed(() => {
     activeIcon: ImagePlus,
     permissionAny: ['image_design.access']
   })
+
+  for (const entry of ADMIN_PLATFORM_NAV_ITEMS) {
+    const icon = ADMIN_PLATFORM_ICONS[entry.key] || Layers
+    items.push({
+      name: entry.name,
+      path: entry.path,
+      activePaths: [entry.path],
+      icon,
+      activeIcon: icon,
+      alwaysVisible: true
+    })
+  }
 
   items.push({
     name: '工作区',
@@ -585,7 +606,7 @@ provide('settingsModal', {
             v-show="!item.hidden"
             class="nav-item"
             :class="{ active: isNavItemActive(item) }"
-            :active-class="item.action ? '' : 'active'"
+            :active-class="item.action || item.exactActive ? '' : 'active'"
             @click.stop
           >
             <span class="nav-icon">
@@ -729,9 +750,11 @@ div.header,
 }
 
 #app-router-view {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-width: 0;
+  max-width: none;
   min-height: 0;
-  overflow-y: auto;
+  overflow: auto;
 }
 
 .header {

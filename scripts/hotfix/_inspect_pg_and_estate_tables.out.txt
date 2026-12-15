@@ -1,0 +1,21 @@
+===host env===
+POSTGRES_PASSWORD=postgres
+POSTGRES_DB=yuxi
+POSTGRES_USER=postgres
+PG_MAJOR=16
+PG_VERSION=16.14-1.pgdg13+1
+PGDATA=/var/lib/postgresql/data
+5432/tcp -> 0.0.0.0:5432
+5432/tcp -> [::]:5432
+LISTEN 0      4096         0.0.0.0:5432       0.0.0.0:*    users:(("docker-proxy",pid=1154245,fd=8))                                                                                                                                                                                                                 
+LISTEN 0      4096            [::]:5432          [::]:*    users:(("docker-proxy",pid=1154252,fd=8))                                                                                                                                                                                                                 
+
+===probe===
+ENV_KEYS []
+RUNTIME_POSTGRES_URL postgresql://postgres:***@postgres:5432/yuxi
+NOW 2026-11-30 02:55:49.114425+00:00
+DB yuxi
+USER postgres
+CANDIDATE_TABLES ['content_cover_edit_projects']
+ALL_TABLES_COUNT 112
+MATCHED_COLS 0

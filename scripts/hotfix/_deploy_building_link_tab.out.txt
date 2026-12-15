@@ -1,0 +1,30 @@
+PUT backend/package/yuxi/services/estate_building_link_tab.py
+PUT backend/package/yuxi/repositories/estate_building_repository.py
+PUT backend/package/yuxi/services/estate_building_service.py
+PUT backend/server/routers/estate_building_router.py
+PUT backend/test/unit/content/test_estate_building_link_tab.py
+PUT web/src/views/admin/BuildingManageView.vue
+PUT docs/develop-guides/changelog.md
+ Container api-dev Restarting 
+ Container api-dev Started 
+
+health[0]=000curl: (56) Recv failure: Connection reset by peer
+health[1]=000curl: (56) Recv failure: Connection reset by peer
+health[2]=000curl: (56) Recv failure: Connection reset by peer
+health[3]=000curl: (56) Recv failure: Connection reset by peer
+health[4]=000curl: (56) Recv failure: Connection reset by peer
+health[5]=000curl: (56) Recv failure: Connection reset by peer
+health[6]=000curl: (56) Recv failure: Connection reset by peer
+health[7]=000curl: (56) Recv failure: Connection reset by peer
+health[8]=000curl: (56) Recv failure: Connection reset by peer
+health[9]=000curl: (56) Recv failure: Connection reset by peer
+health[10]=000curl: (56) Recv failure: Connection reset by peer
+health[11]=000curl: (56) Recv failure: Connection reset by peer
+health[12]=000curl: (56) Recv failure: Connection reset by peer
+health[13]=000curl: (56) Recv failure: Connection reset by peer
+health[14]=000curl: (56) Recv failure: Connection reset by peer
+health[15]=000curl: (56) Recv failure: Connection reset by peer
+health[16]=000curl: (56) Recv failure: Connection reset by peer
+health[17]=200
+[32m12-14 19:42:59[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+UNIT_OK

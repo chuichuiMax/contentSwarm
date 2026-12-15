@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import random
 import re
 from dataclasses import dataclass, field
@@ -425,18 +426,42 @@ def _normalize_frame_area_sqm(raw: str) -> str:
     return f"{numeric}㎡"
 
 
-def normalize_cover_form_values(form_values: dict[str, Any] | None) -> dict[str, Any]:
-    """合并 brief 中 business_variables，供提示词十二读取楼盘/面积/风格。"""
-    merged = dict(form_values or {})
-    for key in ("business_variables", "businessVariables"):
-        section = merged.get(key)
-        if not isinstance(section, dict):
+def _merge_cover_form_section(merged: dict[str, Any], section: Any) -> None:
+    if not isinstance(section, dict):
+        return
+    for name, value in section.items():
+        if name in merged and str(merged.get(name) or "").strip():
             continue
-        for name, value in section.items():
-            if name in merged and str(merged.get(name) or "").strip():
-                continue
-            if value not in (None, ""):
-                merged[name] = value
+        if value not in (None, ""):
+            merged[name] = value
+
+
+def _cover_form_sections_from_user_request(raw: Any) -> list[dict[str, Any]]:
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    sections: list[dict[str, Any]] = []
+    for key in ("businessVariables", "business_variables", "form_values", "formValues"):
+        section = payload.get(key)
+        if isinstance(section, dict):
+            sections.append(section)
+    return sections
+
+
+def normalize_cover_form_values(form_values: dict[str, Any] | None) -> dict[str, Any]:
+    """合并 brief 中 business_variables / user_request，供提示词十二读取楼盘/面积/风格。"""
+    merged = dict(form_values or {})
+    for key in ("business_variables", "businessVariables", "form_values", "formValues"):
+        _merge_cover_form_section(merged, merged.get(key))
+    for raw in (merged.get("user_request"), merged.get("original_user_request")):
+        for section in _cover_form_sections_from_user_request(raw):
+            _merge_cover_form_section(merged, section)
     return merged
 
 
@@ -448,20 +473,53 @@ def _cover_form_text(form_values: dict[str, Any], *keys: str) -> str:
     return ""
 
 
+def _case_share_region(form_values: dict[str, Any]) -> str:
+    return _cover_form_text(form_values, "所在区域", "region", "service_region", "serviceCity")
+
+
+def _case_share_style(form_values: dict[str, Any]) -> str:
+    return _cover_form_text(form_values, "设计风格", "项目风格", "scene", "style")
+
+
+def _case_share_audience(form_values: dict[str, Any]) -> str:
+    # 不用 facts.audience（话题列表），只取表单「目标人群」
+    return _cover_form_text(form_values, "目标人群", "audience_target")
+
+
+def _case_share_body_fields(form_values: dict[str, Any]) -> str:
+    site = _cover_form_text(form_values, "工地地址", "楼盘信息", "楼盘名称")
+    region = _case_share_region(form_values)
+    area = _cover_form_text(form_values, "外框面积", "面积", "建筑面积")
+    style = _case_share_style(form_values)
+    audience = _case_share_audience(form_values)
+    return (
+        f"工地地址/楼盘信息：{site}\n"
+        f"所在区域：{region}\n"
+        f"外框面积：{area}\n"
+        f"设计风格：{style}\n"
+        f"目标人群：{audience}"
+    )
+
+
 def _case_share_site_title(
     form_values: dict[str, Any],
     *,
     fallback_title: str = "",
     fallback_subtitle: str = "",
 ) -> str:
-    """案例分享主标题：工地地址（无则楼盘/小区名）。"""
+    """案例分享主标题：工地地址；无则「所在区域 · 楼盘」。"""
     site_addr = _cover_form_text(form_values, "工地地址")
     if site_addr:
         return site_addr[:48]
     site_raw = _cover_form_text(form_values, "楼盘信息", "楼盘名称", "project_site", "community_name")
+    region = _case_share_region(form_values)
     if site_raw:
-        normalized = _normalize_site_community_name(site_raw)
-        return (normalized or site_raw)[:48]
+        normalized = _normalize_site_community_name(site_raw) or site_raw
+        if region and region not in normalized:
+            return f"{region} · {normalized}"[:48]
+        return normalized[:48]
+    if region:
+        return region[:48]
     return (fallback_title or fallback_subtitle or "装修案例")[:48]
 
 
@@ -474,7 +532,7 @@ def _case_share_subtitle_line(
 ) -> str:
     """案例分享副标题：外框面积 + 设计风格 + 实景。"""
     area_raw = _cover_form_text(form_values, "外框面积", "面积", "建筑面积")
-    style = _cover_form_text(form_values, "设计风格", "项目风格")
+    style = _case_share_style(form_values)
     area = _normalize_frame_area_sqm(area_raw) if area_raw else ""
     if area and style:
         line = f"{area}{style}实景"
@@ -552,13 +610,7 @@ def format_case_share_subtitle(
 
 def _build_p12_prompt(*, line1: str, line2: str, form_values: dict[str, Any] | None) -> str:
     form_values = normalize_cover_form_values(form_values)
-    site = _cover_form_text(form_values, "工地地址", "楼盘信息", "楼盘名称")
-    area = _cover_form_text(form_values, "外框面积", "面积", "建筑面积")
-    style = _cover_form_text(form_values, "设计风格", "项目风格")
-    body_fields = (
-        f"工地地址/楼盘信息：{site}\n外框面积：{area}\n设计风格：{style}"
-    )
-    return _PROMPT_P12.format(body_fields=body_fields, line1=line1, line2=line2)
+    return _PROMPT_P12.format(body_fields=_case_share_body_fields(form_values), line1=line1, line2=line2)
 
 
 def ai_cover_uses_embedded_copy(variant: str) -> bool:
@@ -647,21 +699,48 @@ def materialize_ai_cover_prompt(
     body = (prompt or "").strip()
     if not body:
         return body
-    title = title.strip()
-    subtitle = subtitle.strip()
+    title = str(title or "").strip()
+    subtitle = str(subtitle or "").strip()
+    form_values = normalize_cover_form_values(form_values)
     if title:
         body = body.replace(AI_COVER_CATALOG_SAMPLE_TITLE, title)
     if subtitle:
         body = body.replace(AI_COVER_CATALOG_SAMPLE_SUBTITLE, subtitle)
+
+    # 创作台目录里的 p12 已用示例楼盘/面积/风格填死；运行时必须换成真实业务字段。
+    sample_site = AI_COVER_CATALOG_SAMPLE_P12_FORM["工地地址"]
+    if sample_site in body:
+        sample_line1, sample_line2 = build_site_header_lines(
+            title="",
+            subtitle="",
+            form_values=AI_COVER_CATALOG_SAMPLE_P12_FORM,
+        )
+        sample_fields = _case_share_body_fields(AI_COVER_CATALOG_SAMPLE_P12_FORM)
+        # 兼容旧目录正文（未含所在区域/目标人群两行）
+        sample_fields_legacy = (
+            f"工地地址/楼盘信息：{sample_site}\n"
+            f"外框面积：{AI_COVER_CATALOG_SAMPLE_P12_FORM['外框面积']}\n"
+            f"设计风格：{AI_COVER_CATALOG_SAMPLE_P12_FORM['设计风格']}"
+        )
+        live_line1, live_line2 = build_site_header_lines(
+            title=title,
+            subtitle=subtitle,
+            form_values=form_values,
+        )
+        live_fields = _case_share_body_fields(form_values)
+        if sample_fields in body:
+            body = body.replace(sample_fields, live_fields)
+        elif sample_fields_legacy in body:
+            body = body.replace(sample_fields_legacy, live_fields)
+        body = body.replace(f"第一行：{sample_line1}", f"第一行：{live_line1}")
+        body = body.replace(f"第二行：{sample_line2}", f"第二行：{live_line2}")
+
     if "{" not in body:
         return body
     line1, line2 = format_ai_cover_two_lines(title=title, subtitle=subtitle)
     line1, line2, line3 = cover_three_lines(title=title, subtitle=subtitle)
     copy_text = format_ai_cover_copy_text(title=title, subtitle=subtitle)
-    site = _cover_form_text(form_values or {}, "工地地址", "楼盘信息", "楼盘名称")
-    area = _cover_form_text(form_values or {}, "外框面积", "面积", "建筑面积")
-    style = _cover_form_text(form_values or {}, "设计风格", "项目风格")
-    body_fields = f"工地地址/楼盘信息：{site}\n外框面积：{area}\n设计风格：{style}"
+    body_fields = _case_share_body_fields(form_values)
     try:
         return body.format(
             line1=line1,

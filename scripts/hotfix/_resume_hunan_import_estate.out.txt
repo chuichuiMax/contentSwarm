@@ -1,0 +1,42 @@
+data_ok
+
+housedetail_still_running (import uses current city json snapshot)
+root                2385110             324865              1                   02:01               ?                   00:00:03            python -u scripts/hunan_fang_loupan_pipeline.py --steps housedetail --data-root /tmp/hunan-loupan-data --delay 0.8
+
+root                2385110             324865              1                   02:01               ?                   00:00:03            python -u scripts/hunan_fang_loupan_pipeline.py --steps housedetail --data-root /tmp/hunan-loupan-data --delay 0.8
+STARTED import-estate
+--- tail import log ---
+  "results": {
+    "import-estate": {
+      "candidates": 0,
+      "inserted": 0,
+      "skipped": 0
+    }
+  }
+}
+{
+  "steps": [
+    "import-estate"
+  ],
+  "results": {
+    "import-estate": {
+      "candidates": 2519,
+      "inserted": 12,
+      "skipped": 2507
+    }
+  }
+}
+
+--- _pipeline_last_run.json ---
+{
+  "steps": [
+    "import-estate"
+  ],
+  "results": {
+    "import-estate": {
+      "candidates": 2519,
+      "inserted": 12,
+      "skipped": 2507
+    }
+  }
+}

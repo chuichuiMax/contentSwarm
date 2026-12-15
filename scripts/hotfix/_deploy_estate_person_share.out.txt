@@ -1,0 +1,194 @@
+PUT web/src/apis/estate_building_api.js -> /srv/contentswarm
+PUT web/src/components/admin/ModalTitleShare.vue -> /srv/contentswarm
+PUT web/src/components/admin/DesignerProfileModal.vue -> /srv/contentswarm
+PUT web/src/utils/estateShareLinks.js -> /srv/contentswarm
+PUT web/src/views/DesignerShareView.vue -> /srv/contentswarm
+PUT web/src/views/PmQualificationShareView.vue -> /srv/contentswarm
+PUT web/src/views/EmployeeManageView.vue -> /srv/contentswarm
+PUT web/src/views/admin/BuildingManageView.vue -> /srv/contentswarm
+PUT web/src/router/index.js -> /srv/contentswarm
+PUT web/src/components/shared/ImageTapPreview.vue -> /srv/contentswarm
+docker cp backend/server/routers/estate_building_router.py
+[stderr]
+ Container api-dev Restarting 
+ Container api-dev Started
+TEST health[0]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[1]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[2]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[3]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[4]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[5]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[6]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[7]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[8]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[9]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[10]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[11]=000
+[stderr]
+curl: (52) Empty reply from server
+TEST health[12]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[13]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[14]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[15]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[16]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[17]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+TEST health[18]=200
+TEST openapi: paths ['/api/estate-buildings/public/designer-info', '/api/estate-buildings/public/pm-qualification/{employee_id}']
+TEST modal=modal_ok vite=200
+PUT web/src/apis/estate_building_api.js -> /opt/contentSwarm
+PUT web/src/components/admin/ModalTitleShare.vue -> /opt/contentSwarm
+PUT web/src/components/admin/DesignerProfileModal.vue -> /opt/contentSwarm
+PUT web/src/utils/estateShareLinks.js -> /opt/contentSwarm
+PUT web/src/views/DesignerShareView.vue -> /opt/contentSwarm
+PUT web/src/views/PmQualificationShareView.vue -> /opt/contentSwarm
+PUT web/src/views/EmployeeManageView.vue -> /opt/contentSwarm
+PUT web/src/views/admin/BuildingManageView.vue -> /opt/contentSwarm
+PUT web/src/router/index.js -> /opt/contentSwarm
+PUT web/src/components/shared/ImageTapPreview.vue -> /opt/contentSwarm
+docker cp backend/server/routers/estate_building_router.py
+[stderr]
+ Container api-dev  Restarting
+ Container api-dev  Started
+PROD health[0]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[1]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[2]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[3]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[4]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[5]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[6]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[7]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[8]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[9]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[10]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[11]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[12]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[13]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[14]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[15]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[16]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+PROD health[17]=200
+PROD openapi: paths ['/api/estate-buildings/public/designer-info', '/api/estate-buildings/public/pm-qualification/{employee_id}']
+B
+dist/assets/ballerina-Cb7OVb73.js                         58.68 kB │ gzip:   8.10 kB
+dist/assets/markdown-DTyWs4cB.js                          59.32 kB │ gzip:   5.66 kB
+dist/assets/MaterialLibraryView-Ds7f-vlV.js               60.30 kB │ gzip:  20.07 kB
+dist/assets/ocaml-Bh77wM49.js                             62.44 kB │ gzip:   5.04 kB
+dist/assets/runtime-core.esm-bundler-z_D810-n.js          68.61 kB │ gzip:  26.87 kB
+dist/assets/mojo-BTLRdTH_.js                              69.79 kB │ gzip:   9.21 kB
+dist/assets/python-pqSrIkuv.js                            69.94 kB │ gzip:   9.09 kB
+dist/assets/c-C_x0NseU.js                                 72.16 kB │ gzip:  10.55 kB
+dist/assets/latex-BLp26v2r.js                             72.61 kB │ gzip:   6.68 kB
+dist/assets/ContentRuleLibraryView-Ug9NSDdK.js            74.34 kB │ gzip:  20.14 kB
+dist/assets/vyper-AImypbn3.js                             74.64 kB │ gzip:  10.69 kB
+dist/assets/hack-DjobCKIR.js                              80.18 kB │ gzip:  26.27 kB
+dist/assets/swift-DRy-njVS.js                             86.68 kB │ gzip:  14.69 kB
+dist/assets/fortran-free-form-CxfU73cA.js                 88.96 kB │ gzip:  11.18 kB
+dist/assets/csharp-BWvdpFNl.js                            89.68 kB │ gzip:  10.64 kB
+dist/assets/racket-CZo07Y5L.js                            92.38 kB │ gzip:  15.07 kB
+dist/assets/less-B06NF9Wx.js                              97.62 kB │ gzip:  14.84 kB
+dist/assets/blade-BlZOYFcu.js                            104.97 kB │ gzip:  28.30 kB
+dist/assets/objective-c-QMGEpSyA.js                      105.40 kB │ gzip:  23.63 kB
+dist/assets/php-C9cDmIeT.js                              111.31 kB │ gzip:  28.65 kB
+dist/assets/asciidoc-xwdeeyPB.js                         131.52 kB │ gzip:   9.31 kB
+dist/assets/mdx-DrardV2Z.js                              136.10 kB │ gzip:  23.54 kB
+dist/assets/AgentFilePreview-Bma_kyp4.js                 162.65 kB │ gzip:  55.46 kB
+dist/assets/AgentView-BSpECVWr.js                        167.31 kB │ gzip:  52.56 kB
+dist/assets/objective-cpp-BcDLjIgO.js                    171.96 kB │ gzip:  30.98 kB
+dist/assets/javascript-T-r0ympo.js                       174.88 kB │ gzip:  16.68 kB
+dist/assets/tsx-BvQWfPf8.js                              175.59 kB │ gzip:  16.67 kB
+dist/assets/jsx-CxYKvW7u.js                              177.84 kB │ gzip:  16.76 kB
+dist/assets/ContentStudioView-B29wDIVM.js                178.80 kB │ gzip:  49.19 kB
+dist/assets/typescript-q5gMggVL.js                       181.13 kB │ gzip:  16.28 kB
+dist/assets/angular-ts-CC9vTJMq.js                       183.73 kB │ gzip:  16.78 kB
+dist/assets/index-Ckbf5fPR.js                            187.86 kB │ gzip:  60.19 kB
+dist/assets/vue-vine-DUZ22jZ2.js                         190.05 kB │ gzip:  18.07 kB
+dist/assets/MarkdownPreview-DbXroEjf.js                  218.82 kB │ gzip:  71.51 kB
+dist/assets/wolfram-B74kFcZZ.js                          262.38 kB │ gzip:  77.63 kB
+dist/assets/MindMapSection-D2tb0qeC.js                   306.12 kB │ gzip: 109.81 kB
+dist/assets/dist-D683hfa-.js                             366.87 kB │ gzip: 123.66 kB
+dist/assets/wasm-B6wK6ycF.js                             622.32 kB │ gzip: 232.09 kB
+dist/assets/cpp-D1M4aimy.js                              626.12 kB │ gzip:  48.09 kB
+dist/assets/emacs-lisp-COWNQNP9.js                       779.87 kB │ gzip: 197.55 kB
+dist/assets/DashboardView-DHBn4Qsa.js                  1,149.84 kB │ gzip: 376.59 kB
+dist/assets/KnowledgeGraphSection-Ch9Lyu-Z.js          1,434.45 kB │ gzip: 413.29 kB
+dist/assets/agent-Dj56_gSG.js                          1,451.55 kB │ gzip: 441.32 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] Warning:[0m src/utils/adminPlatformStore.js is dynamically imported by src/utils/adminPlatformBundleSync.js but also statically imported by src/views/admin/BuildingDetailView.vue, src/views/admin/BuildingSweepPanel.vue, src/views/admin/BuildingUnitFolderView.vue, src/views/admin/BuildingUnitGalleryView.vue, src/views/admin/HongyangEncyclopediaView.vue, ..., dynamic import will not move module into another chunk.
+
+✓ built in 4.96s
+web_build_ok
+
+index=index_ok designer_chunk=/opt/contentSwarm/web/dist-live/assets/DesignerShareView-CsMk8dBN.js

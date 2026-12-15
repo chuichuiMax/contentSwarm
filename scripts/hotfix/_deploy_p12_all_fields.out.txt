@@ -1,0 +1,15 @@
+SYNC api-dev:ai_cover_prompt.py
+SYNC worker-dev:ai_cover_prompt.py
+SYNC api-dev:content_direct_worker.py
+SYNC worker-dev:content_direct_worker.py
+SYNC api-dev:test_ai_cover_prompt_materialize.py
+SYNC worker-dev:test_ai_cover_prompt_materialize.py
+SYNC api-dev:test_cover_generation.py
+SYNC worker-dev:test_cover_generation.py
+worker-dev
+
+OK_ALL_FIELDS
+[32m11-25 16:41:11[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+
+[32m11-25 16:41:11[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+OK_ALL_FIELDS

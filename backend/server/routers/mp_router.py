@@ -5,6 +5,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from pydantic import BaseModel, Field
 from fastapi.responses import RedirectResponse, Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +18,17 @@ from yuxi.services.ai_cover_prompt_catalog_service import resolve_ai_cover_previ
 from yuxi.services.ai_cover_template_service import list_mp_ai_cover_prompts, stored_cover_preview_bytes
 from yuxi.services.personal_materials import folder_counts, list_folder
 from yuxi.services.employee_service import resolve_employee_for_user
+from yuxi.services.encyclopedia_recognize_service import create_encyclopedia_share, list_encyclopedia_files
+from yuxi.services.admin_platform_bundle_service import (
+    AdminPlatformBundleBody,
+    ensure_admin_platform_bundle_table,
+    get_admin_platform_bundle,
+    put_admin_platform_bundle,
+)
+from yuxi.repositories.employee_repository import EmployeeRepository
+from yuxi.services.estate_building_service import get_estate_building, list_estate_buildings
+from yuxi.services.estate_project_service import list_estate_building_projects
+from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
 from yuxi.services.requirement_list_service import (
     MpSharedSubmissionCreate,
     RequirementVisitorSessionCreate,
@@ -655,3 +667,130 @@ async def mp_requirement_list_detail(
     db: AsyncSession = Depends(get_db),
 ):
     return await get_submission(db, submission_id, ctx.user)
+
+
+class MpEncyclopediaShareBody(BaseModel):
+    title: str = ""
+    parts: list = Field(default_factory=list)
+    sheets: list = Field(default_factory=list)
+
+
+@mp.get("/admin-platform/bundle")
+async def mp_get_admin_platform_bundle(
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """与 PC 浏览器 localStorage 同源的管理平台数据集（动态、方案、扫楼等）。"""
+    await ensure_admin_platform_bundle_table(db)
+    return await get_admin_platform_bundle(db)
+
+
+@mp.put("/admin-platform/bundle")
+async def mp_put_admin_platform_bundle(
+    body: AdminPlatformBundleBody,
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """小程序新增动态、方案、扫楼后写回，与 PC 合并为同一份。"""
+    await ensure_admin_platform_bundle_table(db)
+    user = getattr(ctx, "user", None)
+    updated_by = str(getattr(user, "uid", "") or getattr(user, "id", "") or "")
+    try:
+        return await put_admin_platform_bundle(
+            db,
+            body.bundle,
+            updated_by=updated_by,
+            ignore_keys=("plans",),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@mp.get("/estate-buildings")
+async def mp_list_estate_buildings(
+    keyword: str | None = Query(default=None),
+    district: str | None = Query(default=None),
+    attr: str | None = Query(default=None),
+    building_type: str | None = Query(default=None, alias="type"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """小程序与 PC 同源楼盘列表（PostgreSQL estate_buildings）。"""
+    return await list_estate_buildings(
+        db,
+        keyword,
+        district=district,
+        attr=attr,
+        building_type=building_type,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@mp.get("/estate-buildings/designer-info")
+async def mp_get_designer_info(
+    name: str = Query(min_length=1),
+    store: str = Query(default=""),
+    _ctx: MpContext = Depends(get_mp_context),
+):
+    del _ctx
+    return {"designer": fetch_designer_info_sync(name=name, store=store)}
+
+
+@mp.get("/estate-buildings/{item_id}/projects")
+async def mp_list_estate_building_projects(
+    item_id: str,
+    phase: str = Query(min_length=1, description="设计 | 在建 | 竣工"),
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    del _ctx
+    return await list_estate_building_projects(db, item_id, phase=phase)
+
+
+@mp.get("/estate-buildings/{item_id}")
+async def mp_get_estate_building(
+    item_id: str,
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    return await get_estate_building(db, item_id)
+
+
+@mp.get("/employees/{employee_id}/pm-qualification")
+async def mp_employee_pm_qualification(
+    employee_id: str,
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    del _ctx
+    employee = await EmployeeRepository(db).get(employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="员工不存在")
+    return {
+        "name": employee.name or "",
+        "images": list(employee.pm_qualification_images or []),
+    }
+
+
+@mp.get("/encyclopedia/files")
+async def mp_encyclopedia_list_files(
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """小程序与 PC 同源百科文件列表（使用 MP JWT）。"""
+    return await list_encyclopedia_files(db)
+
+
+@mp.post("/encyclopedia/shares")
+async def mp_encyclopedia_create_share(
+    body: MpEncyclopediaShareBody,
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await create_encyclopedia_share(db, ctx.user, body.title, body.parts, body.sheets)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

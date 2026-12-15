@@ -1,0 +1,5 @@
+[32m11-25 16:05:54[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+USER_COLS ['id', 'username', 'uid', 'phone_number', 'avatar', 'password_hash', 'role', 'department_id', 'created_at', 'last_login', 'login_failed_count', 'last_failed_login', 'login_locked_until', 'is_deleted', 'deleted_at']
+AS_USER 陈玉竹 楼盘经理 mp_7e505ae2f3a14bbcb
+SERVICE_OK total= 0 items= 0
+[32m11-25 16:05:55[0m [1mINFO[0m [36mmanager.py:93[0m: [1mPostgreSQL manager initialized[0m

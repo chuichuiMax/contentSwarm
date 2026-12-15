@@ -27,9 +27,27 @@ const router = createRouter({
       meta: { requiresAuth: false }
     },
     {
+      path: '/share/encyclopedia/:shareId',
+      name: 'EncyclopediaShare',
+      component: () => import('../views/EncyclopediaShareView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
       path: '/share/case/:shareId',
       name: 'CaseShare',
       component: () => import('../views/CaseShareView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      path: '/share/designer',
+      name: 'DesignerShare',
+      component: () => import('../views/DesignerShareView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
+      path: '/share/pm-qualification',
+      name: 'PmQualificationShare',
+      component: () => import('../views/PmQualificationShareView.vue'),
       meta: { requiresAuth: false }
     },
     {
@@ -67,6 +85,43 @@ const router = createRouter({
         component: () => import('../views/RequirementListView.vue'),
         meta: { requiresAuth: true, keepAlive: false }
       }]
+    },
+    {
+      path: '/admin-platform',
+      component: AppLayout,
+      redirect: '/admin-platform/buildings',
+      children: [
+        {
+          path: 'buildings',
+          name: 'AdminPlatformBuildings',
+          component: () => import('../views/admin/BuildingManageView.vue'),
+          meta: { requiresAuth: true, keepAlive: false }
+        },
+        {
+          path: 'buildings/:id/unit-gallery',
+          name: 'AdminPlatformBuildingUnitGallery',
+          component: () => import('../views/admin/BuildingUnitGalleryView.vue'),
+          meta: { requiresAuth: true, keepAlive: false }
+        },
+        {
+          path: 'buildings/:id',
+          name: 'AdminPlatformBuildingDetail',
+          component: () => import('../views/admin/BuildingDetailView.vue'),
+          meta: { requiresAuth: true, keepAlive: false }
+        },
+        {
+          path: 'encyclopedia',
+          name: 'AdminPlatformEncyclopedia',
+          component: () => import('../views/admin/HongyangEncyclopediaView.vue'),
+          meta: { requiresAuth: true, keepAlive: false }
+        },
+        {
+          path: 'product-solutions',
+          name: 'AdminPlatformProductSolutions',
+          component: () => import('../views/admin/ProductSolutionView.vue'),
+          meta: { requiresAuth: true, keepAlive: false }
+        }
+      ]
     },
     {
       path: '/auth/oidc/callback', // oidc登录回调页面

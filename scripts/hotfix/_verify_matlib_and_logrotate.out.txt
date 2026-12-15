@@ -1,0 +1,20 @@
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   40G  5.9G  88% /
+
+daemon.json before='{\n  "registry-mirrors": [\n    "https://docker.m.daocloud.io",\n    "https://mirror.ccs.tencentyun.com"\n  ]\n}\n'
+
+log-opts written
+# NEO4J_USERNAME
+# NEO4J_PASSWORD
+# YUXI_SUPER_ADMIN_NAME
+# YUXI_SUPER_ADMIN_PASSWORD
+base.toml
+
+LOGIN_FAIL {"detail":"登录标识或密码错误"}
+LOGIN_FAIL {"detail":"登录标识或密码错误"}
+LOGIN_FAIL {"detail":"登录标识或密码错误"}
+LOGIN_FAIL {"detail":"登录标识或密码错误"}
+LOGIN_FAIL {"detail":"登录标识或密码错误"}
+login failed
+
+HTTP 401
+{"detail":"请登录后再访问"}

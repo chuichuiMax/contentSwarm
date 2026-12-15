@@ -1,0 +1,19 @@
+PUT backend/package/yuxi/services/estate_project_service.py
+PUT backend/package/yuxi/services/hi_run_designer_service.py
+PUT backend/server/routers/estate_building_router.py
+PUT web/src/apis/estate_building_api.js
+PUT web/src/views/admin/BuildingManageView.vue
+PUT web/src/components/admin/DesignerProfileModal.vue
+PUT docker-compose.yml
+
+no such service: api-dev
+
+health[0]=curl: (28) Operation timed out after 5002 milliseconds with 0 bytes received
+000
+health[1]=000curl: (28) Operation timed out after 5003 milliseconds with 0 bytes received
+health[2]=000curl: (28) Operation timed out after 5001 milliseconds with 0 bytes received
+health[3]=curl: (28) Operation timed out after 5002 milliseconds with 0 000bytes received
+health[4]=000curl: (28) Operation timed out after 5002 milliseconds with 0 bytes received
+health[5]=200
+[32m12-14 15:41:24[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+DESIGNER_OK 李申彪

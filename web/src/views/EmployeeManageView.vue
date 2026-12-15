@@ -7,6 +7,10 @@ import { useRouter } from 'vue-router'
 import { employeeApi } from '@/apis/employee_api'
 import { roleApi } from '@/apis/role_api'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import ModalTitleShare from '@/components/admin/ModalTitleShare.vue'
+import { assetUrl } from '@/utils/assetUrl'
+import { copyTextToClipboard } from '@/utils/clipboard'
+import { buildPmQualificationShareUrl } from '@/utils/estateShareLinks'
 
 const router = useRouter()
 
@@ -51,6 +55,10 @@ const roleOptions = ref([])
 const modalOpen = ref(false)
 const editingId = ref('')
 const form = reactive(emptyForm())
+const qualOpen = ref(false)
+const qualTitle = ref('')
+const qualImages = ref([])
+const qualEmployeeId = ref('')
 
 const modalTitle = computed(() => (editingId.value ? '编辑员工' : '新增员工'))
 const roleSelectOptions = computed(() => {
@@ -86,6 +94,43 @@ const openRoughImages = (employee, scope = 'private') => router.push({
   path: '/materials/images',
   query: { employee_id: employee.id, gallery: 'rough', ...(scope === 'enterprise' ? { scope } : {}) }
 })
+
+const pmQualificationImages = (employee) => {
+  const rows = employee?.pmQualificationImages
+  return Array.isArray(rows) ? rows.filter((url) => typeof url === 'string' && url.trim()) : []
+}
+
+const openPmQualification = (employee) => {
+  const images = pmQualificationImages(employee)
+  if (!images.length) {
+    message.info('暂无项目经理资质证书')
+    return
+  }
+  qualTitle.value = `${employee.name} · 家装施工交付工程师证书`
+  qualImages.value = images.map((url) => assetUrl(url))
+  qualEmployeeId.value = String(employee.id || employee.employee_id || '')
+  qualOpen.value = true
+}
+
+async function sharePmQualification() {
+  if (!qualEmployeeId.value) {
+    message.warning('无法生成分享链接')
+    return
+  }
+  const url = buildPmQualificationShareUrl(
+    {
+      employeeId: qualEmployeeId.value,
+      title: qualTitle.value.replace(/\s*·\s*家装施工交付工程师证书$/, '')
+    },
+    window.location.origin
+  )
+  try {
+    await copyTextToClipboard(url)
+    message.success('分享链接已复制')
+  } catch {
+    message.warning('复制失败，请手动复制链接')
+  }
+}
 
 const loginPortLabel = (ports) => {
   const selected = Array.isArray(ports) ? ports : []
@@ -195,12 +240,26 @@ const openCreate = async () => {
 }
 
 const openEdit = async (employee) => {
-  if (isSystemAccount(employee)) return
+  if (isSystemAccount(employee)) {
+    message.info('系统账号不能在这里编辑')
+    return
+  }
   editingId.value = employee.id
   await loadRoles()
   resetForm(employee)
   modalOpen.value = true
 }
+
+const onRowClick = (employee, event) => {
+  const target = event.target
+  if (target instanceof Element && target.closest('button, a, .ant-switch')) return
+  void openEdit(employee)
+}
+
+const customRow = (record) => ({
+  onClick: (event) => onRowClick(record, event),
+  style: { cursor: isSystemAccount(record) ? 'default' : 'pointer' }
+})
 
 const saveEmployee = async () => {
   const payload = {
@@ -387,7 +446,8 @@ onMounted(async () => {
         :data-source="displayedEmployees"
         :loading="loading"
         :pagination="tablePagination"
-        :scroll="{ x: 'max-content' }"
+        :scroll="{ x: 1680 }"
+        :custom-row="customRow"
         row-key="id"
         @change="handleTableChange"
       >
@@ -409,6 +469,19 @@ onMounted(async () => {
           <template #default="{ record }">{{ loginPortLabel(record.login_port) }}</template>
         </a-table-column>
         <a-table-column title="角色" data-index="role" key="role" :width="96" class-name="employee-nowrap" />
+        <a-table-column title="项目经理资质" key="pm_qualification" :width="132" align="center">
+          <template #default="{ record }">
+            <a-button
+              type="primary"
+              size="small"
+              class="pm-qual-btn"
+              :disabled="!pmQualificationImages(record).length"
+              @click.stop="openPmQualification(record)"
+            >
+              项目经理资质
+            </a-button>
+          </template>
+        </a-table-column>
         <a-table-column
           key="enterprise_rough_image_count"
           :width="150"
@@ -424,7 +497,7 @@ onMounted(async () => {
             <a-button type="link" @click="openRoughImages(record, 'enterprise')">{{ record.enterprise_rough_image_count ?? 0 }}</a-button>
           </template>
         </a-table-column>
-        <a-table-column title="状态" key="enabled" :width="140">
+        <a-table-column title="状态" key="enabled" :width="140" fixed="right">
           <template #default="{ record }">
             <div class="status-cell">
               <a-switch
@@ -440,7 +513,7 @@ onMounted(async () => {
             </div>
           </template>
         </a-table-column>
-        <a-table-column title="操作" key="actions" :width="140">
+        <a-table-column title="操作" key="actions" :width="140" fixed="right">
           <template #default="{ record }">
             <div class="row-actions">
               <template v-if="isSystemAccount(record)">
@@ -528,6 +601,20 @@ onMounted(async () => {
       <div class="employee-form-footer">
         <a-button type="primary" @click="modalOpen = false">取消</a-button>
         <a-button type="primary" :loading="saving" @click="saveEmployee">确定</a-button>
+      </div>
+    </a-modal>
+
+    <a-modal
+      v-model:open="qualOpen"
+      width="720px"
+      :footer="null"
+      destroy-on-close
+    >
+      <template #title>
+        <ModalTitleShare :title="qualTitle || '项目经理资质'" @share="sharePmQualification" />
+      </template>
+      <div class="pm-qual-gallery">
+        <img v-for="(src, index) in qualImages" :key="index" :src="src" alt="项目经理资质证书" />
       </div>
     </a-modal>
   </div>
@@ -667,5 +754,24 @@ onMounted(async () => {
   justify-content: center;
   gap: 16px;
   padding: 8px 0 4px;
+}
+
+.pm-qual-btn {
+  min-width: 108px;
+}
+
+.pm-qual-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 70vh;
+  overflow: auto;
+
+  img {
+    width: 100%;
+    border: 1px solid var(--gray-100);
+    border-radius: 8px;
+    background: var(--gray-0);
+  }
 }
 </style>

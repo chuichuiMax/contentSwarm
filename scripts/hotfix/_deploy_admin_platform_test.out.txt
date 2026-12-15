@@ -1,0 +1,13 @@
+OK web/src/layouts/AppLayout.vue
+OK web/src/router/index.js
+OK web/src/constants/adminPlatformNav.js
+OK web/src/data/adminPlatformSeed.js
+OK web/src/utils/adminPlatformStore.js
+OK web/src/views/admin/BuildingManageView.vue
+OK web/src/views/admin/BuildingDetailView.vue
+OK web/src/views/admin/BuildingSweepPanel.vue
+OK web/src/views/admin/HongyangEncyclopediaView.vue
+OK web/src/views/admin/ProductSolutionView.vue
+web_http=200
+2
+HAS_BUILDINGS

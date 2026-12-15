@@ -1,0 +1,217 @@
+>>> cat /etc/nginx/conf.d/contentswarm-dev-proxy.conf
+# 公网 :8080 → web-dev (Vite 5173)；HyCanvas 走同端口避免 8005/3000 未放行。
+server {
+    listen 8080;
+    listen [::]:8080;
+    server_name _;
+
+    client_max_body_size 30M;
+
+    location ^~ /realtime {
+        proxy_pass http://127.0.0.1:8005;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    location ^~ /api/v1/ {
+        proxy_pass http://127.0.0.1:8005;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    location ^~ /locales/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+    }
+
+    location ^~ /_next/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    location ^~ /dashboard {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    location ^~ /editor {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    location ^~ /share/ {
+        proxy_pass http://127.0.0.1:5050;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:5050;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:5173;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+}
+
+
+>>> curl -sS -m 20 -o /tmp/v_local.js -w 'local %{http_code} %{size_download}\n' http://127.0.0.1:8080/@vite/client; wc -c /tmp/v_local.js
+local 200 205197
+205197 /tmp/v_local.js
+
+
+>>> curl -sS -m 20 -o /tmp/v_pub.js -w 'public %{http_code} %{size_download}\n' http://124.232.148.28:8080/@vite/client; wc -c /tmp/v_pub.js
+public 000 0
+curl: (28) Connection timed out after 20002 milliseconds
+wc: /tmp/v_pub.js: No such file or directory
+
+
+>>> curl -sS -m 20 -o /tmp/v_lan.js -w 'lan %{http_code} %{size_download}\n' http://172.16.103.15:8080/@vite/client; wc -c /tmp/v_lan.js
+lan 200 205197
+205197 /tmp/v_lan.js
+
+
+>>> iptables -L -n -v 2>/dev/null | head -40; iptables -t nat -L -n -v 2>/dev/null | head -40
+Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain FORWARD (policy DROP 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+  18M   41G DOCKER-USER  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+  18M   41G DOCKER-FORWARD  0    --  *      *       0.0.0.0/0            0.0.0.0/0           
+
+Chain OUTPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain DOCKER (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.13          tcp dpt:5173
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.3           tcp dpt:5050
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.11          tcp dpt:8005
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.11          tcp dpt:3000
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.12          tcp dpt:5432
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.8           tcp dpt:7687
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.8           tcp dpt:7474
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.7           tcp dpt:19530
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.7           tcp dpt:9091
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.9           tcp dpt:8002
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.5           tcp dpt:6379
+    0     0 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.2           tcp dpt:9001
+    1    52 ACCEPT     6    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            172.18.0.2           tcp dpt:9000
+    0     0 DROP       0    --  !docker0 docker0  0.0.0.0/0            0.0.0.0/0           
+    0     0 DROP       0    --  !br-ce2cad19973c br-ce2cad19973c  0.0.0.0/0            0.0.0.0/0           
+
+Chain DOCKER-BRIDGE (1 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 DOCKER     0    --  *      docker0  0.0.0.0/0            0.0.0.0/0           
+ 2919  152K DOCKER     0    --  *      br-ce2cad19973c  0.0.0.0/0            0.0.0.0/0           
+
+Chain DOCKER-CT (1 references)
+ pkts bytes target     prot opt in     out     source               destination         
+68775  114M ACCEPT     0    --  *      docker0  0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+  11M   39G ACCEPT     0    --  *      br-ce2cad19973c  0.0.0.0/0            0.0.0.0/0            ctstate RELATED,ESTABLISHED
+
+Chain DOCKER-FORWARD (1 references)
+Chain PREROUTING (policy ACCEPT 22M packets, 1218M bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+ 157K 8433K DOCKER     0    --  *      *       0.0.0.0/0            0.0.0.0/0            ADDRTYPE match dst-type LOCAL
+
+Chain INPUT (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+
+Chain OUTPUT (policy ACCEPT 1897K packets, 139M bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+    9   540 DOCKER     0    --  *      *       0.0.0.0/0           !127.0.0.0/8          ADDRTYPE match dst-type LOCAL
+
+Chain POSTROUTING (policy ACCEPT 1900K packets, 139M bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+ 278K   17M MASQUERADE  0    --  *      !br-ce2cad19973c  172.18.0.0/16        0.0.0.0/0           
+   68  4240 MASQUERADE  0    --  *      !docker0  172.17.0.0/16        0.0.0.0/0           
+
+Chain DOCKER (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    1    52 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:9000 to:172.18.0.2:9000
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:9001 to:172.18.0.2:9001
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:6379 to:172.18.0.5:6379
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:8002 to:172.18.0.9:8002
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:9091 to:172.18.0.7:9091
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:19530 to:172.18.0.7:19530
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:7474 to:172.18.0.8:7474
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:7687 to:172.18.0.8:7687
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:5432 to:172.18.0.12:5432
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:3000 to:172.18.0.11:3000
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:8005 to:172.18.0.11:8005
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:5050 to:172.18.0.3:5050
+    0     0 DNAT       6    --  !br-ce2cad19973c *       0.0.0.0/0            0.0.0.0/0            tcp dpt:5173 to:172.18.0.13:5173
+
+
+>>> sysctl net.ipv4.tcp_rmem net.core.rmem_max 2>/dev/null | head
+net.ipv4.tcp_rmem = 4096	131072	6291456
+net.core.rmem_max = 33554432
+
+
+>>> tail -50 /var/log/nginx/error.log 2>/dev/null; tail -20 /var/log/nginx/access.log 2>/dev/null
+47.105.121.27 - - [25/Nov/2026:05:33:10 +0000] "GET /@fs/etc/passwd?raw?? HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+195.182.16.23 - - [25/Nov/2026:05:50:53 +0000] "GET /SDK/webLanguage HTTP/1.1" 200 350 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/90.0.4430.85 Safari/537.36 Edg/90.0.818.46"
+185.245.183.198 - - [25/Nov/2026:05:53:14 +0000] "GET /etc/passwd HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+185.245.183.198 - - [25/Nov/2026:05:53:14 +0000] "GET /etc/passwd HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+185.245.183.198 - - [25/Nov/2026:05:53:14 +0000] "GET /@fs/etc/passwd?raw?? HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+185.245.183.198 - - [25/Nov/2026:05:53:14 +0000] "GET /etc/passwd HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+185.245.183.198 - - [25/Nov/2026:05:53:14 +0000] "GET /etc/passwd HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+185.245.183.198 - - [25/Nov/2026:05:53:15 +0000] "GET /etc/passwd HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+185.245.183.198 - - [25/Nov/2026:05:53:18 +0000] "GET /etc/passwd HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+185.245.183.198 - - [25/Nov/2026:05:53:51 +0000] "GET /@fs/etc/passwd?raw?? HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+199.165.159.121 - - [25/Nov/2026:05:55:17 +0000] "GET / HTTP/1.1" 200 350 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:142.0) Gecko/20100101 Firefox/142.0"
+199.165.159.121 - - [25/Nov/2026:05:56:36 +0000] "GET /favicon.ico HTTP/1.1" 404 0 "-" "Mozilla/5.0 (Windows NT 10.0; rv:108.0) Gecko/20100101 Firefox/108.0"
+199.165.159.121 - - [25/Nov/2026:05:56:54 +0000] "\x16\x03\x01\x00\xF2\x01\x00\x00\xEE\x03\x03{\xB5\xE2\xE6y4\xF2\xA9x\x1Eb\xF2\x8C\x9B\xF7\x18E\x05\xAC\xF9\xC7\xFA\xC7hq.\x05\x93\xA8\xF5p\xE9 q\xA0\xDE\xC7\x94O\xDD\x8B\xD9i?T^\x9A\xE8\x11I\xAA?\x91.\x0F\x04\xB1+\xEE\xD0\x0E\xFD~8q\x00&\xC0+\xC0/\xC0,\xC00\xCC\xA9\xCC\xA8\xC0\x09\xC0\x13\xC0" 400 166 "-" "-"
+199.165.159.121 - - [25/Nov/2026:05:56:55 +0000] "\x16\x03\x01\x00\xA2\x01\x00\x00\x9E\x03\x03\xE7\x84\xA9\x10\x01\x7F\x81\xF6\x90\xB3\x18\xE7\x99\x09\xD1\xBEG\xFB\xF2\x9A[Zg\x80-\xC2\xA7\x9F[\x82" 400 166 "-" "-"
+199.165.159.121 - - [25/Nov/2026:05:56:59 +0000] "GET /favicon.png HTTP/1.1" 499 0 "-" "Mozilla/5.0 (Windows NT 6.0) AppleWebKit/535.2 (KHTML, like Gecko) Chrome/15.0.874.120 Safari/535.2"
+199.165.159.124 - - [25/Nov/2026:05:57:48 +0000] "GET http://api.ipify.org/?format=json HTTP/1.1" 200 467 "-" "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36"
+199.165.159.123 - - [25/Nov/2026:05:58:09 +0000] "CONNECT www.shadowserver.org:443 HTTP/1.1" 400 166 "-" "-"
+199.165.159.121 - - [25/Nov/2026:05:58:34 +0000] "GET /geoserver/web/ HTTP/1.1" 200 350 "-" "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36"
+47.105.121.27 - - [25/Nov/2026:06:03:44 +0000] "GET /etc/passwd HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+47.105.121.27 - - [25/Nov/2026:06:03:45 +0000] "GET /@fs/etc/passwd?raw?? HTTP/1.1" 404 19 "-" "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleW

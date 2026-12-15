@@ -1,0 +1,45 @@
+TEST PUT backend/server/routers/mp_router.py
+TEST PUT backend/package/yuxi/services/estate_project_service.py
+TEST PUT backend/package/yuxi/services/hi_run_designer_service.py
+ Container api-dev Restarting 
+ Container api-dev Started 
+
+health[0]=000curl: (56) Recv failure: Connection reset by peer
+health[1]=000curl: (56) Recv failure: Connection reset by peer
+health[2]=000curl: (56) Recv failure: Connection reset by peer
+health[3]=000curl: (56) Recv failure: Connection reset by peer
+health[4]=000curl: (56) Recv failure: Connection reset by peer
+health[5]=000curl: (56) Recv failure: Connection reset by peer
+health[6]=000curl: (56) Recv failure: Connection reset by peer
+health[7]=000curl: (56) Recv failure: Connection reset by peer
+health[8]=000curl: (56) Recv failure: Connection reset by peer
+health[9]=000curl: (52) Empty reply from server
+health[10]=000curl: (56) Recv failure: Connection reset by peer
+health[11]=000curl: (56) Recv failure: Connection reset by peer
+health[12]=000curl: (56) Recv failure: Connection reset by peer
+health[13]=000curl: (56) Recv failure: Connection reset by peer
+health[14]=000curl: (56) Recv failure: Connection reset by peer
+health[15]=000curl: (56) Recv failure: Connection reset by peer
+health[16]=000curl: (56) Recv failure: Connection reset by peer
+health[17]=200
+TEST_IMPORT_OK
+[32m12-15 14:32:41[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+[32m12-15 14:32:53[0m [1mINFO[0m [36m__init__.py:83[0m: [1m自动发现智能体: ContentWorkflowAgent 来自 content_workflow[0m
+[32m12-15 14:32:53[0m [1mINFO[0m [36m__init__.py:83[0m: [1m自动发现智能体: ChatbotAgent 来自 chatbot[0m
+[32m12-15 14:32:53[0m [1mINFO[0m [36m__init__.py:83[0m: [1m自动发现智能体: SubAgentBackend 来自 subagent[0m
+env_patch@/opt/contentSwarm: 
+api-dev
+
+health[0]=000curl: (56) Recv failure: Connection reset by peer
+health[1]=000curl: (56) Recv failure: Connection reset by peer
+health[2]=000curl: (56) Recv failure: Connection reset by peer
+health[3]=000curl: (56) Recv failure: Connection reset by peer
+health[4]=000curl: (56) Recv failure: Connection reset by peer
+health[5]=000curl: (56) Recv failure: Connection reset by peer
+health[6]=000curl: (56) Recv failure: Connection reset by peer
+health[7]=000curl: (56) Recv failure: Connection reset by peer
+health[8]=000curl: (56) Recv failure: Connection reset by peer
+health[9]=000curl: (56) Recv failure: Connection reset by peer
+health[10]=000curl: (56) Recv failure: Connection reset by peer
+health[11]=200
+PROD env key present: True

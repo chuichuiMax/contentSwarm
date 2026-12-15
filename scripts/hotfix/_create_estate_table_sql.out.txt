@@ -1,0 +1,47 @@
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+psql:/tmp/estate_buildings.sql:26: NOTICE:  relation "estate_buildings" already exists, skipping
+psql:/tmp/estate_buildings.sql:27: NOTICE:  relation "uq_estate_buildings_code" already exists, skipping
+psql:/tmp/estate_buildings.sql:28: NOTICE:  relation "ix_estate_buildings_name" already exists, skipping
+psql:/tmp/estate_buildings.sql:29: NOTICE:  relation "ix_estate_buildings_enabled" already exists, skipping
+psql:/tmp/estate_buildings.sql:30: NOTICE:  relation "ix_estate_buildings_created_by" already exists, skipping
+                                                    Table "public.estate_buildings"
+      Column      |            Type             | Collation | Nullable | Default | Storage  | Compression | Stats target | Description 
+------------------+-----------------------------+-----------+----------+---------+----------+-------------+--------------+-------------
+ id               | character varying(64)       |           | not null |         | extended |             |              | 
+ code             | character varying(64)       |           | not null |         | extended |             |              | 
+ name             | character varying(120)      |           | not null |         | extended |             |              | 
+ alias            | character varying(120)      |           | not null |         | extended |             |              | 
+ source           | character varying(32)       |           | not null |         | extended |             |              | 
+ province         | character varying(32)       |           | not null |         | extended |             |              | 
+ city             | character varying(32)       |           | not null |         | extended |             |              | 
+ district         | character varying(32)       |           | not null |         | extended |             |              | 
+ address          | character varying(255)      |           | not null |         | extended |             |              | 
+ attr             | character varying(32)       |           | not null |         | extended |             |              | 
+ type             | character varying(32)       |           | not null |         | extended |             |              | 
+ company          | character varying(80)       |           | not null |         | extended |             |              | 
+ creator          | character varying(80)       |           | not null |         | extended |             |              | 
+ developer        | character varying(120)      |           | not null |         | extended |             |              | 
+ property_company | character varying(120)      |           | not null |         | extended |             |              | 
+ price_per_sqm    | character varying(32)       |           | not null |         | extended |             |              | 
+ design_units     | integer                     |           | not null |         | plain    |             |              | 
+ building_units   | integer                     |           | not null |         | plain    |             |              | 
+ completed_units  | integer                     |           | not null |         | plain    |             |              | 
+ enabled          | boolean                     |           | not null |         | plain    |             |              | 
+ created_by       | character varying(64)       |           | not null |         | extended |             |              | 
+ created_at       | timestamp without time zone |           |          |         | plain    |             |              | 
+ updated_at       | timestamp without time zone |           |          |         | plain    |             |              | 
+Indexes:
+    "estate_buildings_pkey" PRIMARY KEY, btree (id)
+    "ix_estate_buildings_created_by" btree (created_by)
+    "ix_estate_buildings_enabled" btree (enabled)
+    "ix_estate_buildings_name" btree (name)
+    "uq_estate_buildings_code" UNIQUE CONSTRAINT, btree (code)
+Access method: heap
+
+
+HTTP 401
+{"detail":"请登录后再访问"}

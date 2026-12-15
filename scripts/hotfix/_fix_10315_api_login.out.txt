@@ -1,0 +1,60 @@
+PUT backend/package/yuxi/services/ai_cover_template_service.py
+[stderr]
+ Container api-dev Restarting 
+ Container worker-dev Restarting 
+ Container worker-dev Started 
+ Container api-dev Started
+health[0]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[1]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[2]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[3]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[4]=000
+[stderr]
+curl: (52) Empty reply from server
+health[5]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[6]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[7]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[8]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[9]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[10]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[11]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[12]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[13]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[14]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[15]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[16]=000
+[stderr]
+curl: (56) Recv failure: Connection reset by peer
+health[17]=200
+health_8080=200
+worker=Up 37 seconds (healthy)

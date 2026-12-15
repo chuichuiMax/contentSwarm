@@ -254,6 +254,7 @@ def _user_row(user: User, rough_image_count: int = 0, enterprise_rough_image_cou
         "updated_at": format_utc_datetime(user.created_at),
         "rough_image_count": rough_image_count,
         "enterprise_rough_image_count": enterprise_rough_image_count,
+        "pmQualificationImages": [],
     }
 
 

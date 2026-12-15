@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from yuxi.services.estate_building_service import (
+    EstateBuildingCreate,
+    _row_payload,
+    floor_plan_rooms,
+    floor_plan_unit,
+    plan_upload_target,
+)
+
+
+def test_row_payload_requires_name_and_fills_defaults():
+    with pytest.raises(ValidationError):
+        EstateBuildingCreate(name="")
+
+    data = _row_payload(
+        EstateBuildingCreate(name=" 桃李九章 ", district="芙蓉区", designUnits=3),
+        created_by="u1",
+        item_id="b1",
+    )
+    assert data["id"] == "b1"
+    assert data["name"] == "桃李九章"
+    assert data["district"] == "芙蓉区"
+    assert data["design_units"] == 3
+    assert data["building_units"] == 3
+    assert data["completed_units"] == 3
+    assert data["developer"] == "长沙润湘置业开发有限公司"
+    assert data["property_company"] == "暂无资料"
+    assert data["code"].startswith("L43")
+    assert data["created_by"] == "u1"
+    assert data["attr"] == "重点楼盘"
+    assert data["type"] == "毛坯"
+
+
+def test_row_payload_keeps_explicit_units_and_code():
+    data = _row_payload(
+        EstateBuildingCreate(
+            name="洋湖天序",
+            code="L43019990001",
+            designUnits=2,
+            buildingUnits=4,
+            completedUnits=6,
+            propertyCompany="某某物业",
+            developer="保利",
+            attr="现盘",
+            type="精装",
+        ),
+        created_by="u2",
+    )
+    assert data["code"] == "L43019990001"
+    assert data["attr"] == "现盘"
+    assert data["type"] == "精装"
+    assert data["design_units"] == 2
+    assert data["building_units"] == 4
+    assert data["completed_units"] == 6
+    assert data["property_company"] == "某某物业"
+    assert data["developer"] == "保利"
+
+
+def test_floor_plan_rooms_reads_layout_not_type_code():
+    assert floor_plan_rooms("A3户型") == (0, "户型")
+    assert floor_plan_rooms("三室两厅") == (3, "三居")
+    assert floor_plan_rooms("4居") == (4, "四居")
+    unit = floor_plan_unit(index=1, title="A3户型", image="/public/estate-huxing/b1/01.jpg")
+    assert unit["id"] == "fp-1"
+    assert unit["label"] == "户型"
+    assert unit["image"].endswith("/01.jpg")
+    assert unit["title"] == "A3户型"
+
+
+def test_plan_upload_accepts_office_files_and_rejects_images():
+    name, object_name, content_type = plan_upload_target(r"C:\tmp\岭南府方案.PDF")
+    assert name == "岭南府方案.PDF"
+    assert object_name.startswith("estate-plans/")
+    assert object_name.endswith(".pdf")
+    assert content_type == "application/pdf"
+
+    with pytest.raises(ValueError, match="Word、Excel、PDF"):
+        plan_upload_target("cover.png")

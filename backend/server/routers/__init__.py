@@ -39,6 +39,8 @@ from server.routers.material_library_router import material_library, public_shar
 from server.routers.material_audience_router import material_audiences
 from server.routers.material_integration_router import material_integration
 from server.routers.dangjia_router import dangjia
+from server.routers.estate_building_router import estate_buildings
+from server.routers.encyclopedia_router import encyclopedia
 
 _LITE_MODE = os.environ.get("LITE_MODE", "").lower() in ("true", "1")
 
@@ -85,6 +87,8 @@ router.include_router(case_visits)  # 访客预约与客资报表
 router.include_router(case_shares)  # PC 案例分享统计
 router.include_router(requirement_lists)  # PC / 公开访客提交 /api/requirement-lists/*
 router.include_router(dangjia)  # /api/dangjia/* 当家外部内容接入
+router.include_router(estate_buildings)  # /api/estate-buildings/* 楼盘管理
+router.include_router(encyclopedia)  # /api/encyclopedia/* 鸿扬百科文档识别
 
 if not _LITE_MODE:
     from server.routers.graph_router import graph

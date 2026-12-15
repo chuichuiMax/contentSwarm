@@ -17,6 +17,8 @@ from yuxi.content.generation import (
 from yuxi.utils.line_breaks import normalize_escaped_newlines
 from yuxi.content_cover.ai_cover_prompt import (
     ai_cover_prompt_controls,
+    format_case_share_title_parts,
+    is_case_share_content_type,
     normalize_cover_form_values,
 )
 from yuxi.content_cover.handwritten_quote_prompt import (
@@ -666,13 +668,34 @@ async def _create_direct_cover_job(run, output) -> dict:
                 {
                     **(content_brief.get("business_variables") or {}),
                     **(content_brief.get("form_values") or {}),
+                    "user_request": payload.get("user_request")
+                    or content_brief.get("user_request")
+                    or (content_brief.get("business_variables") or {}).get("user_request"),
+                    "original_user_request": content_brief.get("original_user_request"),
                 }
             )
             task_row = await ContentRepository(db).get_task_for_user(run.thread_id, user)
             content_type_code = str((task_row.content_type_code if task_row else "") or "")
             content_type_name = str(
-                content_brief.get("typeName") or content_brief.get("content_type_name") or ""
+                content_brief.get("typeName")
+                or content_brief.get("content_type_name")
+                or content_type_identity_from_payload(payload)[1]
+                or ""
             )
+            # 案例分享封面文案以表单字段为准（楼盘/区域/面积/风格），避免沿用营销标题或目录示例。
+            if is_case_share_content_type(
+                content_type_code=content_type_code,
+                content_type_name=content_type_name,
+            ):
+                case_title, case_subtitle = format_case_share_title_parts(
+                    title=title,
+                    subtitle=subtitle,
+                    form_values=form_values,
+                )
+                if case_title:
+                    title = case_title
+                if case_subtitle:
+                    subtitle = case_subtitle
             prompt_controls = ai_cover_prompt_controls(visual_material)
             from yuxi.services.ai_cover_template_service import cover_generation_selection
 

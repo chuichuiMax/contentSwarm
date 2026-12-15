@@ -1,0 +1,16 @@
+{
+  "steps": [
+    "huxing-db"
+  ],
+  "results": {
+    "huxing-db": {
+      "buildings": 1934,
+      "images": 11952,
+      "skipped_no_building": 76,
+      "skipped_no_folder": 0,
+      "skipped_deleted": 2162
+    }
+  }
+}
+[32m12-15 12:32:45[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+[32m12-15 12:32:46[0m [34m[1mDEBUG[0m [36mclient.py:71[0m: [34m[1mDocker MinIOClient public_endpoint: localhost:9000[0m

@@ -2102,6 +2102,7 @@ class ContentEmployee(Base):
     enabled = Column(Boolean, nullable=False, default=True, index=True)
     avatar = Column(String(1024), nullable=True)
     bio = Column(Text, nullable=True)
+    pm_qualification_images = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
     last_login_at = Column(DateTime, nullable=True)
     created_by = Column(String(64), nullable=False, index=True)
     created_at = Column(DateTime, default=utc_now_naive)
@@ -2122,6 +2123,7 @@ class ContentEmployee(Base):
             "enabled": bool(self.enabled),
             "avatar": self.avatar,
             "bio": self.bio or "",
+            "pmQualificationImages": list(self.pm_qualification_images or []),
             "last_login_at": format_utc_datetime(self.last_login_at),
             "created_by": self.created_by,
             "created_at": format_utc_datetime(self.created_at),
@@ -2512,3 +2514,138 @@ class ContentMpFavorite(Base):
     created_at = Column(DateTime, default=utc_now_naive)
 
     __table_args__ = (UniqueConstraint("employee_id", "task_id", name="uq_content_mp_favorites_employee_task"),)
+
+
+class AdminPlatformBundle(Base):
+    """PC 管理平台 localStorage 数据集（动态/方案/扫楼/相册元数据）服务端镜像。"""
+
+    __tablename__ = "admin_platform_bundles"
+
+    id = Column(String(32), primary_key=True, default="global")
+    payload = Column(JSON, nullable=False, default=dict)
+    updated_by = Column(String(64), nullable=False, default="")
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive)
+
+
+class EstateBuilding(Base):
+    """楼盘管理主数据。"""
+
+    __tablename__ = "estate_buildings"
+    __table_args__ = (UniqueConstraint("code", name="uq_estate_buildings_code"),)
+
+    id = Column(String(64), primary_key=True)
+    code = Column(String(64), nullable=False)
+    name = Column(String(120), nullable=False, index=True)
+    alias = Column(String(120), nullable=False, default="")
+    source = Column(String(32), nullable=False, default="ERP")
+    province = Column(String(32), nullable=False, default="湖南省")
+    city = Column(String(32), nullable=False, default="长沙市")
+    district = Column(String(32), nullable=False, default="")
+    address = Column(String(255), nullable=False, default="")
+    attr = Column(String(32), nullable=False, default="重点楼盘")
+    type = Column(String(32), nullable=False, default="毛坯")
+    company = Column(String(80), nullable=False, default="")
+    creator = Column(String(80), nullable=False, default="")
+    developer = Column(String(120), nullable=False, default="")
+    property_company = Column(String(120), nullable=False, default="暂无资料")
+    price_per_sqm = Column(String(32), nullable=False, default="8500")
+    design_units = Column(Integer, nullable=False, default=0)
+    building_units = Column(Integer, nullable=False, default=0)
+    completed_units = Column(Integer, nullable=False, default=0)
+    enabled = Column(Boolean, nullable=False, default=True, index=True)
+    floor_plans = Column(JSON, nullable=False, default=list, server_default=text("'[]'"))
+    detail_profile = Column(JSON, nullable=False, default=dict, server_default=text("'{}'"))
+    created_by = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now_naive)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive)
+
+    def to_dict(self) -> dict[str, Any]:
+        design_units = int(self.design_units or 0)
+        building_units = int(self.building_units or 0)
+        completed_units = int(self.completed_units or 0)
+        return {
+            "id": self.id,
+            "code": self.code,
+            "name": self.name,
+            "alias": self.alias or "",
+            "source": self.source or "ERP",
+            "province": self.province or "",
+            "city": self.city or "",
+            "district": self.district or "",
+            "address": self.address or "",
+            "attr": self.attr or "",
+            "type": self.type or "",
+            "company": self.company or "",
+            "creator": self.creator or "",
+            "developer": self.developer or "",
+            "propertyCompany": self.property_company or "",
+            "pricePerSqm": self.price_per_sqm or "",
+            "designUnits": design_units,
+            "buildingUnits": building_units,
+            "completedUnits": completed_units,
+            "unitCount": design_units,
+            "enabled": bool(self.enabled),
+            "floorPlans": list(self.floor_plans or []),
+            "detailProfile": dict(self.detail_profile or {}),
+            "createdBy": self.created_by,
+            "createdAt": format_utc_datetime(self.created_at),
+            "updatedAt": format_utc_datetime(self.updated_at),
+        }
+
+
+class EncyclopediaFile(Base):
+    """鸿扬百科上传文件及其识别分段。"""
+
+    __tablename__ = "encyclopedia_files"
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(200), nullable=False)
+    file_type = Column(String(32), nullable=False, default="word")
+    source_name = Column(String(255), nullable=False, default="")
+    uploader = Column(String(80), nullable=False, default="")
+    outline = Column(JSON, nullable=False)
+    created_by = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now_naive)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "type": self.file_type or "word",
+            "sourceName": self.source_name or "",
+            "uploader": self.uploader or "",
+            "uploadedAt": format_utc_datetime(self.created_at),
+            "outline": self.outline or {},
+            "createdAt": format_utc_datetime(self.created_at),
+        }
+
+
+class EncyclopediaShare(Base):
+    """鸿扬百科分享链接，打开后展示勾选的分段。"""
+
+    __tablename__ = "encyclopedia_shares"
+
+    id = Column(String(64), primary_key=True)
+    title = Column(String(80), nullable=False)
+    outline = Column(JSON, nullable=False)
+    created_by = Column(String(64), nullable=False, default="")
+    created_at = Column(DateTime, default=utc_now_naive)
+
+    def to_public_dict(self) -> dict[str, Any]:
+        outline = self.outline or {}
+        sharer = outline.get("sharer") if isinstance(outline.get("sharer"), dict) else {}
+        return {
+            "id": self.id,
+            "title": outline.get("title") or self.title,
+            "parts": outline.get("parts") or [],
+            "sheets": outline.get("sheets") if isinstance(outline.get("sheets"), list) else [],
+            "hide_brand": bool(outline.get("hide_brand")),
+            "share_kind": outline.get("share_kind") or "",
+            "sheet_groups": outline.get("sheet_groups") if isinstance(outline.get("sheet_groups"), list) else [],
+            "unit_gallery": outline.get("unit_gallery") if isinstance(outline.get("unit_gallery"), dict) else None,
+            "sharer": {
+                "name": sharer.get("name") or "",
+                "role": sharer.get("role") or "",
+                "phone": sharer.get("phone") or "",
+            },
+        }

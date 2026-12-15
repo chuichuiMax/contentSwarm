@@ -1,0 +1,99 @@
+>>> df -h / /var/lib/docker 2>&1 | head -20
+Filesystem                         Size  Used Avail Use% Mounted on
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   46G     0 100% /
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   46G     0 100% /
+
+
+>>> free -h | head -5
+               total        used        free      shared  buff/cache   available
+Mem:           7.7Gi       4.3Gi       1.4Gi        14Mi       2.4Gi       3.3Gi
+Swap:           11Gi       2.9Gi       9.1Gi
+
+
+>>> docker inspect postgres --format '{{.State.Status}} {{.State.Health.Status}} OOM={{.State.OOMKilled}} Exit={{.State.ExitCode}} Started={{.State.StartedAt}}'
+running unhealthy OOM=false Exit=0 Started=2026-10-21T03:26:51.336060217Z
+
+
+>>> ls -lah /var/lib/docker/containers/$(docker inspect -f '{{.Id}}' postgres)/ 2>&1 | head -20
+total 3.1M
+drwx--x---  4 root root 4.0K Oct 21 03:26 .
+drwx--x--- 14 root root 4.0K Nov  4 01:54 ..
+-rw-r-----  1 root root 3.1M Nov 25 08:01 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7-json.log
+drwx------  2 root root 4.0K Sep 24 04:03 checkpoints
+-rw-------  1 root root 5.7K Oct 21 03:26 config.v2.json
+-rw-------  1 root root 1.6K Oct 21 03:26 hostconfig.json
+-rw-r--r--  1 root root   13 Oct 21 03:26 hostname
+-rw-r--r--  1 root root  173 Oct 21 03:26 hosts
+drwx--x---  2 root root 4.0K Sep 24 04:03 mounts
+-rw-r--r--  1 root root  334 Oct 21 03:26 resolv.conf
+-rw-r--r--  1 root root   71 Oct 21 03:26 resolv.conf.hash
+
+
+>>> cd /srv/contentswarm && docker compose --env-file .env restart postgres
+ Container postgres Restarting 
+ Container postgres Started 
+
+
+ready[0] /var/run/postgresql:5432 - no response
+ready[1] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[2] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[3] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[4] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[5] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[6] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[7] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[8] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[9] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[10] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[11] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[12] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[13] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[14] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[15] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[16] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[17] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[18] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[19] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[20] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[21] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[22] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[23] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+===status===
+postgres Restarting (1) 21 seconds ago
+Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+
+===api===
+{"detail":"请登录后再访问"}
+HTTP 401
+
+===api logs===
+  File "/usr/local/lib/python3.12/site-packages/sqlalchemy/dialects/postgresql/asyncpg.py", line 955, in connect
+    await_only(creator_fn(*arg, **kw)),
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sqlalchemy/util/_concurrency_py3k.py", line 132, in await_only
+    return current.parent.switch(awaitable)  # type: ignore[no-any-return,attr-defined] # noqa: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/sqlalchemy/util/_concurrency_py3k.py", line 196, in greenlet_spawn
+    value = await result
+            ^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/asyncpg/connection.py", line 2443, in connect
+    return await connect_utils._connect(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1249, in _connect
+    raise last_error or exceptions.TargetServerAttributeNotMatched(
+  File "/usr/local/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1218, in _connect
+    conn = await _connect_addr(
+           ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1054, in _connect_addr
+    return await __connect_addr(params, True, *args)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 1099, in __connect_addr
+    tr, pr = await connector
+             ^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/site-packages/asyncpg/connect_utils.py", line 969, in _create_ssl_connection
+    tr, pr = await loop.create_connection(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "uvloop/loop.pyx", line 1982, in create_connection
+socket.gaierror: [Errno -3] Temporary failure in name resolution
+11-25 16:03:31 INFO: 172.18.0.1:39148 - "GET /api/material-library/items?material_type=cover_template&page=1&page_size=100&sort=newest HTTP/1.1" 401 - 2ms
+[32m11-25 16:03:31[0m [31m[1mERROR[0m [36mmanager.py:1223[0m: [31m[1mPostgreSQL async operation failed: 401: 请登录后再访问[0m

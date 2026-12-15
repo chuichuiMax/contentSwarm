@@ -1,0 +1,37 @@
+PUT web/src/utils/downloadCsv.js -> /srv/contentswarm
+PUT web/src/views/admin/BuildingSweepPanel.vue -> /srv/contentswarm
+TEST downloadCsv_refs=2 vite=200
+PUT web/src/utils/downloadCsv.js -> /opt/contentSwarm
+PUT web/src/views/admin/BuildingSweepPanel.vue -> /opt/contentSwarm
+              167.31 kB │ gzip:  52.57 kB
+dist/assets/objective-cpp-BcDLjIgO.js                    171.96 kB │ gzip:  30.98 kB
+dist/assets/javascript-T-r0ympo.js                       174.88 kB │ gzip:  16.68 kB
+dist/assets/tsx-BvQWfPf8.js                              175.59 kB │ gzip:  16.67 kB
+dist/assets/jsx-CxYKvW7u.js                              177.84 kB │ gzip:  16.76 kB
+dist/assets/ContentStudioView-4Yd6PcZl.js                178.80 kB │ gzip:  49.19 kB
+dist/assets/typescript-q5gMggVL.js                       181.13 kB │ gzip:  16.28 kB
+dist/assets/angular-ts-CC9vTJMq.js                       183.73 kB │ gzip:  16.78 kB
+dist/assets/index-Cv4tCqjP.js                            187.86 kB │ gzip:  60.18 kB
+dist/assets/vue-vine-DUZ22jZ2.js                         190.05 kB │ gzip:  18.07 kB
+dist/assets/MarkdownPreview-MEygxW49.js                  218.82 kB │ gzip:  71.51 kB
+dist/assets/wolfram-B74kFcZZ.js                          262.38 kB │ gzip:  77.63 kB
+dist/assets/MindMapSection-C7F1RTB6.js                   306.12 kB │ gzip: 109.81 kB
+dist/assets/dist-D683hfa-.js                             366.87 kB │ gzip: 123.66 kB
+dist/assets/wasm-B6wK6ycF.js                             622.32 kB │ gzip: 232.09 kB
+dist/assets/cpp-D1M4aimy.js                              626.12 kB │ gzip:  48.09 kB
+dist/assets/emacs-lisp-COWNQNP9.js                       779.87 kB │ gzip: 197.55 kB
+dist/assets/DashboardView-hirulVpw.js                  1,149.84 kB │ gzip: 376.59 kB
+dist/assets/KnowledgeGraphSection-DA-4X409.js          1,434.45 kB │ gzip: 413.28 kB
+dist/assets/agent-Dj56_gSG.js                          1,451.55 kB │ gzip: 441.32 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] Warning:[0m src/utils/adminPlatformStore.js is dynamically imported by src/utils/adminPlatformBundleSync.js but also statically imported by src/views/admin/BuildingDetailView.vue, src/views/admin/BuildingSweepPanel.vue, src/views/admin/BuildingUnitFolderView.vue, src/views/admin/BuildingUnitGalleryView.vue, src/views/admin/HongyangEncyclopediaView.vue, ..., dynamic import will not move module into another chunk.
+
+✓ built in 5.41s
+web_build_ok
+
+PROD index=index_ok sweep_chunk=/opt/contentSwarm/web/dist-live/assets/BuildingDetailView-o7Lqu8sW.js

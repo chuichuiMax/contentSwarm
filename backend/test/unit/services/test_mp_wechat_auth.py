@@ -166,3 +166,23 @@ async def test_invalid_wechat_login_response_never_creates_session(auth, httpx_m
         await service.login_by_wechat_code(service.WechatCodePayload(code="invalid"))
     assert exc.value.detail["error"]["code"] == "WECHAT_CODE_INVALID"
     auth.redis.setex.assert_not_awaited()
+
+
+async def test_wechat_login_maps_redis_failure_to_service_unavailable(auth, httpx_mock, monkeypatch):
+    httpx_mock.add_response(
+        method="GET",
+        json={"openid": "verified-openid", "session_key": "verified-key"},
+    )
+    monkeypatch.setattr(service, "get_redis_client", AsyncMock(side_effect=RuntimeError("Redis connection failed")))
+    with pytest.raises(HTTPException) as exc:
+        await service.login_by_wechat_code(service.WechatCodePayload(code="wx-login-code"))
+    assert exc.value.status_code == 503
+    assert exc.value.detail["error"]["code"] == "SESSION_STORE_UNAVAILABLE"
+
+
+async def test_wechat_login_maps_non_json_response_to_bad_gateway(auth, httpx_mock):
+    httpx_mock.add_response(method="GET", text="upstream unavailable")
+    with pytest.raises(HTTPException) as exc:
+        await service.login_by_wechat_code(service.WechatCodePayload(code="wx-login-code"))
+    assert exc.value.status_code == 502
+    assert exc.value.detail["error"]["code"] == "WECHAT_BAD_RESPONSE"

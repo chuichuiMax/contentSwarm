@@ -1,0 +1,396 @@
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { message } from 'ant-design-vue'
+import { ArrowLeft } from 'lucide-vue-next'
+import { estateBuildingApi } from '@/apis/estate_building_api'
+import { adminPlatformStore } from '@/utils/adminPlatformStore'
+import BuildingUnitFolderView from '@/views/admin/BuildingUnitFolderView.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const building = ref(null)
+const folders = ref([])
+const keyword = ref('')
+const createOpen = ref(false)
+const form = reactive({
+  buildingNo: '',
+  roomNo: '',
+  area: '',
+  remark: ''
+})
+
+const buildingId = computed(() => String(route.params.id || ''))
+const unitId = computed(() => String(route.query.unit || ''))
+const currentUnit = computed(() =>
+  adminPlatformStore.unitsForBuilding(buildingId.value).find((unit) => String(unit.id) === unitId.value) || null
+)
+
+const activeFolder = computed(() => {
+  const folderId = String(route.query.folder || '')
+  if (!folderId) return null
+  return folders.value.find((row) => String(row.id) === folderId) || null
+})
+
+const filteredFolders = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  if (!q) return folders.value
+  return folders.value.filter((row) =>
+    [row.name, row.remark].join(' ').toLowerCase().includes(q)
+  )
+})
+
+function loadFolders() {
+  folders.value = adminPlatformStore.unitGalleriesForBuilding(buildingId.value, unitId.value)
+}
+
+function galleryLocation(extra = {}) {
+  const query = {}
+  if (unitId.value) query.unit = unitId.value
+  return {
+    name: 'AdminPlatformBuildingUnitGallery',
+    params: { id: buildingId.value },
+    query: { ...query, ...extra }
+  }
+}
+
+async function loadBuilding() {
+  try {
+    const data = await estateBuildingApi.listBuildings()
+    const rows = Array.isArray(data?.buildings) ? data.buildings : []
+    building.value = rows.find((row) => String(row.id) === buildingId.value) || null
+  } catch (err) {
+    message.error(err?.message || '加载楼盘失败')
+    building.value = null
+  }
+  if (!building.value) {
+    message.error('未找到该楼盘')
+    router.replace({ name: 'AdminPlatformBuildings' })
+    return
+  }
+  loadFolders()
+  const folderId = String(route.query.folder || '')
+  if (folderId && !folders.value.some((row) => String(row.id) === folderId)) {
+    message.warning('未找到该户型图库')
+    router.replace(galleryLocation())
+  }
+}
+
+function goBack() {
+  router.push({
+    name: 'AdminPlatformBuildingDetail',
+    params: { id: buildingId.value },
+    query: { tab: '户型' }
+  })
+}
+
+function resetForm() {
+  form.buildingNo = ''
+  form.roomNo = ''
+  form.area = ''
+  form.remark = ''
+}
+
+function openFolder(folder) {
+  router.push(galleryLocation({ folder: folder.id }))
+}
+
+function closeFolder() {
+  router.push(galleryLocation())
+}
+
+function openCreate() {
+  if (!unitId.value) {
+    message.warning('请从具体户型进入后再新建图库')
+    return
+  }
+  resetForm()
+  createOpen.value = true
+}
+
+function folderName(buildingNo, roomNo, area) {
+  return `${buildingNo}栋${roomNo}室-${area}㎡`
+}
+
+function submitCreate() {
+  const buildingNo = form.buildingNo.trim()
+  const roomNo = form.roomNo.trim()
+  const areaText = form.area.trim().replace(/㎡$/, '')
+  const areaValue = Number(areaText)
+  if (!buildingNo || !roomNo) {
+    message.warning('请填写栋和室')
+    return
+  }
+  if (!areaText || !Number.isFinite(areaValue) || areaValue <= 0) {
+    message.warning('请填写面积')
+    return
+  }
+  const area = String(areaValue)
+  const name = folderName(buildingNo, roomNo, area)
+  const all = adminPlatformStore.loadUnitGalleries()
+  const duplicated = all.some(
+    (row) =>
+      String(row.buildingId) === buildingId.value &&
+      String(row.unitId || '') === unitId.value &&
+      row.name === name
+  )
+  if (duplicated) {
+    message.warning('该户型图库已存在')
+    return
+  }
+  all.unshift({
+    id: `ug-${Date.now()}`,
+    buildingId: buildingId.value,
+    buildingNo,
+    roomNo,
+    area,
+    name,
+    unitId: unitId.value,
+    remark: form.remark.trim()
+  })
+  if (!adminPlatformStore.saveUnitGalleries(all)) {
+    message.error('保存失败，请稍后重试')
+    return
+  }
+  loadFolders()
+  createOpen.value = false
+  message.success('户型图库已创建')
+}
+
+watch(() => [route.params.id, route.query.unit], loadBuilding)
+
+onMounted(loadBuilding)
+</script>
+
+<template>
+  <BuildingUnitFolderView
+    v-if="building && activeFolder"
+    :building="building"
+    :folder="activeFolder"
+    :unit="currentUnit"
+    @back="closeFolder"
+  />
+  <div v-else-if="building" class="admin-platform-page">
+    <div class="gallery-head">
+      <a-breadcrumb>
+        <a-breadcrumb-item>工作区</a-breadcrumb-item>
+        <a-breadcrumb-item>
+          <a-button type="link" class="crumb-link" @click="goBack">楼盘管理-户型-图库</a-button>
+        </a-breadcrumb-item>
+        <a-breadcrumb-item>{{ currentUnit ? `${building.name} · ${currentUnit.title}` : building.name }}</a-breadcrumb-item>
+      </a-breadcrumb>
+      <div class="gallery-title-row">
+        <a-button type="link" class="back-link" @click="goBack">
+          <ArrowLeft :size="16" />返回
+        </a-button>
+        <h1>{{ currentUnit ? `${building.name} · ${currentUnit.title}` : building.name }}</h1>
+        <a-button type="primary" @click="openCreate">新建户型图库</a-button>
+      </div>
+    </div>
+
+    <div class="page-body">
+      <a-input
+        v-model:value="keyword"
+        allow-clear
+        placeholder="输入搜索关键词"
+        class="search"
+      />
+      <div v-if="filteredFolders.length" class="folder-grid">
+        <button
+          v-for="folder in filteredFolders"
+          :key="folder.id"
+          type="button"
+          class="folder-card"
+          @click="openFolder(folder)"
+        >
+          <span class="folder-icon" aria-hidden="true" />
+          <strong :title="folder.remark || folder.name">{{ folder.name }}</strong>
+        </button>
+      </div>
+      <a-empty
+        v-else
+        :description="keyword.trim() ? '没有匹配的户型图库' : '还没有户型图库'"
+      />
+    </div>
+
+    <a-modal
+      v-model:open="createOpen"
+      title="新建户型图库"
+      width="720px"
+      destroy-on-close
+      @cancel="createOpen = false"
+    >
+      <template #footer>
+        <a-button type="primary" @click="createOpen = false">取消</a-button>
+        <a-button type="primary" @click="submitCreate">确定</a-button>
+      </template>
+      <div class="gallery-form">
+        <div class="form-row">
+          <span class="form-label">楼盘名称</span>
+          <a-input :value="building.name" disabled />
+        </div>
+        <div class="form-row">
+          <span class="form-label required">详细地址</span>
+          <div class="address-inputs">
+            <a-input v-model:value="form.buildingNo" placeholder="例如：8" />
+            <span>栋</span>
+            <a-input v-model:value="form.roomNo" placeholder="例如：808" />
+            <span>室</span>
+          </div>
+        </div>
+        <div class="form-row">
+          <span class="form-label required">面积㎡</span>
+          <a-input v-model:value="form.area" placeholder="请输入面积" />
+        </div>
+        <div class="form-row">
+          <span class="form-label">备注</span>
+          <a-textarea
+            v-model:value="form.remark"
+            :rows="3"
+            maxlength="255"
+            placeholder="请说明图库收纳的图片范围，方便团队快速判断"
+          />
+        </div>
+      </div>
+    </a-modal>
+  </div>
+</template>
+
+<style scoped lang="less">
+.admin-platform-page {
+  min-height: 100%;
+  background: var(--gray-0);
+}
+
+.gallery-head {
+  padding: 16px var(--page-padding) 0;
+}
+
+.crumb-link {
+  padding: 0;
+  height: auto;
+}
+
+.gallery-title-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  margin-top: 16px;
+
+  h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .ant-btn-primary {
+    justify-self: end;
+  }
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  padding: 0;
+  height: auto;
+}
+
+.page-body {
+  padding: 20px var(--page-padding) 40px;
+}
+
+.search {
+  width: min(320px, 100%);
+  margin-bottom: 36px;
+}
+
+.folder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 28px 24px;
+}
+
+.folder-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+
+  strong {
+    max-width: 100%;
+    color: var(--gray-800);
+    font-size: 14px;
+    font-weight: 400;
+    text-align: center;
+    word-break: break-all;
+  }
+}
+
+.folder-icon {
+  position: relative;
+  width: 96px;
+  height: 68px;
+  border-radius: 0 10px 10px 10px;
+  background: var(--color-warning-500);
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: -12px;
+    left: 0;
+    width: 40px;
+    height: 14px;
+    border-radius: 6px 6px 0 0;
+    background: var(--color-warning-500);
+  }
+}
+
+.gallery-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 8px;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: start;
+  gap: 12px;
+}
+
+.form-label {
+  padding-top: 6px;
+  color: var(--gray-800);
+  text-align: right;
+
+  &.required::before {
+    margin-right: 2px;
+    color: var(--color-error-600);
+    content: '*';
+  }
+}
+
+.address-inputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  .ant-input {
+    flex: 1;
+  }
+
+  span {
+    flex: none;
+    color: var(--gray-800);
+  }
+}
+</style>

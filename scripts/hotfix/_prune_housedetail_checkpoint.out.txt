@@ -1,0 +1,6 @@
+mark-deleted 规则命中 id 数（名单）: 2186
+checkpoint 清理前: 2630
+checkpoint 剔除: 0
+checkpoint 清理后: 2630
+无变更，未写文件
+[32m12-15 10:58:59[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m

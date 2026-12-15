@@ -522,8 +522,8 @@ def build_mp_brief_payload(
     photo_ids: list[str] = []
     if service_entry != "好评笔记" and str(cover_asset_id or "").strip():
         photo_ids = _cover_asset_ids(str(cover_asset_id).strip(), cover_asset_ids)
-        values["cover_asset_id"] = photo_ids[0]
-        values["cover_asset_ids"] = photo_ids
+    values["cover_asset_id"] = photo_ids[0]
+    values["cover_asset_ids"] = photo_ids
     else:
         values.pop("cover_asset_id", None)
         values.pop("cover_asset_ids", None)
@@ -799,9 +799,9 @@ async def _invalidate_wechat_access_token() -> None:
 async def _wechat_access_token(appid: str, secret: str, *, force_refresh: bool = False) -> str:
     redis = await get_redis_client()
     if not force_refresh:
-        cached = await redis.get("mp:wx:access_token")
-        if cached:
-            return cached.decode() if isinstance(cached, bytes) else str(cached)
+    cached = await redis.get("mp:wx:access_token")
+    if cached:
+        return cached.decode() if isinstance(cached, bytes) else str(cached)
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.post(
             "https://api.weixin.qq.com/cgi-bin/stable_token",
@@ -871,8 +871,8 @@ def _decrypt_wechat_phone(session_key: str, encrypted_data: str, iv: str) -> str
 
 async def _resolve_wechat_phone(payload: WechatPhonePayload, session: dict[str, Any]) -> str:
     appid, secret = _wechat_credentials()
-    if not (appid and secret):
-        raise _mp_error(503, "WECHAT_NOT_CONFIGURED", "微信登录未配置")
+        if not (appid and secret):
+                raise _mp_error(503, "WECHAT_NOT_CONFIGURED", "微信登录未配置")
     code = (payload.code or "").strip()
     if code:
         return await _wechat_phone_by_code(appid, secret, code)
@@ -881,31 +881,58 @@ async def _resolve_wechat_phone(payload: WechatPhonePayload, session: dict[str, 
     raise _mp_error(422, "WECHAT_PHONE_REQUIRED", "请授权手机号")
 
 
+async def _store_wechat_login_session(session: dict[str, Any]) -> dict[str, Any]:
+    session_id = str(uuid.uuid4())
+    try:
+        redis = await get_redis_client()
+        await redis.setex(
+            f"mp:wx:{session_id}",
+            WECHAT_SESSION_TTL_SECONDS,
+            json.dumps(session, ensure_ascii=False),
+        )
+    except RuntimeError as exc:
+        raise _mp_error(503, "SESSION_STORE_UNAVAILABLE", "登录会话服务不可用，请稍后重试") from exc
+    except Exception as exc:
+        try:
+            from redis.exceptions import RedisError
+        except ImportError:
+            raise
+        if isinstance(exc, RedisError):
+            raise _mp_error(503, "SESSION_STORE_UNAVAILABLE", "登录会话服务不可用，请稍后重试") from exc
+        raise
+    return {"session_id": session_id, "need_confirm": True, "bound": False}
+
+
 async def login_by_wechat_code(payload: WechatCodePayload) -> dict[str, Any]:
     appid, secret = _wechat_credentials()
     if not (appid and secret):
         raise _mp_error(503, "WECHAT_NOT_CONFIGURED", "微信登录未配置")
     session: dict[str, Any] = {"js_code": payload.code}
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        response = await client.get(
-            "https://api.weixin.qq.com/sns/jscode2session",
-            params={
-                "appid": appid,
-                "secret": secret,
-                "js_code": payload.code,
-                "grant_type": "authorization_code",
-            },
-        )
-    body = response.json()
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                "https://api.weixin.qq.com/sns/jscode2session",
+                params={
+                    "appid": appid,
+                    "secret": secret,
+                    "js_code": payload.code,
+                    "grant_type": "authorization_code",
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise _mp_error(503, "WECHAT_UNAVAILABLE", "微信服务暂时不可用，请稍后重试") from exc
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise _mp_error(502, "WECHAT_BAD_RESPONSE", "微信登录响应异常") from exc
+    if not isinstance(body, dict):
+        raise _mp_error(502, "WECHAT_BAD_RESPONSE", "微信登录响应异常")
     if body.get("errcode") or not body.get("openid") or not body.get("session_key"):
-        raise _mp_error(422, "WECHAT_CODE_INVALID", body.get("errmsg") or "微信登录失败")
-    session["openid"] = body.get("openid")
-    session["session_key"] = body.get("session_key")
-    session["unionid"] = body.get("unionid")
-    session_id = str(uuid.uuid4())
-    redis = await get_redis_client()
-    await redis.setex(f"mp:wx:{session_id}", WECHAT_SESSION_TTL_SECONDS, json.dumps(session, ensure_ascii=False))
-    return {"session_id": session_id, "need_confirm": True, "bound": False}
+            raise _mp_error(422, "WECHAT_CODE_INVALID", body.get("errmsg") or "微信登录失败")
+        session["openid"] = body.get("openid")
+        session["session_key"] = body.get("session_key")
+        session["unionid"] = body.get("unionid")
+    return await _store_wechat_login_session(session)
 
 
 async def bind_wechat_phone(db: AsyncSession, payload: WechatPhonePayload) -> dict[str, Any]:

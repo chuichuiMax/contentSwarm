@@ -1,12 +1,14 @@
 export const copyTextToClipboard = async (value) => {
   const text = String(value ?? '')
+  // HTTP 页面上 clipboard 接口存在但会拒绝，且 await 之后就失去了点击手势，回退复制也会失败。
+  const secure = typeof window === 'undefined' || window.isSecureContext !== false
 
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+  if (secure && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text)
       return
     } catch {
-      // HTTP/IP deployments can expose the API while rejecting clipboard access.
+      // 安全上下文里仍可能被权限拒绝，继续走选区复制。
     }
   }
 

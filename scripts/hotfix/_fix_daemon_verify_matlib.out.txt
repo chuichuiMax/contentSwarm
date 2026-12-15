@@ -1,0 +1,17 @@
+{
+  "registry-mirrors": [
+    "https://docker.m.daocloud.io",
+    "https://mirror.ccs.tencentyun.com"
+  ],
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "50m",
+    "max-file": "3"
+  }
+}
+
+USER admin PWD_LEN 0
+no YUXI_SUPER_ADMIN_PASSWORD
+
+postgres Up 59 seconds (healthy)
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   40G  5.9G  88% /

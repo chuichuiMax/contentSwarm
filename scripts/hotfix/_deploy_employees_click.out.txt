@@ -1,0 +1,18 @@
+{
+  "edit": {
+    "left": 1262,
+    "right": 1300,
+    "top": 221,
+    "w": 38
+  },
+  "rough": {
+    "left": 1557,
+    "right": 1597,
+    "top": 217,
+    "w": 40
+  },
+  "agent": "nav-item",
+  "employees": "active router-link-exact-active nav-item active",
+  "viewport": 1366,
+  "row_modal": "编辑员工"
+}

@@ -3,6 +3,7 @@ import { copyTextToClipboard } from '../clipboard.js'
 
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
 const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
 
 const setGlobal = (name, value) => {
   Object.defineProperty(globalThis, name, { configurable: true, value })
@@ -77,6 +78,43 @@ const run = async () => {
     }
 
     {
+      const textArea = {
+        style: {},
+        value: '',
+        setAttribute: () => {},
+        focus: () => {},
+        select: () => {},
+        setSelectionRange: () => {},
+        remove: () => {}
+      }
+      let writeCalled = false
+      let command = null
+      setGlobal('window', { isSecureContext: false })
+      setGlobal('navigator', {
+        clipboard: {
+          writeText: async () => {
+            writeCalled = true
+          }
+        }
+      })
+      setGlobal('document', {
+        activeElement: null,
+        body: { appendChild: () => {} },
+        createElement: () => textArea,
+        execCommand: (value) => {
+          command = value
+          return true
+        }
+      })
+
+      await copyTextToClipboard('http://124.232.148.28:8080/share/encyclopedia/demo')
+      assert.equal(writeCalled, false)
+      assert.equal(command, 'copy')
+      assert.equal(textArea.value, 'http://124.232.148.28:8080/share/encyclopedia/demo')
+      console.log('T2b HTTP page copies without the Clipboard API: PASS')
+    }
+
+    {
       setGlobal('navigator', {})
       setGlobal('document', undefined)
       await assert.rejects(() => copyTextToClipboard('unavailable'), /Clipboard API is unavailable/)
@@ -85,6 +123,7 @@ const run = async () => {
   } finally {
     restoreGlobal('navigator', originalNavigator)
     restoreGlobal('document', originalDocument)
+    restoreGlobal('window', originalWindow)
   }
 }
 

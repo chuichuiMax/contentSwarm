@@ -785,6 +785,24 @@ def test_format_case_share_title_parts_site_and_subtitle():
     assert site2 == "中建钰山湖"
     assert sub2 == "142㎡意式轻奢实景"
 
+    site3, sub3 = format_case_share_title_parts(
+        form_values={
+            "所在区域": "芙蓉区",
+            "楼盘信息": "桃李九章",
+            "外框面积": "145",
+            "设计风格": "雅致现代",
+            "目标人群": "毛坯",
+        }
+    )
+    assert site3 == "芙蓉区 · 桃李九章"
+    assert sub3 == "145㎡雅致现代实景"
+
+    site4, sub4 = format_case_share_title_parts(
+        form_values={"楼盘信息": "桃李九章", "外框面积": "145", "scene": "雅致现代"}
+    )
+    assert site4 == "桃李九章"
+    assert sub4 == "145㎡雅致现代实景"
+
 
 def test_build_site_header_lines_falls_back_to_title_when_fields_missing():
     line1, line2 = build_site_header_lines(
@@ -812,6 +830,35 @@ def test_build_site_header_lines_merges_business_variables():
     line1, line2 = build_site_header_lines(title="营销标题", subtitle="副", form_values=merged)
     assert line1 == "六都国际"
     assert line2 == "110㎡雅致现代实景"
+
+
+def test_normalize_cover_form_values_parses_user_request_json():
+    from yuxi.content_cover.ai_cover_prompt import normalize_cover_form_values
+
+    merged = normalize_cover_form_values(
+        {
+            "user_request": json.dumps(
+                {
+                    "businessVariables": {
+                        "楼盘信息": "桃李九章",
+                        "外框面积": "145",
+                        "设计风格": "雅致现代",
+                        "所在区域": "芙蓉区",
+                        "目标人群": "毛坯",
+                    }
+                },
+                ensure_ascii=False,
+            )
+        }
+    )
+    assert merged["楼盘信息"] == "桃李九章"
+    assert merged["外框面积"] == "145"
+    assert merged["设计风格"] == "雅致现代"
+    assert merged["所在区域"] == "芙蓉区"
+    assert merged["目标人群"] == "毛坯"
+    line1, line2 = build_site_header_lines(title="营销标题", subtitle="副", form_values=merged)
+    assert line1 == "芙蓉区 · 桃李九章"
+    assert line2 == "145㎡雅致现代实景"
 
 
 def test_ai_cover_eligible_variants_excludes_p12_for_non_case_share():

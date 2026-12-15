@@ -1,0 +1,229 @@
+>>> docker ps --filter name=web-dev --format '{{.Names}} {{.Status}}'
+web-dev Up 5 days
+
+
+>>> docker logs web-dev --tail 120 2>&1 | tail -120
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) page reload src/utils/permissions.js
+4:49:03 PM [vite] (client) page reload src/apis/image_design_api.js
+4:49:03 PM [vite] (client) hmr update /src/views/CaseShareStatsView.vue
+4:49:03 PM [vite] (client) page reload src/utils/apiUrl.js
+4:49:03 PM [vite] (client) page reload src/utils/errorHandler.js
+4:49:03 PM [vite] (client) page reload src/utils/agentConfigUtils.js
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) hmr update /src/views/DataBaseInfoView.vue?vue&type=style&index=0&scoped=73843d79&lang.less, /src/components/extensions/McpCardList.vue?vue&type=style&index=0&scoped=38885e47&lang.less, /src/components/extensions/McpFormModal.vue?vue&type=style&index=0&scoped=c50d0fb9&lang.less, /src/components/extensions/ToolsCardList.vue?vue&type=style&index=0&scoped=4599d78a&lang.less, /src/components/extensions/SkillCardList.vue?vue&type=style&index=0&scoped=bfe2f1a0&lang.less and 1 more
+4:49:03 PM [vite] (client) page reload public/protocols/privacy-policy.template.html
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/components/DebugComponent.vue, /src/components/ToolCallingResult/tools/QueryKbTool.vue, /src/components/ToolCallingResult/tools/FindKbDocumentTool.vue, /src/components/ToolCallingResult/tools/OpenKbDocumentTool.vue, /src/views/DataBaseView.vue, /src/views/DataBaseInfoView.vue, /src/components/FileTable.vue, /src/components/FileDetailModal.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) page reload src/apis/target_audience_api.js
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/北京报价002.txt
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) hmr update /src/components/FileDetailModal.vue
+4:49:03 PM [vite] (client) hmr update /src/components/MessageInputComponent.vue, /src/components/AgentMessageComponent.vue, /src/components/common/MentionTextRenderer.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue, /src/components/SubagentThreadModal.vue, /src/components/AgentMessageComponent.vue, /src/components/ThreadMessageList.vue, /src/components/ToolCallingResult/tools/TaskTool.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/views/MaterialLibraryView.vue, /src/views/ContentStudioView.vue, /src/views/ImageDesignView.vue, /src/components/material/MaterialImagePickerModal.vue
+4:49:03 PM [vite] (client) hmr update /src/views/WorkspaceView.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/MarkdownPreview.vue
+4:49:03 PM [vite] (client) page reload src/utils/oidcAutoStart.js
+4:49:03 PM [vite] (client) hmr update /src/views/DataBaseView.vue, /src/views/DataBaseInfoView.vue, /src/components/FileTable.vue, /src/components/ChunkParamsConfig.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/UserInfoComponent.vue, /src/components/AccountSettingsComponent.vue, /src/components/common/FallbackAvatar.vue, /src/components/UserManagementComponent.vue, /src/views/AgentView.vue, /src/components/model-management/AgentEditModal.vue, /src/components/AgentChatComponent.vue, /src/components/model-management/AgentManagePanel.vue, /src/components/dashboard/FeedbackModalComponent.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/日常工作006.txt
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/自我介绍003.txt
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/施工报价json006.txt
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/日常工作001.txt
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/日常工作005.txt
+4:49:03 PM [vite] (client) page reload index.html
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue, /src/views/CreativeStyleConfigView.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less, /src/components/dashboard/StatsOverviewComponent.vue?vue&type=style&index=0&scoped=f0a01cd3&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/施工报价json模板.txt
+4:49:03 PM [vite] (client) hmr update /src/components/common/MarkdownPreview.vue, /src/components/AgentInputArea.vue, /src/components/MessageInputComponent.vue, /src/components/AgentMessageComponent.vue, /src/components/common/MentionTextRenderer.vue, /src/components/AgentChatComponent.vue, /src/views/DataBaseInfoView.vue, /src/components/workspace/WorkspaceFileList.vue, /src/components/AgentFilePreview.vue, /src/components/FileDetailModal.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/apis/graph_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentArtifactsCard.vue, /src/components/AgentPanel.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/MarkdownPreview.vue, /src/components/AgentFilePreview.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) page reload src/apis/tool_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/日常工作004.txt
+4:49:03 PM [vite] vite.config.js changed, restarting server...
+4:49:03 PM [vite] (client) hmr update /src/components/BasicSettingsSection.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/views/DashboardView.vue, /src/components/dashboard/CallStatsComponent.vue, /src/components/dashboard/FeedbackModalComponent.vue
+4:49:03 PM [vite] (client) page reload src/utils/materialUploadImage.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/content/GenerationCallLog.vue
+4:49:03 PM [vite] (client) hmr update /src/assets/css/contentflow-homepage.less?vue&type=style&index=0&src=b4e148ca&scoped=b4e148ca&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentInputArea.vue, /src/components/MessageInputComponent.vue, /src/components/AgentMessageComponent.vue, /src/components/common/MentionTextRenderer.vue, /src/components/AgentChatComponent.vue, /src/views/DataBaseInfoView.vue, /src/components/workspace/WorkspaceFileList.vue
+4:49:03 PM [vite] (client) page reload src/apis/base.js
+4:49:03 PM [vite] (client) page reload src/apis/mention_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue, /src/components/ThreadMessageList.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/日常工作003.txt
+4:49:03 PM [vite] (client) page reload src/router/index.js
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/施工报价json005.txt
+4:49:03 PM [vite] (client) hmr update /src/components/AgentChatComponent.vue
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/components/DebugComponent.vue, /src/components/ToolCallingResult/tools/QueryKbTool.vue, /src/components/ToolCallingResult/tools/FindKbDocumentTool.vue, /src/components/ToolCallingResult/tools/OpenKbDocumentTool.vue, /src/views/DataBaseView.vue, /src/views/DataBaseInfoView.vue, /src/components/FileTable.vue, /src/components/FileDetailModal.vue, /src/components/TaskCenterDrawer.vue, /src/components/StatusBar.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) page reload src/assets/content-test-cases/成都报价003.txt
+4:49:03 PM [vite] (client) hmr update /src/assets/css/main.css, /src/components/AgentChatComponent.vue?vue&type=style&index=0&scoped=bfe43e9f&lang.less
+4:49:03 PM [vite] (client) page reload public/protocols/user-agreement.template.html
+4:49:03 PM [vite] (client) page reload src/apis/resident_population_api.js
+4:49:03 PM [vite] (client) page reload src/apis/skill_api.js
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/components/model-management/AgentEditModal.vue
+4:49:03 PM [vite] (client) hmr update /src/views/MaterialLibraryView.vue, /src/views/MaterialAudienceConfigView.vue
+4:49:03 PM [vite] (client) hmr update /src/views/DataBaseInfoView.vue?vue&type=style&index=0&scoped=73843d79&lang.less
+4:49:03 PM [vite] (client) hmr update /src/components/EmbeddingModelSelector.vue?vue&type=style&index=0&scoped=70b82162&lang.less, /src/components/ModelSelectorComponent.vue?vue&type=style&index=0&scoped=1e26b82d&lang.less, /src/components/RerankModelSelector.vue?vue&type=style&index=0&scoped=4aa6f790&lang.less
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:03 PM [vite] (client) hmr update /src/components/common/FileTypeIcon.vue
+4:49:03 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/layouts/AppLayout.vue?vue&type=style&index=0&scoped=e7291ef4&lang.less
+4:49:03 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:03 PM [vite] (client) hmr update /src/views/CoverManageView.vue
+4:49:04 PM [vite] server restarted.
+ ELIFECYCLE  Command failed with exit code 143.
+
+> yuxi-web@0.7.0 server /app
+> vite serve --host
+
+
+  VITE v8.0.11  ready in 696 ms
+
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: http://172.18.0.13:5173/
+ ELIFECYCLE  Command failed with exit code 143.
+
+> yuxi-web@0.7.0 server /app
+> vite serve --host
+
+
+  VITE v8.0.11  ready in 494 ms
+
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: http://172.18.0.13:5173/
+5:38:51 PM [vite] (client) hmr update /src/views/ContentStudioView.vue
+4:49:00 PM [vite] (client) page reload src/router/index.js
+4:49:00 PM [vite] (client) hmr update /src/layouts/AppLayout.vue, /src/layouts/AppLayout.vue?vue&type=style&index=0&scoped=e7291ef4&lang.less
+4:49:00 PM [vite] (client) page reload src/router/index.js
+
+
+>>> curl -sS -m 15 -o /tmp/main.js -w 'main %{http_code} %{size_download}\n' http://127.0.0.1:8080/src/main.js
+main 200 5225
+
+
+>>> head -c 400 /tmp/main.js; echo
+import { createApp } from "/node_modules/.vite/deps/vue.js?v=1e02f169"
+import { createPinia } from "/node_modules/.vite/deps/pinia.js?v=1e02f169"
+import piniaPluginPersistedstate from "/node_modules/.vite/deps/pinia-plugin-persistedstate.js?v=1e02f169"
+
+import App from "/src/App.vue"
+import router from "/src/router/index.js?t=1795164540502"
+
+import Antd from "/node_modules/.vite/deps/ant-de
+
+
+>>> curl -sS -m 15 -o /tmp/vite.js -w 'vite %{http_code} %{size_download}\n' http://127.0.0.1:8080/@vite/client
+vite 200 205217
+
+
+>>> curl -sS -m 20 -o /tmp/router.js -w 'router %{http_code} %{size_download}\n' 'http://127.0.0.1:8080/src/router/index.js'
+router 200 86738
+
+
+>>> curl -sS -m 20 -o /tmp/App.vue -w 'App %{http_code} %{size_download}\n' 'http://127.0.0.1:8080/src/App.vue'
+App 200 7582
+
+
+>>> curl -sS -m 20 -o /tmp/Login.vue -w 'Login %{http_code} %{size_download}\n' 'http://127.0.0.1:8080/src/views/LoginView.vue' || true
+Login 200 157601
+
+
+>>> ls /srv/contentswarm/web/src/views | head -40
+AccountManageView.vue
+AgentView.vue
+BusinessVariableConfigView.vue
+CaseShareStatsView.vue
+CaseShareView.vue
+ContentHistoryView.vue
+ContentResultView.vue
+ContentRuleLibraryView.vue
+ContentStudioView.vue
+ContentTypeConfigView.vue
+CoverEditorView.vue
+CoverGenerationView.vue
+CoverManageView.vue
+CreativeStyleConfigView.vue
+CustomerLeadView.vue
+DashboardView.vue
+DataBaseInfoView.vue
+DataBaseView.vue
+EmployeeManageView.vue
+EmptyView.vue
+ExtensionsView.vue
+HomeView.vue
+HycanvasWorkspaceView.vue
+HyCanvasWorkspaceView.vue
+ImageDesignView.vue
+LoginView.vue
+MaterialAudienceConfigView.vue
+MaterialLibraryView.vue
+ModelManageView.vue
+OIDCCallbackView.vue
+PermissionConfigView.vue
+PersonaManageView.vue
+ProcessStandardConfigView.vue
+RequirementListShareView.vue
+RequirementListView.vue
+ResidentPopulationConfigView.vue
+RoleAuthorizeView.vue
+TargetAudienceConfigView.vue
+TrafficStatsView.vue
+VariableConfigView.vue
+
+
+>>> cd /srv/contentswarm && docker compose --env-file .env ps web 2>&1 || docker compose --env-file .env ps 2>&1 | head -40
+NAME      IMAGE            COMMAND                  SERVICE   CREATED       STATUS      PORTS
+web-dev   yuxi-web:0.7.0   "docker-entrypoint.s…"   web       3 weeks ago   Up 5 days   0.0.0.0:5173->5173/tcp, [::]:5173->5173/tcp
+
+
+>>> find /srv/contentswarm/web/src -name '*.vue' -o -name '*.js' | xargs grep -l 'undefined' 2>/dev/null | head -5 || true
+/srv/contentswarm/web/src/utils/markdown_preview.js
+/srv/contentswarm/web/src/utils/coverEditorCanvas.js
+/srv/contentswarm/web/src/utils/time.js
+/srv/contentswarm/web/src/utils/__tests__/clipboard.test.js
+/srv/contentswarm/web/src/utils/mention_utils.js
+
+
+>>> nginx -T 2>/dev/null | grep -E 'listen 8080|proxy_pass|server_name' | head -40 || cat /etc/nginx/sites-enabled/* 2>/dev/null | head -80
+	# server_names_hash_bucket_size 64;
+	# server_name_in_redirect off;
+    listen 8080;
+    server_name _;
+        proxy_pass http://127.0.0.1:8005;
+        proxy_pass http://127.0.0.1:8005;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_pass http://127.0.0.1:5050;
+        proxy_pass http://127.0.0.1:5050;
+        proxy_pass http://127.0.0.1:5173;
+

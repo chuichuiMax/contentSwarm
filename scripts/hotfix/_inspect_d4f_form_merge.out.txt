@@ -1,0 +1,15 @@
+[32m11-25 16:39:32[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+FIELDS {'工地地址': None, '楼盘信息': '桃李九章', '楼盘名称': None, '所在区域': '芙蓉区', '外框面积': '145', '面积': None, '建筑面积': None, '设计风格': '雅致现代', '项目风格': None, '目标人群': '毛坯', 'scene': '雅致现代', 'location': '芙蓉区 · 桃李九章', 'case_subtitle': '145㎡雅致现代实景'}
+SITE 桃李九章
+AREA 145
+STYLE 雅致现代
+REGION 芙蓉区
+AUDIENCE 毛坯
+LINES 桃李九章 | 145㎡雅致现代实景
+HAS 中建钰山湖 False
+HAS 意式轻奢 False
+HAS 桃李九章 True
+HAS 雅致现代 True
+HAS 145 True
+HAS 芙蓉区 False
+HAS 毛坯 False

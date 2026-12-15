@@ -1,0 +1,74 @@
+PUT web/src/apis/encyclopedia_api.js
+PUT web/src/apis/estate_building_api.js
+PUT web/src/components/shared/ClassicFolderIcon.vue
+PUT web/src/components/shared/ImageTapPreview.vue
+PUT web/src/composables/useImageTapPreview.js
+PUT web/src/constants/adminPlatformNav.js
+PUT web/src/data/adminPlatformSeed.js
+PUT web/src/layouts/AppLayout.vue
+PUT web/src/router/index.js
+PUT web/src/utils/adminPlatformBundle.js
+PUT web/src/utils/adminPlatformBundleSync.js
+PUT web/src/utils/adminPlatformStore.js
+PUT web/src/utils/assetUrl.js
+PUT web/src/utils/clipboard.js
+PUT web/src/views/EncyclopediaShareView.vue
+PUT web/src/views/admin/BuildingDetailView.vue
+PUT web/src/views/admin/BuildingManageView.vue
+PUT web/src/views/admin/BuildingSweepPanel.vue
+PUT web/src/views/admin/BuildingUnitFolderView.vue
+PUT web/src/views/admin/BuildingUnitGalleryView.vue
+PUT web/src/views/admin/EncyclopediaOutlineView.vue
+PUT web/src/views/admin/HongyangEncyclopediaView.vue
+PUT web/src/views/admin/ProductSolutionView.vue
+>>> pnpm build
+:   9.21 kB
+dist/assets/python-pqSrIkuv.js                            69.94 kB │ gzip:   9.09 kB
+dist/assets/c-C_x0NseU.js                                 72.16 kB │ gzip:  10.55 kB
+dist/assets/latex-BLp26v2r.js                             72.61 kB │ gzip:   6.68 kB
+dist/assets/ContentRuleLibraryView-BSZzMzwt.js            74.34 kB │ gzip:  20.14 kB
+dist/assets/vyper-AImypbn3.js                             74.64 kB │ gzip:  10.69 kB
+dist/assets/hack-DjobCKIR.js                              80.18 kB │ gzip:  26.27 kB
+dist/assets/swift-DRy-njVS.js                             86.68 kB │ gzip:  14.69 kB
+dist/assets/fortran-free-form-CxfU73cA.js                 88.96 kB │ gzip:  11.18 kB
+dist/assets/csharp-BWvdpFNl.js                            89.68 kB │ gzip:  10.64 kB
+dist/assets/racket-CZo07Y5L.js                            92.38 kB │ gzip:  15.07 kB
+dist/assets/less-B06NF9Wx.js                              97.62 kB │ gzip:  14.84 kB
+dist/assets/blade-BlZOYFcu.js                            104.97 kB │ gzip:  28.30 kB
+dist/assets/objective-c-QMGEpSyA.js                      105.40 kB │ gzip:  23.63 kB
+dist/assets/php-C9cDmIeT.js                              111.31 kB │ gzip:  28.65 kB
+dist/assets/asciidoc-xwdeeyPB.js                         131.52 kB │ gzip:   9.31 kB
+dist/assets/mdx-DrardV2Z.js                              136.10 kB │ gzip:  23.54 kB
+dist/assets/AgentFilePreview-DVM8WlGw.js                 162.65 kB │ gzip:  55.46 kB
+dist/assets/AgentView-XBeIkOwG.js                        167.31 kB │ gzip:  52.57 kB
+dist/assets/objective-cpp-BcDLjIgO.js                    171.96 kB │ gzip:  30.98 kB
+dist/assets/javascript-T-r0ympo.js                       174.88 kB │ gzip:  16.68 kB
+dist/assets/tsx-BvQWfPf8.js                              175.59 kB │ gzip:  16.67 kB
+dist/assets/jsx-CxYKvW7u.js                              177.84 kB │ gzip:  16.76 kB
+dist/assets/ContentStudioView-DS6AP6mD.js                178.80 kB │ gzip:  49.19 kB
+dist/assets/typescript-q5gMggVL.js                       181.13 kB │ gzip:  16.28 kB
+dist/assets/angular-ts-CC9vTJMq.js                       183.73 kB │ gzip:  16.78 kB
+dist/assets/index-DQA1D29R.js                            187.19 kB │ gzip:  60.03 kB
+dist/assets/vue-vine-DUZ22jZ2.js                         190.05 kB │ gzip:  18.07 kB
+dist/assets/MarkdownPreview-CR3ZoSbC.js                  218.82 kB │ gzip:  71.51 kB
+dist/assets/wolfram-B74kFcZZ.js                          262.38 kB │ gzip:  77.63 kB
+dist/assets/MindMapSection-DlF53VsC.js                   306.12 kB │ gzip: 109.81 kB
+dist/assets/dist-D683hfa-.js                             366.87 kB │ gzip: 123.66 kB
+dist/assets/wasm-B6wK6ycF.js                             622.32 kB │ gzip: 232.09 kB
+dist/assets/cpp-D1M4aimy.js                              626.12 kB │ gzip:  48.09 kB
+dist/assets/emacs-lisp-COWNQNP9.js                       779.87 kB │ gzip: 197.55 kB
+dist/assets/DashboardView-BAJ2iQk5.js                  1,149.84 kB │ gzip: 376.59 kB
+dist/assets/KnowledgeGraphSection-JWAqr8Op.js          1,434.45 kB │ gzip: 413.28 kB
+dist/assets/agent-Dj56_gSG.js                          1,451.55 kB │ gzip: 441.32 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] Warning:[0m src/utils/adminPlatformStore.js is dynamically imported by src/utils/adminPlatformBundleSync.js but also statically imported by src/views/admin/BuildingDetailView.vue, src/views/admin/BuildingSweepPanel.vue, src/views/admin/BuildingUnitFolderView.vue, src/views/admin/BuildingUnitGalleryView.vue, src/views/admin/HongyangEncyclopediaView.vue, ..., dynamic import will not move module into another chunk.
+
+✓ built in 5.08s
+web_build_ok
+
+verify=/opt/contentSwarm/web/dist-live/assets/BuildingDetailView-C5mla9ll.js

@@ -1,0 +1,79 @@
+{
+  "before": {
+    "href": "http://124.232.148.28:8080/model-manage/employees",
+    "text": "创建新对话\n内容生产\n视觉创作\n图片设计\n楼盘管理\n鸿扬百科\n整体产品方案\n工作区\n知识库\n智能体扩展\n智能体管理\n账号管理\n员工管理\n数据统计\n配置管理\n封面管理\n数据总览\n最近\n暂无对话历史\ntiechuideUId\n员工管理\n7 名员工\n7 名启用\n请选择所属门店\n请选择所属部门\n全部角色\n查 询\n导出\n新增员工\n序号\t员工编码\t姓名\t当前分部\t当前部门\t登录账号\t性别\t年龄\t登录端口\t角色\t\n毛坯图上传数\n（企业共享）\n\t状态\t操作\n\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\t\n \n\n1\tH04454\t徐铁锤子\t\t\t18163761233\t男\t-\tPC&APP\t管理员\t2\t\n启用\n\t\n删除\n编辑\n\n2\tH04596\t张淑琪\t长沙金星店\t家装事业部\t13510874227\t女\t-\tPC&APP\t新渠道\t2\t\n启用\n\t\n删除\n编辑\n\n3\tH02849\t陈玉竹\t鸿扬家居/家装事业部/长沙袁家岭店\t市场渠道部\tH02849\t男\t-\tPC&APP\t楼盘经理\t0\t\n启用\n\t\n删除\n编辑\n\n4\tH03700\t周莉\t鸿扬家居/木作事业部\t品牌营销运营部\t13510874228\t女\t-\tPC&APP\t运营\t0\t\n启用\n\t\n删除\n编辑\n\n5\tH02783\t蒲萄\t家装事业部\t\t18692511404\t女\t-\tPC&APP\t超级管理员\t0\t\n启用\n\t\n删除\n编辑\n\n6\tH04029\t潘文静\t长沙芙蓉店\t设计销售部\t13687303813\t男\t-\tPC&APP\t设计师\t0\t\n启用\n\t\n删除\n编辑\n\n7\ttiechuideUId\ttiechuideUId\t\t\t18163761234\t-\t-\tPC\t超级管理员\t0\t\n启用\n\t\n系统账号\n共 7 条\n1\n20 条/页",
+    "buttons": [
+      "数据统计",
+      "配置管理",
+      "查 询",
+      "导出",
+      "新增员工",
+      "2",
+      "删除",
+      "编辑",
+      "2",
+      "删除",
+      "编辑",
+      "0",
+      "删除",
+      "编辑",
+      "0",
+      "删除",
+      "编辑",
+      "0",
+      "删除",
+      "编辑",
+      "0",
+      "删除",
+      "编辑",
+      "0"
+    ]
+  },
+  "add_count": 1,
+  "after_add": {
+    "modal": 1,
+    "has_form": true,
+    "href": "http://124.232.148.28:8080/model-manage/employees"
+  },
+  "after_edit": {
+    "modal": 1,
+    "title": "编辑员工"
+  },
+  "nav_from_/agent": {
+    "info": {
+      "found": true,
+      "href": "http://124.232.148.28:8080/agent",
+      "rect": {
+        "top": 538,
+        "left": 8,
+        "width": 213,
+        "height": 36
+      },
+      "hit": "/model-manage/employees",
+      "visible": true
+    },
+    "href": "http://124.232.148.28:8080/model-manage/employees",
+    "shows_add": true
+  },
+  "nav_from_/admin-platform/buildings": {
+    "info": {
+      "found": true,
+      "href": "http://124.232.148.28:8080/admin-platform/buildings",
+      "rect": {
+        "top": 538,
+        "left": 8,
+        "width": 213,
+        "height": 36
+      },
+      "hit": "/model-manage/employees",
+      "visible": true
+    },
+    "href": "http://124.232.148.28:8080/model-manage/employees",
+    "shows_add": true
+  },
+  "errors": [],
+  "console": [],
+  "failed": [
+    "http://124.232.148.28:8080/src/views/LoginView.vue net::ERR_ABORTED"
+  ]
+}

@@ -1,0 +1,158 @@
+>>> df -h / | tail -1
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   46G     0 100% /
+
+
+>>> du -xh /var/lib/docker --max-depth=2 2>/dev/null | sort -hr | head -25
+6.9G	/var/lib/docker
+5.0G	/var/lib/docker/containers
+4.8G	/var/lib/docker/containers/02b731724c67afa5d81767b889e986c9ec705c5aa9aa0124e8362809ea016ddf
+2.0G	/var/lib/docker/volumes
+851M	/var/lib/docker/volumes/contentswarm_hycanvas-node-modules
+509M	/var/lib/docker/volumes/contentswarm_hycanvas-go-build
+337M	/var/lib/docker/volumes/contentswarm_hycanvas-go-mod
+181M	/var/lib/docker/volumes/contentswarm_postgres_data
+78M	/var/lib/docker/volumes/contentswarm_hycanvas-frontend-node-modules
+34M	/var/lib/docker/containers/8a91a0578eb1eab82fc565d1a3f323f7f77779a559f94fc3e2eb67b31954a9a8
+33M	/var/lib/docker/containers/20a8d97b159ae69878d31a10f38832b55bff4df63389b3f69e346412603cbd6d
+30M	/var/lib/docker/containers/8a9351f47d09774cc43bec70136c7d97c0138fc6ee08974f2de53f22c5f7fe0f
+12M	/var/lib/docker/containers/4a367b6bd59d61fec0c152401b64d9a913bb43d2de8436188451297aaa490dee
+6.3M	/var/lib/docker/containers/0f71f61e428073eba44bf22526acc7e1b6d7d3ec7fd04e4b059473bf28e2b022
+3.1M	/var/lib/docker/containers/6d66a23aed6035d2a9c7f2314cdb60a35d01003029259f8d630a0befc376fadb
+3.1M	/var/lib/docker/containers/15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7
+168K	/var/lib/docker/containers/39aa2b3f455320c5150ac8c4ad7986af2158c98817c90c3ef8a9c574cf866232
+140K	/var/lib/docker/containers/6ee6a62d03d776367ea4c4e70cb05b976b8dc99e0af308dd4f5ed5f9b1b1c0c0
+132K	/var/lib/docker/network
+128K	/var/lib/docker/network/files
+84K	/var/lib/docker/buildkit
+40K	/var/lib/docker/containers/e404d0e3322c0df56dc05b0ba3351f66476256fafd655de5ee737a03eff0c71a
+40K	/var/lib/docker/containers/b75ff67b1652000d3c316e8bc81c802fca562d1c0168c33d5882ec358d9ae0e7
+36K	/var/lib/docker/image
+28K	/var/lib/docker/buildkit/containerd-overlayfs
+
+
+>>> du -xh /srv/contentswarm --max-depth=2 2>/dev/null | sort -hr | head -25
+5.6G	/srv/contentswarm
+3.7G	/srv/contentswarm/docker/volumes
+3.7G	/srv/contentswarm/docker
+761M	/srv/contentswarm/apps/hycanvas
+761M	/srv/contentswarm/apps
+601M	/srv/contentswarm/web
+522M	/srv/contentswarm/web/.pnpm-store
+434M	/srv/contentswarm/tmp/workspace_font_seed
+434M	/srv/contentswarm/tmp
+85M	/srv/contentswarm/tools/oss_image_import
+85M	/srv/contentswarm/tools
+41M	/srv/contentswarm/backend
+34M	/srv/contentswarm/web/node_modules
+26M	/srv/contentswarm/backend/package
+20M	/srv/contentswarm/web/dist-live
+20M	/srv/contentswarm/web/dist
+8.9M	/srv/contentswarm/backend/test
+4.5M	/srv/contentswarm/web/src
+3.5M	/srv/contentswarm/backend/data
+2.5M	/srv/contentswarm/docs
+1.6M	/srv/contentswarm/docs/public
+1.4M	/srv/contentswarm/web/public
+1.3M	/srv/contentswarm/backend/server
+936K	/srv/contentswarm/scripts
+760K	/srv/contentswarm/scripts/hotfix
+
+
+>>> du -xh /tmp /var/log /root --max-depth=1 2>/dev/null | sort -hr | head -20
+320M	/tmp
+167M	/tmp/contentswarm-test_dev1
+127M	/var/log
+57M	/var/log/journal
+13M	/var/log/sysstat
+3.9M	/var/log/nginx
+1020K	/var/log/installer
+124K	/var/log/apt
+120K	/var/log/unattended-upgrades
+88K	/var/log/sangfor
+88K	/root
+20K	/root/.docker
+16K	/root/.config
+12K	/root/.local
+8.0K	/tmp/systemd-private-ef3de9a150e14ddc9e957bcb18309367-upower.service-vlDqrr
+8.0K	/tmp/systemd-private-ef3de9a150e14ddc9e957bcb18309367-systemd-timesyncd.service-bXAe6I
+8.0K	/tmp/systemd-private-ef3de9a150e14ddc9e957bcb18309367-systemd-resolved.service-HKLajl
+8.0K	/tmp/systemd-private-ef3de9a150e14ddc9e957bcb18309367-systemd-logind.service-gaLboM
+8.0K	/tmp/systemd-private-ef3de9a150e14ddc9e957bcb18309367-polkit.service-kApUX8
+8.0K	/tmp/systemd-private-ef3de9a150e14ddc9e957bcb18309367-ModemManager.service-bbkrC6
+
+
+>>> find /var/lib/docker/containers -name '*-json.log' -size +50M -printf '%p %s\n' 2>/dev/null | head -30; find /var/lib/docker/containers -name '*-json.log' -size +20M -exec truncate -s 0 {} \; -print | head -40
+/var/lib/docker/containers/02b731724c67afa5d81767b889e986c9ec705c5aa9aa0124e8362809ea016ddf/02b731724c67afa5d81767b889e986c9ec705c5aa9aa0124e8362809ea016ddf-json.log 5137577146
+/var/lib/docker/containers/8a9351f47d09774cc43bec70136c7d97c0138fc6ee08974f2de53f22c5f7fe0f/8a9351f47d09774cc43bec70136c7d97c0138fc6ee08974f2de53f22c5f7fe0f-json.log
+/var/lib/docker/containers/20a8d97b159ae69878d31a10f38832b55bff4df63389b3f69e346412603cbd6d/20a8d97b159ae69878d31a10f38832b55bff4df63389b3f69e346412603cbd6d-json.log
+/var/lib/docker/containers/8a91a0578eb1eab82fc565d1a3f323f7f77779a559f94fc3e2eb67b31954a9a8/8a91a0578eb1eab82fc565d1a3f323f7f77779a559f94fc3e2eb67b31954a9a8-json.log
+/var/lib/docker/containers/02b731724c67afa5d81767b889e986c9ec705c5aa9aa0124e8362809ea016ddf/02b731724c67afa5d81767b889e986c9ec705c5aa9aa0124e8362809ea016ddf-json.log
+
+
+>>> journalctl --vacuum-size=100M 2>&1 | tail -10
+Vacuuming done, freed 0B of archived journals from /run/log/journal.
+Vacuuming done, freed 0B of archived journals from /var/log/journal/b4464472a86f47a68dc577118d372046.
+Vacuuming done, freed 0B of archived journals from /var/log/journal.
+
+
+>>> rm -rf /tmp/* /var/tmp/* 2>/dev/null; apt-get clean 2>&1 | tail -5; df -h / | tail -1
+E: Could not get lock /var/lib/apt/lists/lock. It is held by process 28411 (apt-get)
+E: Unable to lock directory /var/lib/apt/lists/
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   41G  5.4G  89% /
+
+
+>>> docker container prune -f 2>&1 | tail -5; docker image prune -af 2>&1 | tail -10; docker builder prune -af 2>&1 | tail -10; df -h / | tail -1
+Total reclaimed space: 0B
+Total reclaimed space: 0B
+Total:	0B
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   41G  5.4G  89% /
+
+
+>>> du -xh /srv/contentswarm/web/node_modules/.vite /srv/contentswarm/docker/volumes 2>/dev/null | sort -hr | head -20; find /srv/contentswarm -type d -name '.vite' 2>/dev/null | head; find /srv/contentswarm -type d -name '__pycache__' 2>/dev/null | head
+3.7G	/srv/contentswarm/docker/volumes
+1.5G	/srv/contentswarm/docker/volumes/hycanvas-storage
+986M	/srv/contentswarm/docker/volumes/milvus
+978M	/srv/contentswarm/docker/volumes/hycanvas-storage/designs
+888M	/srv/contentswarm/docker/volumes/hycanvas-storage/designs/b974d023-fb27-4aec-b962-2e761d393db1/snapshots
+888M	/srv/contentswarm/docker/volumes/hycanvas-storage/designs/b974d023-fb27-4aec-b962-2e761d393db1
+604M	/srv/contentswarm/docker/volumes/milvus/milvus
+517M	/srv/contentswarm/docker/volumes/neo4j/data
+517M	/srv/contentswarm/docker/volumes/neo4j
+515M	/srv/contentswarm/docker/volumes/neo4j/data/transactions
+494M	/srv/contentswarm/docker/volumes/milvus/milvus/rdb_data
+463M	/srv/contentswarm/docker/volumes/hycanvas-storage/assets/00000000-0000-4000-8000-000000001001
+463M	/srv/contentswarm/docker/volumes/hycanvas-storage/assets
+415M	/srv/contentswarm/docker/volumes/hycanvas-fonts
+368M	/srv/contentswarm/docker/volumes/milvus/etcd/member
+368M	/srv/contentswarm/docker/volumes/milvus/etcd
+367M	/srv/contentswarm/docker/volumes/milvus/etcd/member/wal
+258M	/srv/contentswarm/docker/volumes/neo4j/data/transactions/system
+258M	/srv/contentswarm/docker/volumes/neo4j/data/transactions/neo4j
+214M	/srv/contentswarm/docker/volumes/hycanvas-postgresql
+/srv/contentswarm/backend/test/unit/content/__pycache__
+/srv/contentswarm/backend/test/__pycache__
+/srv/contentswarm/backend/server/utils/__pycache__
+/srv/contentswarm/backend/server/__pycache__
+/srv/contentswarm/backend/server/routers/__pycache__
+/srv/contentswarm/backend/package/yuxi/storage/neo4j/__pycache__
+/srv/contentswarm/backend/package/yuxi/storage/oss/__pycache__
+/srv/contentswarm/backend/package/yuxi/storage/postgres/__pycache__
+/srv/contentswarm/backend/package/yuxi/storage/minio/__pycache__
+/srv/contentswarm/backend/package/yuxi/agents/backends/__pycache__
+
+
+>>> restart postgres
+ Container postgres Starting 
+ Container postgres Started 
+
+ready[0] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[1] Error response from daemon: Container 15e6cf90a30f34cbdda8ea01ad8b00047ea3b120bd3ad0c8781f18655a17e6e7 is restarting, wait until the container is running
+ready[2] /var/run/postgresql:5432 - accepting connections
+===final===
+/dev/mapper/ubuntu--vg-ubuntu--lv   48G   41G  5.4G  89% /
+postgres Up 5 seconds (healthy)
+ ok |              now              
+----+-------------------------------
+  1 | 2026-11-25 16:04:15.243343+08
+(1 row)
+

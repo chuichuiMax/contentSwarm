@@ -1,0 +1,161 @@
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from server.utils.auth_middleware import get_db, get_required_user
+from yuxi.services.admin_platform_bundle_service import (
+    AdminPlatformBundleBody,
+    ensure_admin_platform_bundle_table,
+    get_admin_platform_bundle,
+    put_admin_platform_bundle,
+)
+from yuxi.services.estate_building_service import (
+    EstateBuildingCreate,
+    create_estate_building,
+    delete_estate_building,
+    list_estate_buildings,
+    plan_upload_target,
+)
+from yuxi.repositories.employee_repository import EmployeeRepository
+from yuxi.services.estate_project_service import list_estate_building_projects
+from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
+from yuxi.storage.minio.client import get_minio_client
+from yuxi.storage.postgres.models_business import User
+from yuxi.utils.upload_utils import read_upload_with_limit
+
+PLAN_FILE_MAX_BYTES = 300 * 1024 * 1024
+
+estate_buildings = APIRouter(prefix="/estate-buildings", tags=["estate-buildings"])
+
+
+@estate_buildings.get("/admin-platform/bundle")
+async def get_admin_platform_bundle_route(
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    await ensure_admin_platform_bundle_table(db)
+    return await get_admin_platform_bundle(db)
+
+
+@estate_buildings.put("/admin-platform/bundle")
+async def put_admin_platform_bundle_route(
+    body: AdminPlatformBundleBody,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await ensure_admin_platform_bundle_table(db)
+    try:
+        return await put_admin_platform_bundle(db, body.bundle, updated_by=str(current_user.uid))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@estate_buildings.post("/admin-platform/plan-files")
+async def upload_plan_file(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_required_user),
+):
+    """整体产品方案文件存到公开目录，PC 和小程序用返回的地址打开。"""
+    del current_user
+    try:
+        name, object_name, content_type = plan_upload_target(file.filename or "")
+        data = await read_upload_with_limit(
+            file,
+            max_size_bytes=PLAN_FILE_MAX_BYTES,
+            too_large_message="文件不能超过 300MB",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not data:
+        raise HTTPException(status_code=422, detail="文件是空的")
+    await get_minio_client().aupload_file("public", object_name, data, content_type=content_type)
+    return {"name": name, "url": f"/public/{object_name}"}
+
+
+@estate_buildings.get("/public/designer-info")
+async def public_designer_info_route(
+    name: str = Query(min_length=1),
+    store: str = Query(default=""),
+):
+    return {"designer": fetch_designer_info_sync(name=name, store=store)}
+
+
+@estate_buildings.get("/public/pm-qualification/{employee_id}")
+async def public_pm_qualification_route(
+    employee_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    employee = await EmployeeRepository(db).get(employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="员工不存在")
+    return {
+        "name": employee.name or "",
+        "images": list(employee.pm_qualification_images or []),
+    }
+
+
+@estate_buildings.get("/designer-info")
+async def get_designer_info_route(
+    name: str = Query(min_length=1),
+    store: str = Query(default=""),
+    current_user: User = Depends(get_required_user),
+):
+    del current_user
+    return {"designer": fetch_designer_info_sync(name=name, store=store)}
+
+
+@estate_buildings.get("/{item_id}/projects")
+async def list_building_projects_route(
+    item_id: str,
+    phase: str = Query(min_length=1, description="设计 | 在建 | 竣工"),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    return await list_estate_building_projects(db, item_id, phase=phase)
+
+
+@estate_buildings.get("")
+async def list_buildings(
+    keyword: str | None = Query(default=None),
+    district: str | None = Query(default=None),
+    attr: str | None = Query(default=None),
+    building_type: str | None = Query(default=None, alias="type"),
+    link_tab: str | None = Query(default=None),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    try:
+        return await list_estate_buildings(
+            db,
+            keyword,
+            district=district,
+            attr=attr,
+            building_type=building_type,
+            link_tab=link_tab,
+            page=page,
+            page_size=page_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@estate_buildings.post("")
+async def create_building(
+    payload: EstateBuildingCreate,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await create_estate_building(db, current_user, payload)
+
+
+@estate_buildings.delete("/{item_id}")
+async def remove_building(
+    item_id: str,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await delete_estate_building(db, item_id)

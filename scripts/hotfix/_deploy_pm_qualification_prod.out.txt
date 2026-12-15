@@ -1,0 +1,37 @@
+certificates: 146
+matched employees: 118
+unmatched files: 28
+ambiguous (name ok, branch failed): 0
+  UNMATCHED 宁乡鸿扬/宁乡鸿扬-陈轩.jpg -> 陈轩 @ 宁乡鸿扬
+  UNMATCHED 岳阳鸿扬/岳阳鸿扬-董磊.jpg -> 董磊 @ 岳阳鸿扬
+  UNMATCHED 常德鸿扬/常德鸿扬-李源.jpg -> 李源 @ 常德鸿扬
+  UNMATCHED 株洲攸县店/株洲攸县店-侯峰岗.jpg -> 侯峰岗 @ 株洲攸县店
+  UNMATCHED 株洲攸县店/株洲攸县店-颜佳骏.jpg -> 颜佳骏 @ 株洲攸县店
+  UNMATCHED 株洲泰山店/株洲泰山店-尹国良.jpg -> 尹国良 @ 株洲泰山店
+  UNMATCHED 株洲泰山店/株洲泰山店-肖正国.jpg -> 肖正国 @ 株洲泰山店
+  UNMATCHED 湘乡鸿扬/湘乡鸿扬-陈亮.jpg -> 陈亮 @ 湘乡鸿扬
+  UNMATCHED 湘潭鸿扬/湘潭鸿扬-周长富.jpg -> 周长富 @ 湘潭鸿扬
+  UNMATCHED 郴州鸿扬/郴州鸿扬-甘永强.jpg -> 甘永强 @ 郴州鸿扬
+  UNMATCHED 长沙区综合服务部/长沙区综合服务部-安装工匠-欧长永.jpg -> 欧长永 @ 长沙区综合服务部
+  UNMATCHED 长沙星沙店/长沙星沙店-唐述炉.jpg -> 唐述炉 @ 长沙星沙店
+  UNMATCHED 长沙星沙店/长沙星沙店-朱来兵.jpg -> 朱来兵 @ 长沙星沙店
+  UNMATCHED 长沙星沙店/长沙星沙店-水电-贺新.jpg -> 贺新 @ 长沙星沙店
+  UNMATCHED 长沙星沙店/长沙星沙店-符光辉.jpg -> 符光辉 @ 长沙星沙店
+  UNMATCHED 长沙河西店/长沙河西店-杨秋良.jpg -> 杨秋良 @ 长沙河西店
+  UNMATCHED 长沙河西店/长沙河西店-黄取良.jpg -> 黄取良 @ 长沙河西店
+  UNMATCHED 长沙芙蓉店/长沙芙蓉店-唐智宾.jpg -> 唐智宾 @ 长沙芙蓉店
+  UNMATCHED 长沙芙蓉店/长沙芙蓉店-木工-蒋文奇.jpg -> 蒋文奇 @ 长沙芙蓉店
+  UNMATCHED 长沙芙蓉店/长沙芙蓉店-李通.jpg -> 李通 @ 长沙芙蓉店
+  UNMATCHED 长沙芙蓉店/长沙芙蓉店-许峰.jpg -> 许峰 @ 长沙芙蓉店
+  UNMATCHED 长沙袁家岭店/长沙袁家岭店-刘绍林.jpg -> 刘绍林 @ 长沙袁家岭店
+  UNMATCHED 长沙袁家岭店/长沙袁家岭店-杨波.jpg -> 杨波 @ 长沙袁家岭店
+  UNMATCHED 长沙袁家岭店/长沙袁家岭店-涂裱-陈文辉.jpg -> 陈文辉 @ 长沙袁家岭店
+  UNMATCHED 长沙袁家岭店/长沙袁家岭店-胡鹏.jpg -> 胡鹏 @ 长沙袁家岭店
+  UNMATCHED 长沙金星店/长沙金星店-罗沙.jpg -> 罗沙 @ 长沙金星店
+  UNMATCHED 长沙金星店/长沙金星店-肖岳前.jpg -> 肖岳前 @ 长沙金星店
+  UNMATCHED 长沙金星店/长沙金星店-陈奇.jpg -> 陈奇 @ 长沙金星店
+updated employees: 118
+[32m12-15 12:10:07[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+[32m12-15 12:10:08[0m [1mINFO[0m [36mmanager.py:93[0m: [1mPostgreSQL manager initialized[0m
+[32m12-15 12:10:08[0m [1mINFO[0m [36mmanager.py:116[0m: [1mPostgreSQL tables created/checked (knowledge + business)[0m
+[32m12-15 12:10:09[0m [34m[1mDEBUG[0m [36mclient.py:71[0m: [34m[1mDocker MinIOClient public_endpoint: localhost:9000[0m

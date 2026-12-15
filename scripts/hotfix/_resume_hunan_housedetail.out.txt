@@ -1,0 +1,23 @@
+
+root                2640456             2609930             0                   03:43               ?                   00:00:00            bash -lc python -u /app/scripts/hunan_fang_loupan_pipeline.py --steps housedetail --data-root /tmp/hunan-loupan-data --delay 0.8 >> /tmp/hunan-loupan-data/pipeline.log 2>&1
+root                2640464             2640456             9                   03:43               ?                   00:00:00            python -u /app/scripts/hunan_fang_loupan_pipeline.py --steps housedetail --data-root /tmp/hunan-loupan-data --delay 0.8
+--- log tail ---
+[32m12-14 18:32:08[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+playwright 未安装，housedetail 回退 urllib（易遇验证码）；请在 api-dev 执行: uv pip install playwright
+[32m12-14 18:32:23[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+playwright 未安装，housedetail 回退 urllib（易遇验证码）；请在 api-dev 执行: uv pip install playwright
+[32m12-15 11:43:39[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+
+STARTED
+--- tail pipeline.log ---
+  File "/app/scripts/download_fang_huxing_images.py", line 150, in __enter__
+    from playwright.sync_api import sync_playwright
+ModuleNotFoundError: No module named 'playwright'
+[32m12-14 18:32:08[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+playwright 未安装，housedetail 回退 urllib（易遇验证码）；请在 api-dev 执行: uv pip install playwright
+[32m12-14 18:32:23[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+playwright 未安装，housedetail 回退 urllib（易遇验证码）；请在 api-dev 执行: uv pip install playwright
+[32m12-15 11:43:39[0m [1mINFO[0m [36mapp.py:79[0m: [1mLoading config from saves/config/base.toml[0m
+
+--- done count ---
+2630

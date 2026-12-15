@@ -1,0 +1,15 @@
+TOP_KEYS ['run_type', 'task_id', 'uid', 'request_id', 'model_spec', 'creative_style', 'generation_prompt', 'user_request', 'viral_asset_id', 'viral_source', 'content_brief', 'visual_material', 'skip_cover', 'trusted_external_material_snapshot']
+HAS_USER_REQUEST True str
+UR_HEAD {
+  "serialNo": "H04454",
+  "contentType": {
+    "typeName": "装修案例分享",
+    "contentTypeId": "4800e839-b33d-4467-a788-ac1b8b39cf6e",
+    "contentTypeCode": "CT01"
+  },
+  "persona": {
+    "name": "徐铁锤子"
+UR_BV {'外框面积': '145', '基础': '16万', '木制品': '5万', '主材': '4万', '目标人群': '毛坯', '楼盘信息': '桃李九章', '设计风格': '雅致现代', '所在区域': '芙蓉区'}
+UR_TYPE {'typeName': '装修案例分享', 'contentTypeId': '4800e839-b33d-4467-a788-ac1b8b39cf6e', 'contentTypeCode': 'CT01'}
+BRIEF_KEYS ['task_id', 'industry', 'content_goal', 'content_type_code', 'industry_pack_version_id', 'channel_profile_version_id', 'persona_profile_version_id', 'mode', 'brand', 'audience', 'business_variables', 'persona', 'required_terms', 'forbidden_terms', 'attachments', 'locked_fields', 'original_user_request', 'user_request', 'form_values', 'material_confirmations', 'visual_material']
+BRIEF_BV_KEYS ['user_request', 'persona_fact', 'process', 'result', 'case_subtitle', 'product', 'location', 'case_background', 'scene', 'audience', 'quantity', 'price', 'quote_type', '外框面积', '基础', '木制品', '主材', '目标人群', '楼盘信息', '设计风格']

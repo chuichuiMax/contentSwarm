@@ -1,0 +1,57 @@
+{
+  "cells": [
+    {
+      "text": "H04454",
+      "top": 201,
+      "left": 324,
+      "w": 110.3125,
+      "h": 64,
+      "display": "table-cell",
+      "visibility": "visible",
+      "opacity": "1"
+    },
+    {
+      "text": "徐铁锤子",
+      "top": 201,
+      "left": 434.3125,
+      "w": 110.3125,
+      "h": 64,
+      "display": "table-cell",
+      "visibility": "visible",
+      "opacity": "1"
+    }
+  ],
+  "scrollers": [
+    {
+      "cls": "ant-table-wrapper employee-table css-dev-only-do-not-override-1vcc7jb",
+      "client": 1092,
+      "scroll": 1092,
+      "overflowX": "visible",
+      "top": 125,
+      "h": 579
+    },
+    {
+      "cls": "ant-table-content",
+      "client": 1092,
+      "scroll": 1593,
+      "overflowX": "auto",
+      "top": 125,
+      "h": 531
+    }
+  ],
+  "headers": [
+    "序号",
+    "员工编码",
+    "姓名",
+    "当前分部",
+    "当前部门",
+    "登录账号",
+    "性别",
+    "年龄",
+    "登录端口",
+    "角色",
+    "毛坯图上传数 （企业共享）",
+    "状态",
+    "操作"
+  ]
+}
