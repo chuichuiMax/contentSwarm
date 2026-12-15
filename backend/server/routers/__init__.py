@@ -35,6 +35,7 @@ from server.routers.mp_router import mp
 from server.routers.case_visit_router import case_visits
 from server.routers.case_share_router import case_shares
 from server.routers.requirement_list_router import requirement_lists
+from server.routers.video_router import mp_video, video
 from server.routers.material_library_router import material_library, public_share_router as public_share_router
 from server.routers.material_audience_router import material_audiences
 from server.routers.material_integration_router import material_integration
@@ -89,6 +90,8 @@ router.include_router(requirement_lists)  # PC / 公开访客提交 /api/require
 router.include_router(dangjia)  # /api/dangjia/* 当家外部内容接入
 router.include_router(estate_buildings)  # /api/estate-buildings/* 楼盘管理
 router.include_router(encyclopedia)  # /api/encyclopedia/* 鸿扬百科文档识别
+router.include_router(video)  # /api/video/* 视频生产、配置与积分
+router.include_router(mp_video)  # /api/mp/video/* 小程序视频生产
 
 if not _LITE_MODE:
     from server.routers.graph_router import graph

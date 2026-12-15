@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,14 @@ from yuxi.content_cover.ai_cover_prompt import (
 from yuxi.content_cover.ai_cover_prompt_catalog import list_ai_cover_manage_catalog, specs_for_content_type
 from yuxi.services.content_type_service import ensure_default_content_types
 from yuxi.storage.postgres.models_business import User
-from yuxi.storage.postgres.models_content import AiCoverCatalogOverride, AiCoverTemplate, ContentType
+from yuxi.storage.postgres.models_content import (
+    COVER_KIND_IMAGE_TEXT,
+    COVER_KIND_VIDEO,
+    AiCoverCatalogOverride,
+    AiCoverTemplate,
+    ContentType,
+    normalize_cover_kind,
+)
 
 _CUSTOM_ID = re.compile(r"^c[0-9a-f]{16}$")
 _ALLOWED_SUFFIXES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
@@ -69,18 +76,41 @@ def _clean_text(value: str, *, field: str, limit: int) -> str:
     return text
 
 
+async def ensure_cover_kind_columns(db: AsyncSession) -> None:
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS ai_cover_templates "
+            f"ADD COLUMN IF NOT EXISTS cover_kind VARCHAR(32) NOT NULL DEFAULT '{COVER_KIND_IMAGE_TEXT}'"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS ai_cover_catalog_overrides "
+            f"ADD COLUMN IF NOT EXISTS cover_kind VARCHAR(32) NOT NULL DEFAULT '{COVER_KIND_IMAGE_TEXT}'"
+        )
+    )
+
+
 async def list_custom_cover_prompts(
-    db: AsyncSession, *, content_type_name: str = "", enabled_only: bool = True
+    db: AsyncSession,
+    *,
+    content_type_name: str = "",
+    enabled_only: bool = True,
+    cover_kind: str | None = COVER_KIND_IMAGE_TEXT,
 ) -> list[dict]:
+    await ensure_cover_kind_columns(db)
     query = select(AiCoverTemplate).order_by(AiCoverTemplate.created_at.desc())
     if enabled_only:
         query = query.where(AiCoverTemplate.enabled.is_(True))
     result = await db.execute(query)
     wanted = content_type_name.strip()
+    wanted_kind = None if cover_kind is None else normalize_cover_kind(cover_kind)
     prompts = []
     for row in result.scalars().all():
+        if wanted_kind is not None and normalize_cover_kind(row.cover_kind) != wanted_kind:
+            continue
         names = list(row.content_type_names or [])
-        if not _content_type_applies(names, wanted):
+        if wanted_kind != COVER_KIND_VIDEO and not _content_type_applies(names, wanted):
             continue
         prompts.append(row.to_catalog_dict())
     return prompts
@@ -92,7 +122,13 @@ def catalog_cover_variants() -> set[str]:
 
 def merge_catalog_item(item: dict, override: AiCoverCatalogOverride | None) -> dict | None:
     if override is None:
-        return {**item, "enabled": True}
+        kind = normalize_cover_kind(item.get("cover_kind"))
+        return {
+            **item,
+            "enabled": True,
+            "cover_kind": kind,
+            "cover_kind_label": "视频" if kind == COVER_KIND_VIDEO else "图文",
+        }
     if override.hidden:
         return None
     merged = dict(item)
@@ -103,6 +139,9 @@ def merge_catalog_item(item: dict, override: AiCoverCatalogOverride | None) -> d
     # A status-only override inherits the native prompt builder and its catalog preview.
     merged["prompt_body"] = override.prompt or item.get("prompt_body", "")
     merged["content_type_names"] = list(override.content_type_names or [])
+    kind = normalize_cover_kind(override.cover_kind or item.get("cover_kind"))
+    merged["cover_kind"] = kind
+    merged["cover_kind_label"] = "视频" if kind == COVER_KIND_VIDEO else "图文"
     merged["enabled"] = True if item.get("variant") == "smart-random" else override.enabled
     return merged
 
@@ -133,11 +172,14 @@ async def apply_catalog_overrides(
     *,
     content_type_name: str = "",
     enabled_only: bool = True,
+    cover_kind: str | None = COVER_KIND_IMAGE_TEXT,
     overrides: dict[str, AiCoverCatalogOverride] | None = None,
 ) -> list[dict]:
+    await ensure_cover_kind_columns(db)
     if overrides is None:
         overrides = await _override_map(db)
     wanted = content_type_name.strip()
+    wanted_kind = None if cover_kind is None else normalize_cover_kind(cover_kind)
     visible: list[dict] = []
     for item in prompts:
         variant = str(item.get("variant") or "")
@@ -145,10 +187,17 @@ async def apply_catalog_overrides(
         merged = merge_catalog_item(item, override)
         if merged is None:
             continue
+        if wanted_kind is not None and normalize_cover_kind(merged.get("cover_kind")) != wanted_kind:
+            continue
         if enabled_only and not merged["enabled"]:
             continue
         names = list(merged.get("content_type_names") or [])
-        if override is not None and override.prompt.strip() and not _content_type_applies(names, wanted):
+        if (
+            wanted_kind != COVER_KIND_VIDEO
+            and override is not None
+            and override.prompt.strip()
+            and not _content_type_applies(names, wanted)
+        ):
             continue
         visible.append(merged)
     if enabled_only:
@@ -245,11 +294,26 @@ async def list_mp_ai_cover_prompts_by_type_code(
     return by_code
 
 
-async def list_managed_covers(db: AsyncSession) -> dict:
+async def list_managed_covers(db: AsyncSession, *, cover_kind: str | None = None) -> dict:
     catalog = list_ai_cover_manage_catalog()["covers"]
-    visible = await apply_catalog_overrides(db, catalog, enabled_only=False)
-    custom = await list_custom_cover_prompts(db, enabled_only=False)
+    visible = await apply_catalog_overrides(db, catalog, enabled_only=False, cover_kind=cover_kind)
+    custom = await list_custom_cover_prompts(db, enabled_only=False, cover_kind=cover_kind)
     return {"covers": [*custom, *visible]}
+
+
+async def list_video_cover_prompts(db: AsyncSession) -> list[dict]:
+    """Enabled custom prompts marked for video covers."""
+    return await list_custom_cover_prompts(db, enabled_only=True, cover_kind=COVER_KIND_VIDEO)
+
+
+async def pick_random_video_cover_prompt(db: AsyncSession) -> dict:
+    import random
+
+    prompts = await list_video_cover_prompts(db)
+    selectable = [item for item in prompts if item.get("selectable", True) and item.get("prompt_body")]
+    if not selectable:
+        raise _cover_error(422, "VIDEO_COVER_UNAVAILABLE", "还没有可用的视频封面提示词，请先在封面管理中新增并启用")
+    return random.choice(selectable)
 
 
 async def update_ai_cover_status(db: AsyncSession, cover_id: str, *, enabled: bool) -> dict:
@@ -386,24 +450,29 @@ async def create_ai_cover_template(
     content_type_names: list[str],
     file: UploadFile,
     enabled: bool = True,
+    cover_kind: str = COVER_KIND_IMAGE_TEXT,
 ) -> dict:
+    await ensure_cover_kind_columns(db)
     title = _clean_text(name, field="封面名称", limit=64)
     body = _clean_text(prompt, field="封面提示词", limit=_MAX_PROMPT_CHARS)
-    names = _clean_content_types(content_type_names)
+    kind = normalize_cover_kind(cover_kind)
+    names = _clean_content_types(content_type_names, required=kind != COVER_KIND_VIDEO)
     file_name = cover_upload_name(file.filename)
     image = await file.read()
     if not image:
         raise _cover_error(422, "AI_COVER_FILE_INVALID", "请上传封面模板图片")
     if len(image) > _MAX_IMAGE_BYTES:
         raise _cover_error(422, "AI_COVER_FILE_TOO_LARGE", "封面模板不能超过 10 MB")
-    await ensure_default_content_types(db)
-    await _require_known_content_types(db, names)
+    if kind != COVER_KIND_VIDEO:
+        await ensure_default_content_types(db)
+        await _require_known_content_types(db, names)
     await _require_unique_file_name(db, file_name)
     suffix = Path(file_name).suffix.lower()
     row = AiCoverTemplate(
         id=f"c{uuid.uuid4().hex[:16]}",
         name=title,
         prompt=body,
+        cover_kind=kind,
         content_type_names=names,
         file_name=file_name,
         media_type=_ALLOWED_SUFFIXES[suffix],
@@ -419,13 +488,13 @@ async def create_ai_cover_template(
     return {"cover": row.to_catalog_dict()}
 
 
-def _clean_content_types(values: list[str]) -> list[str]:
+def _clean_content_types(values: list[str], *, required: bool = True) -> list[str]:
     names: list[str] = []
     for value in values:
         text = value.strip()
         if text and text not in names:
             names.append(text)
-    if not names:
+    if required and not names:
         raise _cover_error(422, "AI_COVER_TYPE_REQUIRED", "请选择内容类型")
     return names
 
@@ -493,22 +562,27 @@ async def update_ai_cover_template(
     content_type_names: list[str],
     file: UploadFile | None = None,
     enabled: bool | None = None,
+    cover_kind: str | None = None,
 ) -> dict:
+    await ensure_cover_kind_columns(db)
     if (cover_id or "").strip().lower() == "smart-random" and enabled is not None:
         raise _cover_error(422, "AI_COVER_STATUS_UNSUPPORTED", "智能随机适配不支持启用或禁用")
     title = _clean_text(name, field="封面名称", limit=64)
     body = _clean_text(prompt, field="封面提示词", limit=_MAX_PROMPT_CHARS)
-    names = _clean_content_types(content_type_names)
-    await ensure_default_content_types(db)
-    await _require_known_content_types(db, names)
     cover_id = (cover_id or "").strip().lower()
     if is_custom_cover_id(cover_id):
         row = await db.get(AiCoverTemplate, cover_id)
         if row is None:
             raise _cover_error(404, "AI_COVER_NOT_FOUND", "封面不存在")
+        kind = normalize_cover_kind(cover_kind if cover_kind is not None else row.cover_kind)
+        names = _clean_content_types(content_type_names, required=kind != COVER_KIND_VIDEO)
+        if kind != COVER_KIND_VIDEO:
+            await ensure_default_content_types(db)
+            await _require_known_content_types(db, names)
         replacement = await _read_replacement_image(db, file, except_template_id=row.id)
         row.name = title
         row.prompt = body
+        row.cover_kind = kind
         row.content_type_names = names
         if enabled is not None:
             row.enabled = enabled
@@ -521,13 +595,25 @@ async def update_ai_cover_template(
         return {"cover": row.to_catalog_dict()}
     if cover_id not in catalog_cover_variants():
         raise _cover_error(404, "AI_COVER_NOT_FOUND", "封面不存在")
+    kind = normalize_cover_kind(cover_kind)
+    names = _clean_content_types(content_type_names, required=kind != COVER_KIND_VIDEO)
+    if kind != COVER_KIND_VIDEO:
+        await ensure_default_content_types(db)
+        await _require_known_content_types(db, names)
     replacement = await _read_replacement_image(db, file, except_variant=cover_id)
     override = await db.get(AiCoverCatalogOverride, cover_id)
     if override is None:
-        override = AiCoverCatalogOverride(variant=cover_id, name=title, prompt=body, content_type_names=names)
+        override = AiCoverCatalogOverride(
+            variant=cover_id,
+            name=title,
+            prompt=body,
+            cover_kind=kind,
+            content_type_names=names,
+        )
         db.add(override)
     override.name = title
     override.prompt = body
+    override.cover_kind = kind
     override.content_type_names = names
     override.hidden = False
     if enabled is not None:
@@ -535,7 +621,7 @@ async def update_ai_cover_template(
     if replacement:
         override.file_name, override.media_type, override.image = replacement
     await db.flush()
-    return {"cover": {"variant": cover_id}}
+    return {"cover": {"variant": cover_id, "cover_kind": kind}}
 
 
 async def delete_ai_cover_template(db: AsyncSession, cover_id: str) -> dict:

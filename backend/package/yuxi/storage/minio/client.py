@@ -58,6 +58,7 @@ class MinIOClient:
         self.access_key = os.getenv("MINIO_ACCESS_KEY") or "minioadmin"
         self.secret_key = os.getenv("MINIO_SECRET_KEY") or "minioadmin"
         self._client = None
+        self._browser_client = None
 
         # 设置公开访问端点
         if os.getenv("RUNNING_IN_DOCKER"):
@@ -249,6 +250,25 @@ class MinIOClient:
             method="GET", bucket_name=bucket_name, object_name=object_name, expires=timedelta(days=days)
         )
         return res_url
+
+    def get_browser_presigned_url(self, bucket_name: str, object_name: str, days=7) -> str:
+        """给浏览器播放用的地址。签名里的主机是本机可访问的地址，而不是容器名 minio。"""
+        if self._browser_client is None:
+            endpoint = self.public_endpoint
+            secure = False
+            if "://" in endpoint:
+                secure = endpoint.startswith("https://")
+                endpoint = endpoint.split("://", 1)[1]
+            self._browser_client = Minio(
+                endpoint=endpoint.rstrip("/"),
+                access_key=self.access_key,
+                secret_key=self.secret_key,
+                secure=secure,
+                region="us-east-1",
+            )
+        return self._browser_client.get_presigned_url(
+            method="GET", bucket_name=bucket_name, object_name=object_name, expires=timedelta(days=days)
+        )
 
     def delete_file(self, bucket_name: str, object_name: str) -> bool:
         """删除文件"""

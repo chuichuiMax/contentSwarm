@@ -24,6 +24,8 @@ import {
   PanelsTopLeft,
   LayoutTemplate,
   ImagePlus,
+  Clapperboard,
+  Coins,
   Braces,
   ListTree,
   ListTodo,
@@ -170,6 +172,15 @@ const mainList = computed(() => {
   })
 
   items.push({
+    name: '视频生产',
+    path: '/content/videos',
+    activePaths: ['/content/videos'],
+    icon: Clapperboard,
+    activeIcon: Clapperboard,
+    permissionAny: ['content.generate', 'content.copy']
+  })
+
+  items.push({
     name: '图片设计',
     path: '/content/image-design',
     activePaths: ['/content/image-design'],
@@ -240,6 +251,13 @@ const mainList = computed(() => {
       path: '/model-manage/employees',
       icon: IdCard,
       activeIcon: IdCard
+    })
+    items.push({
+      name: '积分管理',
+      path: '/video-points',
+      exactActive: true,
+      icon: Coins,
+      activeIcon: Coins
     })
   }
 
@@ -356,6 +374,13 @@ const mainList = computed(() => {
         icon: Hammer,
         activeIcon: Hammer,
         permissionAny: ['process_standard.view_list', 'process_standard.create', 'process_standard.view', 'process_standard.delete']
+      },
+      {
+        name: '视频配置',
+        path: '/config-manage/video',
+        icon: Clapperboard,
+        activeIcon: Clapperboard,
+        requiresAdmin: true
       }
     ]
   })
@@ -607,6 +632,8 @@ provide('settingsModal', {
             class="nav-item"
             :class="{ active: isNavItemActive(item) }"
             :active-class="item.action || item.exactActive ? '' : 'active'"
+            active-class=""
+            exact-active-class=""
             @click.stop
           >
             <span class="nav-icon">
@@ -631,6 +658,8 @@ provide('settingsModal', {
               :to="child.path"
               class="nav-item nav-item-child"
               :class="{ active: isNavItemActive(child) }"
+              active-class=""
+              exact-active-class=""
               @click.stop
             >
               <span class="nav-icon">

@@ -20,6 +20,7 @@ from yuxi.services.content_direct_worker import process_direct_content_run
 from yuxi.services.content_cover_worker import process_content_cover_job
 from yuxi.services.remote_material_library_worker import process_remote_material_sync_job
 from yuxi.image_design.worker import process_image_design_job
+from yuxi.video.worker import process_video_poll, process_video_qwen_cover, process_video_submit
 from yuxi.services.material_upload_queue import process_material_upload
 from yuxi.services.material_share_jobs import process_material_share, dispatch_material_shares
 from yuxi.services.viral_asset_worker import process_viral_asset
@@ -545,6 +546,9 @@ class WorkerSettings:
         process_content_cover_job,
         process_remote_material_sync_job,
         process_image_design_job,
+        process_video_submit,
+        process_video_poll,
+        process_video_qwen_cover,
         process_viral_asset,
         process_viral_document,
         process_xiaohongshu_login,
