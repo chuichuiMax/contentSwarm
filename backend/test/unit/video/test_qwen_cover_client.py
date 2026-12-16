@@ -5,7 +5,13 @@ from yuxi.video.qwen_image_client import (
     build_edit_payload,
     extract_image_bytes,
 )
-from yuxi.video.service import build_qwen_cover_prompt, cover_model_configured
+from yuxi.video.service import (
+    bind_video_cover_copy,
+    build_qwen_cover_prompt,
+    cover_model_configured,
+    lock_video_cover_copy,
+    video_cover_text_safe_zone,
+)
 
 
 def test_endpoint_uses_workspace_region_host():
@@ -64,6 +70,50 @@ def test_build_qwen_cover_prompt_includes_titles():
         subtitle="副标题说明",
     )
     assert "竖版封面，保留装修主体" in text
+    assert text.index("竖版封面，保留装修主体") < text.index("主标题\n第二行")
     assert "主标题\n第二行" in text
     assert "副标题说明" in text
     assert "不要在画面任何位置新增 Logo" in text
+    assert "横向 8%–92%" in text
+
+
+def test_bind_video_cover_copy_replaces_hardcoded_sample_and_placeholders():
+    bound = bind_video_cover_copy(
+        "字体风格：思源宋体。\n"
+        "文案内容为“长沙润府236㎡，现代雅致案例分享”，严格分为两行显示：\n"
+        "第一行主标题大字：长沙润府236㎡\n"
+        "第二行副标题小字：现代雅致案例分享\n"
+        "面积统一写为“236㎡”，不重复添加单位。\n"
+        "第一行“长沙润府236㎡”参考字号105px；第二行“现代雅致案例分享”参考字号40px。\n"
+        "主标题两行分别为「{标题第一行}」「{标题第二行}」。",
+        title="洋湖天序\n120㎡",
+        subtitle="预约参观工地",
+    )
+    assert "长沙润府" not in bound
+    assert "236㎡" not in bound
+    assert "现代雅致案例分享" not in bound
+    assert "洋湖天序\n120㎡" in bound
+    assert "预约参观工地" in bound
+    assert "「洋湖天序」「120㎡」" in bound
+    assert "面积、数字和单位按封面标题、副标题原文绘制" in bound
+
+
+def test_lock_video_cover_copy_keeps_user_title_after_video_prompt():
+    text = lock_video_cover_copy(
+        "第一行主标题大字：长沙润府236㎡\n第二行副标题小字：现代雅致案例分享",
+        title="洋湖天序120㎡",
+        subtitle="现代雅致实景案例分享",
+    )
+    assert "长沙润府" not in text
+    assert text.endswith("封面副标题：\n现代雅致实景案例分享")
+    assert "封面主标题：\n洋湖天序120㎡" in text
+
+
+def test_video_cover_text_safe_zone_accounts_for_image2_side_crop():
+    text = video_cover_text_safe_zone(generated_size="1024x1536", output_size="1080x1920")
+    assert "1024×1536" in text
+    assert "1080×1920" in text
+    assert "左右各裁掉约 8% 宽度" in text
+    assert "横向 15%–85%" in text
+    assert "纵向 8%–92%" in text
+    assert "不得贴边" in text

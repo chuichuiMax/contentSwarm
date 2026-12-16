@@ -147,6 +147,7 @@ def topic_region_name(value: Any) -> str:
 def pinned_content_topics(region: Any) -> list[str]:
     topics = [f"{name}装修公司推荐"] if (name := topic_region_name(region)) else []
     topics.append("装修避坑")
+    topics.append("鸿扬家装")
     return topics
 
 

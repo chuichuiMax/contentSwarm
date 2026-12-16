@@ -134,7 +134,8 @@ const GENERATION_MODEL_OPTIONS = [
     value: 'siliconflow-cn:deepseek-ai/DeepSeek-V4.1-Flash',
     label: '硅基流动 deepseek-ai/DeepSeek-V4.1-Flash'
   },
-  { value: 'deepseek:deepseek-flash', label: 'deepseek:deepseek-flash' }
+  { value: 'deepseek:deepseek-flash', label: 'deepseek:deepseek-flash' },
+  { value: 'ark:doubao-seed-2-1-pro-260915', label: '豆包 doubao-seed-2-1-pro' }
 ]
 const modelSpec = ref(DEFAULT_GENERATION_MODEL)
 const generationModelOptions = computed(() => {

@@ -25,10 +25,13 @@ class VideoSettingsUpdate(BaseModel):
 
 class VideoModelUpdate(BaseModel):
     name: str = ""
+    provider: str = "wan"
     model_name: str = "wan3.0-video"
     workspace_id: str = ""
     api_key: str = ""
     region: str = "cn-beijing"
+    base_url: str = ""
+    point_rates: dict[str, float] = Field(default_factory=dict)
     enabled: bool = True
 
 

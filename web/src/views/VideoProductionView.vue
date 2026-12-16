@@ -2,7 +2,7 @@
   <div class="video-page">
     <section class="video-form">
       <h2>视频生产</h2>
-      <p class="hint">参考素材可拖动调整顺序。某张图设为首帧或尾帧后，不能再带其他参考图。标签会把对应句子写入画面描述，改过的句子以输入框为准。</p>
+      <p class="hint">参考素材可拖动调整顺序。标签会把对应句子写入画面描述，改过的句子以输入框为准。</p>
 
       <div class="field-block">
         <div class="field-head">
@@ -46,8 +46,6 @@
                   <template #overlay>
                     <a-menu @click="({ key }) => onMaterialAction(item, key)">
                       <a-menu-item key="reference">参考图</a-menu-item>
-                      <a-menu-item key="first">首帧</a-menu-item>
-                      <a-menu-item key="last">尾帧</a-menu-item>
                       <a-menu-item key="cover">封面</a-menu-item>
                     </a-menu>
                   </template>
@@ -68,8 +66,8 @@
           </div>
         </div>
         <p v-if="!selectedImages.length" class="hint">还没有参考素材</p>
-        <p v-if="frameConflict" class="error">首帧、尾帧不能和参考图一起用。请只保留首帧和尾帧，或取消首尾帧后调整参考图顺序。</p>
-        <p class="hint">封面图默认用第一张；点右下角下拉可改角色或封面。</p>
+        <p v-if="frameConflict" class="error">首帧、尾帧不能和参考图一起用。封面图可以单独保留；其他参考图请删掉，或取消首尾帧后再提交。</p>
+        <p class="hint">封面图默认用第一张；点右下角下拉可改为封面。</p>
       </div>
 
       <div class="field-block">
@@ -263,7 +261,10 @@
               <small>{{ job.progress || 0 }}%</small>
               <i :style="{ width: `${job.progress || 0}%` }" />
             </div>
-            <div v-if="isCoverBusy(job) && job.status === 'succeeded'" class="cover-overlay">
+            <div
+              v-if="isCoverBusy(job) && job.status === 'succeeded'"
+              :class="job.result?.playback_url ? 'cover-badge' : 'cover-overlay'"
+            >
               <span class="spinner" />
               <strong>{{ coverStatusText(job) }}</strong>
             </div>
@@ -275,6 +276,7 @@
             v-if="isCoverReady(job) || job.result?.playback_url || canRetryCover(job)"
             class="card-actions"
           >
+            <a-button v-if="isCoverReady(job)" @click.stop="openCoverPreview(job)">查看封面</a-button>
             <a-button v-if="isCoverReady(job)" @click.stop="downloadCover(job)">下载封面</a-button>
             <a-button v-if="job.result?.playback_url" type="primary" @click.stop="downloadVideo(job)">下载视频</a-button>
             <a-button
@@ -321,15 +323,9 @@
             <strong>{{ statusText(detailJob.status) }}</strong>
             <small>{{ detailJob.progress || 0 }}%</small>
           </div>
-          <img
-            v-if="isCoverReady(detailJob)"
-            class="detail-cover"
-            :src="detailJob.result.cover.playback_url"
-            alt="视频封面"
-          />
           <div
-            v-else-if="isCoverBusy(detailJob) && detailJob.status === 'succeeded'"
-            class="cover-overlay detail-cover-overlay"
+            v-if="isCoverBusy(detailJob) && detailJob.status === 'succeeded'"
+            :class="detailPlaybackUrl ? 'cover-badge' : 'cover-overlay detail-cover-overlay'"
           >
             <span class="spinner" />
             <strong>{{ coverStatusText(detailJob) }}</strong>
@@ -357,19 +353,31 @@
           </section>
           <section>
             <strong>封面</strong>
-            <p>{{ detailJob.cover?.title || '—' }}</p>
-            <p>{{ detailJob.cover?.subtitle || '' }}</p>
-            <p class="cover-status" :class="{ ok: isCoverReady(detailJob), bad: detailJob.result?.cover?.status === 'failed' }">
-              {{ coverStatusText(detailJob) || '暂无封面状态' }}
-            </p>
-            <div class="detail-cover-actions">
-              <div v-if="isCoverReady(detailJob) || detailJob.result?.playback_url" class="download-row">
-                <a-button v-if="isCoverReady(detailJob)" @click="downloadCover(detailJob)">下载封面</a-button>
-                <a-button v-if="detailJob.result?.playback_url" type="primary" @click="downloadVideo(detailJob)">下载视频</a-button>
+            <div class="detail-cover-row">
+              <button
+                v-if="isCoverReady(detailJob)"
+                type="button"
+                class="detail-cover-shot"
+                @click="openCoverPreview(detailJob)"
+              >
+                <img :src="detailJob.result.cover.playback_url" alt="视频封面" />
+              </button>
+              <div class="detail-cover-copy">
+                <p>{{ detailJob.cover?.title || '—' }}</p>
+                <p>{{ detailJob.cover?.subtitle || '' }}</p>
+                <p class="cover-status" :class="{ ok: isCoverReady(detailJob), bad: detailJob.result?.cover?.status === 'failed' }">
+                  {{ coverStatusText(detailJob) || '暂无封面状态' }}
+                </p>
               </div>
+            </div>
+            <div
+              v-if="isCoverReady(detailJob) || detailJob.result?.playback_url || canRetryCover(detailJob)"
+              class="download-row"
+            >
+              <a-button v-if="isCoverReady(detailJob)" @click="downloadCover(detailJob)">下载封面</a-button>
+              <a-button v-if="detailJob.result?.playback_url" type="primary" @click="downloadVideo(detailJob)">下载视频</a-button>
               <a-button
                 v-if="canRetryCover(detailJob)"
-                type="primary"
                 :loading="coverRetryingId === detailJob.id"
                 @click="regenerateCover(detailJob.id)"
               >{{ detailJob.result?.cover?.status === 'failed' ? '重新生成封面' : '再生成封面' }}</a-button>
@@ -414,6 +422,21 @@
       confirm-text="确认添加所选图片"
       @select-batch="onLibrarySelectBatch"
     />
+
+    <a-modal
+      v-model:open="coverPreviewOpen"
+      class="video-ref-preview-modal"
+      title="视频封面"
+      :footer="null"
+      :width="'min(480px, 92vw)'"
+      centered
+      destroy-on-close
+      :z-index="1100"
+    >
+      <div v-if="coverPreviewUrl" class="ref-preview-body">
+        <img :src="coverPreviewUrl" alt="视频封面" />
+      </div>
+    </a-modal>
 
     <a-modal
       v-model:open="detailImagePreviewOpen"
@@ -497,19 +520,23 @@ function sameMedia(prev, next) {
       prev.bucket_name === next.bucket_name
   )
 }
-function mergeDetailJob(prev, next) {
-  if (!prev || prev.id !== next.id) return next
-  const prevResult = prev.result || {}
-  const nextResult = { ...(next.result || {}) }
-  if (sameMedia(prevResult, nextResult) && prevResult.playback_url) {
+function stableResult(prev, next) {
+  const prevResult = prev?.result || {}
+  const nextResult = { ...(next?.result || {}) }
+  if (prevResult.playback_url && sameMedia(prevResult, nextResult)) {
     nextResult.playback_url = prevResult.playback_url
   }
   const prevCover = prevResult.cover || {}
   const nextCover = { ...(nextResult.cover || {}) }
-  if (sameMedia(prevCover, nextCover) && prevCover.playback_url) {
+  if (prevCover.playback_url && sameMedia(prevCover, nextCover)) {
     nextCover.playback_url = prevCover.playback_url
   }
   nextResult.cover = nextCover
+  return nextResult
+}
+function mergeDetailJob(prev, next) {
+  if (!prev || prev.id !== next.id) return next
+  const nextResult = stableResult(prev, next)
   const prevImages = new Map((prev.images || []).map((item) => [item.id, item]))
   const images = (next.images || []).map((item) => {
     const old = prevImages.get(item.id)
@@ -529,10 +556,12 @@ const quote = ref({})
 const quotedPoints = computed(() => {
   const duration = (catalog.options.duration || []).find((item) => item.value === form.duration)
   const clarity = (catalog.options.clarity || []).find((item) => item.value === form.clarity)
-  if (!duration || !clarity) return quote.value.points
+  const model = catalog.models.find((item) => item.id === form.model_id) || catalog.models[0]
+  const rate = Number(model?.point_rates?.[clarity?.value])
+  if (!duration || !clarity || !Number.isFinite(rate)) return quote.value.points
   const audio = form.with_audio ? Number(catalog.audio_points || 0) : 0
   const cover = Number(catalog.cover_points || quote.value.cover_points || 0)
-  return Math.round((Number(duration.points) + Number(clarity.points) + audio + cover) * 100) / 100
+  return Math.round((rate * Number(duration.value) + audio + cover) * 100) / 100
 })
 const status = ref('all')
 const submitting = ref(false)
@@ -565,7 +594,9 @@ const filters = [
 ]
 const visualGroups = computed(() => (catalog.tag_groups || []).filter((item) => item.code !== 'audio'))
 const frameConflict = computed(() => {
-  const roles = selectedImages.value.map((item) => item.role || 'reference')
+  const roles = selectedImages.value
+    .filter((item) => !(item.id === coverImageId.value && (item.role || 'reference') === 'reference'))
+    .map((item) => item.role || 'reference')
   return roles.some((role) => role === 'first' || role === 'last') && roles.some((role) => role === 'reference')
 })
 const imagesReady = computed(() => selectedImages.value.some((item) => item.id && !String(item.id).startsWith('local-')))
@@ -788,6 +819,18 @@ function coverStatusText(job) {
   if (status === 'running' || status === 'saving') return '封面生成中…'
   return ''
 }
+const coverPreviewUrl = ref('')
+const coverPreviewOpen = computed({
+  get: () => Boolean(coverPreviewUrl.value),
+  set: (open) => {
+    if (!open) coverPreviewUrl.value = ''
+  }
+})
+function openCoverPreview(job) {
+  const url = job?.result?.cover?.playback_url
+  if (!url) return
+  coverPreviewUrl.value = url
+}
 function downloadCover(job) {
   const url = job?.result?.cover?.playback_url
   if (!url) return
@@ -804,15 +847,17 @@ function stopCoverPoll() {
     coverPollTimer = null
   }
 }
+function jobsInProgress() {
+  return jobs.value.some((job) => job.status === 'queued' || job.status === 'running' || isCoverBusy(job))
+}
+function ensureListPoll() {
+  if (timer || !jobsInProgress()) return
+  timer = setInterval(() => {
+    loadJobs()
+  }, 3000)
+}
 function startCoverPoll() {
-  stopCoverPoll()
-  let ticks = 0
-  coverPollTimer = setInterval(async () => {
-    ticks += 1
-    await loadJobs()
-    const busy = jobs.value.some((item) => isCoverBusy(item))
-    if (!busy || ticks >= 40) stopCoverPoll()
-  }, 2000)
+  ensureListPoll()
 }
 function dropImage(index) {
   const from = dragIndex.value
@@ -930,7 +975,17 @@ async function loadCatalog() {
 }
 async function loadJobs() {
   const data = await videoApi.listJobs(status.value === 'all' ? '' : status.value)
-  jobs.value = data.jobs || []
+  const prevById = new Map(jobs.value.map((item) => [item.id, item]))
+  jobs.value = (data.jobs || []).map((item) => {
+    const prev = prevById.get(item.id)
+    if (!prev) return item
+    return { ...item, result: stableResult(prev, item) }
+  })
+  if (jobsInProgress()) ensureListPoll()
+  else if (timer) {
+    clearInterval(timer)
+    timer = null
+  }
   if (!detailJob.value) return
   const next = jobs.value.find((item) => item.id === detailJob.value.id)
   if (!next) return
@@ -1018,8 +1073,7 @@ watch(() => form.with_audio, (enabled) => {
 onMounted(async () => {
   await loadCatalog()
   await Promise.all([loadJobs(), refreshQuote(), loadUploadCategory()])
-  timer = setInterval(loadJobs, 8000)
-  if (jobs.value.some((item) => isCoverBusy(item))) startCoverPoll()
+  ensureListPoll()
 })
 onUnmounted(() => {
   clearInterval(timer)
@@ -1458,7 +1512,25 @@ label { color: var(--gray-700); font-size: 13px; }
   text-align: center;
 }
 .cover-overlay strong { font-size: 13px; }
-.detail-cover-actions { display: grid; gap: 8px; margin-top: 8px; }
+.cover-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--gray-0);
+  background: rgba(21, 22, 22, 0.72);
+  pointer-events: none;
+}
+.cover-badge strong { font-size: 12px; font-weight: 500; }
+.cover-badge .spinner { width: 14px; height: 14px; flex: none; }
+.download-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.download-row :deep(.ant-btn) { width: auto; }
 .linkish { border: 0; padding: 0; background: transparent; color: var(--main-700); cursor: pointer; }
 .stage-state { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; padding: 16px; color: var(--gray-0); text-align: center; }
 .stage-state strong { font-size: 14px; }
@@ -1545,17 +1617,36 @@ label { color: var(--gray-700); font-size: 13px; }
     object-fit: contain;
     background: var(--gray-1000);
   }
-  .detail-cover {
-    position: absolute;
-    right: 12px;
-    bottom: 12px;
-    width: 72px;
-    height: auto;
-    max-height: 128px;
-    object-fit: cover;
-    border-radius: 6px;
+  .detail-cover-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .detail-cover-copy {
+    min-width: 0;
+    flex: 1;
+  }
+  .detail-cover-copy p {
+    margin: 0 0 4px;
+  }
+  .detail-cover-shot {
+    display: block;
+    flex: none;
+    width: 96px;
+    margin: 0;
+    padding: 0;
     border: 1px solid var(--gray-150);
-    background: var(--gray-1000);
+    border-radius: 8px;
+    background: var(--gray-50);
+    cursor: pointer;
+  }
+  .detail-cover-shot img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 170px;
+    object-fit: cover;
+    border-radius: 7px;
   }
   .detail-cover-overlay {
     position: absolute;

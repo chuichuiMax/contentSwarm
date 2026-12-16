@@ -18,6 +18,8 @@ class VideoModel(Base):
     workspace_id = Column(String(128), nullable=False, default="")
     api_key = Column(Text, nullable=False, default="")
     region = Column(String(32), nullable=False, default="cn-beijing")
+    base_url = Column(String(512), nullable=False, default="")
+    point_rates = Column(JSON, nullable=False, default=dict)
     enabled = Column(Boolean, nullable=False, default=True)
     sort_order = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, default=utc_now_naive)
@@ -31,13 +33,29 @@ class VideoModel(Base):
             "model_name": self.model_name,
             "workspace_id": self.workspace_id or "",
             "region": self.region,
+            "base_url": self.base_url or "",
+            "point_rates": self.resolved_point_rates,
             "enabled": bool(self.enabled),
-            "configured": bool((self.api_key or "").strip() and (self.workspace_id or "").strip()),
+            "configured": self.connection_ready,
             "sort_order": self.sort_order,
         }
         if include_secret:
             data["api_key"] = self.api_key or ""
         return data
+
+    @property
+    def connection_ready(self) -> bool:
+        if not (self.api_key or "").strip():
+            return False
+        if (self.provider or "wan") == "keenlight":
+            return bool((self.base_url or "").strip())
+        return bool((self.workspace_id or "").strip())
+
+    @property
+    def resolved_point_rates(self) -> dict[str, float]:
+        from yuxi.video.pricing import resolve_point_rates
+
+        return resolve_point_rates(self.model_name or "", self.point_rates if isinstance(self.point_rates, dict) else {})
 
 
 class VideoSetting(Base):

@@ -332,7 +332,12 @@ def avoid_recent_image_topics(topics: list[str], *, limit: int = RECENT_IMAGE_TO
     seen: set[str] = set()
     for item in topics:
         text = str(item or "").strip().lstrip("#").strip()
-        if not text or text in seen or text == "装修避坑" or text.endswith("装修公司推荐"):
+        if (
+            not text
+            or text in seen
+            or text in {"装修避坑", "鸿扬家装"}
+            or text.endswith("装修公司推荐")
+        ):
             continue
         seen.add(text)
         kept.append(text)
@@ -392,7 +397,7 @@ def _direct_request_content_type(user_request: str) -> tuple[str, str]:
 CASE_SHARE_CONTENT_NAMES = frozenset({"装修案例分享", "案例分享"})
 CRAFT_CONTENT_NAMES = frozenset({"工艺施工展示"})
 START_WORK_CONTENT_NAMES = frozenset({"开工", "开工记录"})
-CASE_SHARE_FIXED_TOPICS = ("装修", "装修案例")
+CASE_SHARE_FIXED_TOPICS = ("装修", "装修案例", "鸿扬家装")
 # 案例分享 topics 只留风格名；画面细部/硬装构件/家具词不当作风格标签。
 _CASE_SHARE_DETAIL_TAG = re.compile(
     r"(灯|石材|背景墙|柜|沙发|茶几|岛台|岩板|木饰面|吊顶|踢脚|窗帘|地毯|造型墙|地砖|瓷砖|地板|开关|插座)"
@@ -708,7 +713,10 @@ def _direct_generation_prompt(
         topic_rule = kb_topic_rule
         craft_body_rule = (
             "这是工艺施工展示：正文围绕一道工艺的做法、验收或避坑写，不要写成空间效果展示。"
-            "不要展开家具摆位、软装陈设、背景墙命名辨析等与工艺无关的看图细项。\n"
+            "不要展开家具摆位、软装陈设、背景墙命名辨析等与工艺无关的看图细项。"
+            "具体工艺做法、材料、参数和验收点，只能写已命中知识库（含爆款库）、用户生成提示词或业务数据里出现过的内容；"
+            "爆款库与其它知识库都没有、提示词和业务数据也没写到的工艺细节禁止捏造，不要用行业常识补全。"
+            "没有可依据的具体工艺点时，只写笼统提醒或对照验收，不要点名材料或做法。\n"
         )
         knowledge_block = (
             (
@@ -753,7 +761,7 @@ def _direct_generation_prompt(
             "若写留言「关键词」，按内容类型只用「工艺」「案例」或「开工」；不要写两句堆叠。"
         )
     return (
-        "按「用户生成提示词」和图片写文案，不要另起标题公式。"
+        "请严格按照提示词标示生成文章标题。"
         "标题要顺口，像人能直接说出来的完整一句；不要生硬堆砌面积和材料，例如不要写「做完整面木饰面」这类拗口搭配。"
         "标题带 1 个贴合情绪的 emoji；正文自然穿插 2 到 4 个 emoji，贴在文字同一段里，"
         "不要单独占一行，不要堆在同一处，不要整篇不用表情。"
@@ -779,7 +787,9 @@ def _direct_generation_prompt(
         f"{knowledge_block}"
         f"{forbidden_block}\n"
         "自我查验：输出前先通读标题和正文，发现歧义、拗口、不通顺、缺少引流收尾、引流超过一句，"
-        "或正文把画面构件/灯具/触感写得过细，就改正，"
+        "或正文把画面构件/灯具/触感写得过细，就改正；"
+        "工艺类还要核对：具体做法、材料、参数是否能在已命中知识库（含爆款库）、用户生成提示词或业务数据中找到依据，"
+        "找不到的工艺细节删掉或改成笼统提醒，不要用常识补全，"
         "只把改正后的标题、正文和标签写入字段，不要写出查验过程。"
     )
 
