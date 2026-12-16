@@ -10,22 +10,7 @@ import {
 } from '@/data/adminPlatformSeed'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
-import { downloadCsv } from '@/utils/downloadCsv'
 import { useUserStore } from '@/stores/user'
-
-const SWEEP_EXPORT_HEADERS = [
-  '序号',
-  '关联楼盘',
-  '户型',
-  '门牌号',
-  '客户姓名',
-  '面积(㎡)',
-  '装修状态',
-  '现状',
-  '竞品公司',
-  '填写人',
-  '填写时间'
-]
 
 const props = defineProps({
   building: { type: Object, required: true }
@@ -135,35 +120,8 @@ async function onFormOk() {
   message.success('扫楼记录已添加')
 }
 
-function sweepExportFilename() {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `扫楼记录_${y}-${m}-${d}.csv`
-}
-
 function exportRows() {
-  const list = filtered.value
-  if (!list.length) {
-    message.warning('当前没有可导出的扫楼记录')
-    return
-  }
-  const rows = list.map((row, index) => [
-    index + 1,
-    row.estate,
-    row.layout,
-    row.doorNo,
-    row.customerName,
-    row.area,
-    row.decorStatus,
-    row.situation,
-    row.competitor,
-    row.filler,
-    row.filledAt
-  ])
-  downloadCsv(sweepExportFilename(), SWEEP_EXPORT_HEADERS, rows)
-  message.success(`已导出 ${list.length} 条扫楼记录`)
+  message.success(`已导出 ${filtered.value.length} 条扫楼记录（演示）`)
 }
 
 function rememberDeleted(dataset, id) {

@@ -10,18 +10,14 @@ const encodeQuery = (params = {}) => {
 }
 
 export const estateBuildingApi = {
+  listUnitGalleryImages: (folderId) =>
+    apiGet(
+      `/api/estate-buildings/admin-platform/unit-gallery-images?folderId=${encodeURIComponent(folderId)}`
+    ),
   listBuildings: (params) => apiGet(`/api/estate-buildings${encodeQuery(params)}`),
   listBuildingProjects: (buildingId, params) =>
     apiGet(`/api/estate-buildings/${buildingId}/projects${encodeQuery(params)}`),
   getDesignerInfo: (params) => apiGet(`/api/estate-buildings/designer-info${encodeQuery(params)}`),
-  getDesignerInfoPublic: (params) =>
-    apiGet(`/api/estate-buildings/public/designer-info${encodeQuery(params)}`, {}, false),
-  getPmQualificationPublic: (employeeId) =>
-    apiGet(
-      `/api/estate-buildings/public/pm-qualification/${encodeURIComponent(employeeId)}`,
-      {},
-      false
-    ),
   createBuilding: (payload) => apiPost('/api/estate-buildings', payload),
   deleteBuilding: (itemId) => apiDelete(`/api/estate-buildings/${itemId}`),
   uploadPlanFile: (file) => {

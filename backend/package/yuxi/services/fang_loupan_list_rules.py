@@ -34,22 +34,6 @@ def should_mark_deleted(*, price: str | None, name: str | None) -> bool:
     return price_is_pending(price) and lacks_concrete_loupan_name(name)
 
 
-def loupan_row_skips_detail_pipeline(row: dict) -> bool:
-    """与 mark-deleted 一致：已删或应删的楼盘不再抓详情/不写进度。"""
-    if row.get("deleted"):
-        return True
-    return should_mark_deleted(price=row.get("price"), name=row.get("name"))
-
-
-def loupan_skip_ids(rows: list[dict]) -> set[str]:
-    return {str(row["id"]) for row in rows if row.get("id") and loupan_row_skips_detail_pipeline(row)}
-
-
-def prune_housedetail_done(done: set[str], skip_ids: set[str]) -> tuple[set[str], int]:
-    removed = done & skip_ids
-    return done - skip_ids, len(removed)
-
-
 _RESIDENTIAL_HINTS = (
     "住宅",
     "洋房",

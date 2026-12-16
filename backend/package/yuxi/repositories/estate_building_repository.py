@@ -36,11 +36,14 @@ class EstateBuildingRepository:
         *,
         keyword: str | None = None,
         district: str | None = None,
+        city: str | None = None,
         attr: str | None = None,
         building_type: str | None = None,
         link_tab: str | None = None,
     ):
         query = apply_link_tab_filter(query, link_tab)
+        if city:
+            query = query.where(EstateBuilding.city == city.strip())
         if district:
             query = query.where(EstateBuilding.district == district.strip())
         if attr:
@@ -68,6 +71,7 @@ class EstateBuildingRepository:
         *,
         keyword: str | None = None,
         district: str | None = None,
+        city: str | None = None,
         attr: str | None = None,
         building_type: str | None = None,
         link_tab: str | None = None,
@@ -76,6 +80,7 @@ class EstateBuildingRepository:
             select(func.count()).select_from(EstateBuilding),
             keyword=keyword,
             district=district,
+            city=city,
             attr=attr,
             building_type=building_type,
             link_tab=link_tab,
@@ -88,6 +93,7 @@ class EstateBuildingRepository:
         *,
         keyword: str | None = None,
         district: str | None = None,
+        city: str | None = None,
         attr: str | None = None,
         building_type: str | None = None,
         link_tab: str | None = None,
@@ -98,6 +104,7 @@ class EstateBuildingRepository:
             select(EstateBuilding),
             keyword=keyword,
             district=district,
+            city=city,
             attr=attr,
             building_type=building_type,
             link_tab=link_tab,

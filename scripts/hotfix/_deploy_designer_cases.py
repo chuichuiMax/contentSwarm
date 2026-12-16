@@ -32,8 +32,8 @@ def main() -> int:
             run(c, f"mkdir -p '{Path(remote).parent.as_posix()}'", timeout=20)
             sftp.put(str(local), remote)
             if rel.startswith("backend/package/"):
-                cp = "/app/package/" + rel[len("backend/package/") :].replace("\\", "/")
-                run(c, f"docker cp '{remote}' api-dev:{cp}", timeout=30)
+                container = "/app/package/" + rel[len("backend/package/") :].replace("\\", "/")
+                run(c, f"docker cp '{remote}' api-dev:{container}", timeout=30)
             print("PUT", rel)
         sftp.close()
         print(run(c, "cd /srv/contentswarm && docker compose --env-file .env restart api", timeout=120))
@@ -41,8 +41,8 @@ def main() -> int:
             c,
             "docker exec -w /app api-dev python -c \""
             "from yuxi.services.hi_run_designer_service import normalize_designer_cases; "
-            "c=normalize_designer_cases([{'title':'a','pics':[{'url':'https://x/y.jpg'}]}]); "
-            "assert c[0]['thumb']=='https://x/y.jpg'; print('UNIT_OK')\"",
+            "assert normalize_designer_cases([{'loupan':'A','huxing':'四居','ztmianji':'200','fengge':'现代','thumb':'/t.jpg'}]); "
+            "print('UNIT_OK')\"",
             timeout=60,
         )
         print(unit)

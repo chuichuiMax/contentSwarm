@@ -5,11 +5,8 @@ import { message, Modal } from 'ant-design-vue'
 import { Plus, RefreshCw, Search } from 'lucide-vue-next'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import DesignerProfileModal from '@/components/admin/DesignerProfileModal.vue'
-import ModalTitleShare from '@/components/admin/ModalTitleShare.vue'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { assetUrl } from '@/utils/assetUrl'
-import { copyTextToClipboard } from '@/utils/clipboard'
-import { buildPmQualificationShareUrl } from '@/utils/estateShareLinks'
 
 const router = useRouter()
 const loading = ref(false)
@@ -49,7 +46,6 @@ const designerProfileQuery = ref(null)
 const managerQualOpen = ref(false)
 const managerQualTitle = ref('')
 const managerQualImages = ref([])
-const managerQualEmployeeId = ref('')
 
 const HOUSEHOLD_PHASES = ['设计', '在建', '竣工']
 const BUILDING_ATTRS = ['重点楼盘', '现盘', '期盘']
@@ -193,28 +189,7 @@ function onManagerQual(card) {
   }
   managerQualTitle.value = `${manager.name} · 家装施工交付工程师证书`
   managerQualImages.value = images.map((url) => assetUrl(url))
-  managerQualEmployeeId.value = String(manager.employeeId || '')
   managerQualOpen.value = true
-}
-
-async function shareManagerQual() {
-  if (!managerQualEmployeeId.value) {
-    message.warning('无法生成分享链接')
-    return
-  }
-  const url = buildPmQualificationShareUrl(
-    {
-      employeeId: managerQualEmployeeId.value,
-      title: managerQualTitle.value.replace(/\s*·\s*家装施工交付工程师证书$/, '')
-    },
-    window.location.origin
-  )
-  try {
-    await copyTextToClipboard(url)
-    message.success('分享链接已复制')
-  } catch {
-    message.warning('复制失败，请手动复制链接')
-  }
 }
 
 function formatStaffLine(person) {
@@ -506,13 +481,11 @@ onMounted(load)
 
     <a-modal
       v-model:open="managerQualOpen"
+      :title="managerQualTitle || '项目经理资质'"
       width="720px"
       :footer="null"
       destroy-on-close
     >
-      <template #title>
-        <ModalTitleShare :title="managerQualTitle || '项目经理资质'" @share="shareManagerQual" />
-      </template>
       <div class="pm-qual-gallery">
         <img v-for="(src, index) in managerQualImages" :key="index" :src="src" alt="项目经理资质证书" />
       </div>

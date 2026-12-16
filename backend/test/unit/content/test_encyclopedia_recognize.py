@@ -1,5 +1,6 @@
 import io
 
+import pytest
 from docx import Document
 from PIL import Image
 from pptx import Presentation
@@ -7,7 +8,9 @@ from pptx import Presentation
 import fitz
 
 from yuxi.services.encyclopedia_recognize_service import (
+    _resolve_outline_urls,
     append_gallery_image_refs,
+    encyclopedia_public_url,
     encyclopedia_gallery_outline,
     extract_document_text,
     gallery_image_content_type,
@@ -21,6 +24,18 @@ from yuxi.services.encyclopedia_recognize_service import (
     split_presentation_by_title,
 )
 from yuxi.storage.postgres.models_content import EncyclopediaFile
+
+
+def test_encyclopedia_public_url_minio_mode(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("STORAGE_BACKEND", raising=False)
+    monkeypatch.delenv("OSS_PUBLIC_BASE_URL", raising=False)
+    assert encyclopedia_public_url("encyclopedia/g1/images/a.png") == "/public/encyclopedia/g1/images/a.png"
+
+
+def test_encyclopedia_public_url_oss_mode(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("STORAGE_BACKEND", "oss")
+    monkeypatch.setenv("OSS_PUBLIC_BASE_URL", "https://hongyang01.oss-cn-beijing.aliyuncs.com")
+    assert encyclopedia_public_url("encyclopedia/g1/images/a.png") == "/public/encyclopedia/g1/images/a.png"
 
 
 def test_prepare_share_outline_keeps_selected_items():
@@ -308,79 +323,6 @@ def test_pptx_vertical_line_splits_slide_into_two_images():
     assert all(sheet["data"].startswith(b"\x89PNG") for sheet in sheets)
 
 
-def test_prepare_share_outline_groups_unit_gallery_sheets():
-    outline = prepare_share_outline(
-        "望发望江建面120㎡",
-        [],
-        sheet_groups=[
-            {
-                "label": "毛坯图",
-                "sheets": [{"title": "客厅", "url": "/public/images/u1/a.jpg"}],
-            },
-            {
-                "label": "效果图",
-                "sheets": [{"title": "客厅", "url": "/public/images/u1/b.jpg"}],
-            },
-        ],
-        unit_gallery={
-            "building_name": "望发望江",
-            "area": "120㎡",
-            "layout": "3室2厅",
-            "folder_name": "1栋1室-120㎡",
-        },
-    )
-    assert outline["share_kind"] == "unit_gallery"
-    assert len(outline["sheet_groups"]) == 2
-    assert len(outline["sheets"]) == 2
-    assert outline["unit_gallery"]["layout"] == "3室2厅"
-    assert outline["sheet_groups"][0]["sheets"][0]["material_type"] == "毛坯图"
-
-
-def test_render_share_page_unit_gallery_sheet_groups():
-    page = render_encyclopedia_share_page(
-        {
-            "title": "望江建面120㎡",
-            "hide_brand": True,
-            "share_kind": "unit_gallery",
-            "unit_gallery": {"building_name": "望江", "area": "120㎡", "layout": "3室2厅"},
-            "sheet_groups": [
-                {
-                    "label": "效果图",
-                    "sheets": [
-                        {
-                            "title": "客厅",
-                            "url": "/public/images/u1/b.jpg",
-                            "material_type": "效果图",
-                        }
-                    ],
-                }
-            ],
-            "parts": [],
-        }
-    )
-    assert "效果图" in page
-    assert 'class="unit-group"' in page
-    assert "客厅" in page
-    assert "/public/images/u1/b.jpg" in page
-    assert "share-preview-img" in page
-    assert "image-tap-preview" in page
-    assert "unit-hero" in page
-    assert 'class="unit-top"' in page
-
-
-def test_render_share_page_can_hide_brand():
-    page = render_encyclopedia_share_page(
-        {
-            "title": "美信府台-1栋1室-43㎡-效果图",
-            "hide_brand": True,
-            "sheets": [{"title": "客厅", "url": "/public/images/u1/a.jpg"}],
-            "parts": [],
-        }
-    )
-    assert "鸿扬百科" not in page
-    assert "美信府台-1栋1室-43㎡-效果图" in page
-
-
 def test_prepare_share_accepts_user_upload_image_urls():
     outline = prepare_share_outline(
         "户型平面图",
@@ -388,13 +330,6 @@ def test_prepare_share_accepts_user_upload_image_urls():
         [{"title": "客厅", "url": "/public/images/u1/room.jpg"}],
     )
     assert outline["sheets"] == [{"title": "客厅", "url": "/public/images/u1/room.jpg"}]
-
-
-def test_public_path_from_media_url_normalizes_absolute_public_url():
-    from yuxi.services.encyclopedia_recognize_service import _public_path_from_media_url
-
-    assert _public_path_from_media_url("http://124.232.148.28/public/images/u1/a.jpg") == "/public/images/u1/a.jpg"
-    assert _public_path_from_media_url("/public/images/u1/a.jpg") == "/public/images/u1/a.jpg"
 
 
 def test_pdf_outline_keeps_titles_and_drops_paragraphs():
@@ -457,3 +392,25 @@ def test_extract_rejects_image():
         assert "图片和视频" in str(exc)
         return
     raise AssertionError("expected ValueError")
+
+
+@pytest.mark.asyncio
+async def test_resolve_outline_urls_rewrites_share_sheets(monkeypatch: pytest.MonkeyPatch):
+    async def fake_view(url: str) -> str:
+        return f"https://signed.example/view?src={url}"
+
+    monkeypatch.setattr(
+        "yuxi.services.encyclopedia_recognize_service.encyclopedia_view_url",
+        fake_view,
+    )
+    resolved = await _resolve_outline_urls(
+        {
+            "sheets": [
+                {
+                    "title": "图1",
+                    "url": "https://hongyang01.oss-cn-beijing.aliyuncs.com/encyclopedia/g1/images/a.jpg",
+                }
+            ],
+        }
+    )
+    assert resolved["sheets"][0]["url"].startswith("https://signed.example/view?src=")

@@ -7,6 +7,7 @@ from yuxi.services.admin_platform_bundle_service import (
     ensure_admin_platform_bundle_table,
     get_admin_platform_bundle,
     put_admin_platform_bundle,
+    list_unit_gallery_images_from_bundle,
 )
 from yuxi.services.estate_building_service import (
     EstateBuildingCreate,
@@ -15,8 +16,8 @@ from yuxi.services.estate_building_service import (
     list_estate_buildings,
     plan_upload_target,
 )
-from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.services.estate_project_service import list_estate_building_projects
+from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
 from yuxi.storage.minio.client import get_minio_client
 from yuxi.storage.postgres.models_business import User
@@ -25,6 +26,18 @@ from yuxi.utils.upload_utils import read_upload_with_limit
 PLAN_FILE_MAX_BYTES = 300 * 1024 * 1024
 
 estate_buildings = APIRouter(prefix="/estate-buildings", tags=["estate-buildings"])
+
+
+@estate_buildings.get("/admin-platform/unit-gallery-images")
+async def list_unit_gallery_images_route(
+    folder_id: str = Query(..., alias="folderId"),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    await ensure_admin_platform_bundle_table(db)
+    images = await list_unit_gallery_images_from_bundle(db, folder_id)
+    return {"images": images}
 
 
 @estate_buildings.get("/admin-platform/bundle")
@@ -72,19 +85,21 @@ async def upload_plan_file(
     return {"name": name, "url": f"/public/{object_name}"}
 
 
-@estate_buildings.get("/public/designer-info")
-async def public_designer_info_route(
+@estate_buildings.get("/designer-info")
+async def get_designer_info_route(
     name: str = Query(min_length=1),
     store: str = Query(default=""),
 ):
+    """设计师资料（H5 / 访客分享可读，无需 PC 登录）。"""
     return {"designer": fetch_designer_info_sync(name=name, store=store)}
 
 
-@estate_buildings.get("/public/pm-qualification/{employee_id}")
-async def public_pm_qualification_route(
-    employee_id: str,
+@estate_buildings.get("/pm-qualification")
+async def get_pm_qualification_public_route(
+    employee_id: str = Query(..., alias="employeeId", min_length=1),
     db: AsyncSession = Depends(get_db),
 ):
+    """项目经理资质（H5 / 访客分享可读）。"""
     employee = await EmployeeRepository(db).get(employee_id)
     if employee is None:
         raise HTTPException(status_code=404, detail="员工不存在")
@@ -92,16 +107,6 @@ async def public_pm_qualification_route(
         "name": employee.name or "",
         "images": list(employee.pm_qualification_images or []),
     }
-
-
-@estate_buildings.get("/designer-info")
-async def get_designer_info_route(
-    name: str = Query(min_length=1),
-    store: str = Query(default=""),
-    current_user: User = Depends(get_required_user),
-):
-    del current_user
-    return {"designer": fetch_designer_info_sync(name=name, store=store)}
 
 
 @estate_buildings.get("/{item_id}/projects")
@@ -118,6 +123,7 @@ async def list_building_projects_route(
 @estate_buildings.get("")
 async def list_buildings(
     keyword: str | None = Query(default=None),
+    city: str | None = Query(default=None),
     district: str | None = Query(default=None),
     attr: str | None = Query(default=None),
     building_type: str | None = Query(default=None, alias="type"),
@@ -132,6 +138,7 @@ async def list_buildings(
         return await list_estate_buildings(
             db,
             keyword,
+            city=city,
             district=district,
             attr=attr,
             building_type=building_type,

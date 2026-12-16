@@ -5,6 +5,7 @@ import { message } from 'ant-design-vue'
 import { ArrowLeft } from 'lucide-vue-next'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
+import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
 import BuildingUnitFolderView from '@/views/admin/BuildingUnitFolderView.vue'
 
 const route = useRoute()
@@ -56,6 +57,7 @@ function galleryLocation(extra = {}) {
 }
 
 async function loadBuilding() {
+  await ensureAdminPlatformBundle()
   try {
     const data = await estateBuildingApi.listBuildings()
     const rows = Array.isArray(data?.buildings) ? data.buildings : []
@@ -168,7 +170,6 @@ onMounted(loadBuilding)
     v-if="building && activeFolder"
     :building="building"
     :folder="activeFolder"
-    :unit="currentUnit"
     @back="closeFolder"
   />
   <div v-else-if="building" class="admin-platform-page">

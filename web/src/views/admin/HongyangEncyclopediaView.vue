@@ -1,10 +1,9 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { Check, FileText, FolderPlus, Images, Plus, Search, Upload, X } from 'lucide-vue-next'
-import ClassicFolderIcon from '@/components/shared/ClassicFolderIcon.vue'
+import { Check, FileText, FolderPlus, Images, Plus, Search, Sparkles, Upload, X } from 'lucide-vue-next'
 import PageHeader from '@/components/shared/PageHeader.vue'
-import { WIKI_CATEGORIES } from '@/data/adminPlatformSeed'
+import { WIKI_CATEGORIES, WIKI_HOT_QUESTIONS } from '@/data/adminPlatformSeed'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { encyclopediaApi } from '@/apis/encyclopedia_api'
 import { copyTextToClipboard } from '@/utils/clipboard'
@@ -23,8 +22,7 @@ const IMAGE_NAME = /\.(png|jpe?g|webp)$/i
 const MAX_IMAGE_BYTES = 100 * 1024 * 1024
 const MAX_GALLERY_IMAGES = 50
 
-/** 图库展示页仅保留资料文件入口，其余能力后续单独入口再开 */
-const tabs = ['资料文件']
+const tabs = ['资料文件', '百科首页', '词条库', 'AI 问答', '我的收藏']
 const activeTab = ref('资料文件')
 const keyword = ref('')
 const category = ref()
@@ -86,6 +84,7 @@ const filtered = computed(() => {
 
 const detail = computed(() => wiki.value.find((row) => row.id === detailId.value) || null)
 const openedFile = computed(() => wikiFiles.value.find((row) => row.id === openedFileId.value) || null)
+const hotList = computed(() => [...wiki.value].sort((a, b) => b.views - a.views).slice(0, 5))
 
 async function loadFiles() {
   try {
@@ -438,7 +437,7 @@ onMounted(load)
     </PageHeader>
 
     <div class="page-body">
-      <div v-if="tabs.length > 1" class="mod-tabs">
+      <div class="mod-tabs">
         <button
           v-for="tab in tabs"
           :key="tab"
@@ -460,13 +459,11 @@ onMounted(load)
           <a-input v-model:value="fileKeyword" allow-clear placeholder="输入搜索关键词" class="search">
             <template #prefix><Search :size="16" /></template>
           </a-input>
-          <span class="wiki-files-stat">共 {{ filteredFiles.length }} 项</span>
         </div>
         <div v-if="filteredFiles.length" class="file-grid">
           <div v-for="file in filteredFiles" :key="file.id" class="file-card" @click="openFile(file)">
             <div class="file-icon" :class="fileTypeClass(file.type)">
-              <ClassicFolderIcon v-if="file.type === 'gallery'" />
-              <Images v-else-if="file.type === 'image'" :size="28" />
+              <Images v-if="file.type === 'gallery'" :size="28" />
               <FileText v-else :size="28" />
             </div>
             <div class="file-name" :title="file.name">{{ file.name }}</div>
@@ -479,9 +476,60 @@ onMounted(load)
         <a-empty v-else :description="wikiFiles.length ? '没有匹配的文件' : '还没有图库'" />
       </div>
 
+      <div v-else-if="activeTab === '百科首页'" class="wiki-home">
+        <div class="wiki-hero">
+          <h2>鸿扬百科 · 企业知识中枢</h2>
+          <p>把行业知识、施工标准与一线话术沉淀为可检索、可复用的企业资产</p>
+          <div class="wiki-ask">
+            <a-input v-model:value="question" placeholder="向 AI 提问，例如：毛坯房怎么验房？" @press-enter="askAi" />
+            <a-button type="primary" @click="askAi"><Sparkles :size="15" /> AI 问问</a-button>
+          </div>
+          <div class="chips">
+            <span class="lb">大家都在搜</span>
+            <button
+              v-for="chip in WIKI_HOT_QUESTIONS"
+              :key="chip"
+              type="button"
+              class="chip"
+              @click="question = chip; askAi()"
+            >
+              {{ chip }}
+            </button>
+          </div>
+        </div>
+        <div v-if="answer" class="wiki-answer">{{ answer }}</div>
+        <div class="wiki-cats">
+          <button
+            v-for="cat in WIKI_CATEGORIES"
+            :key="cat.name"
+            type="button"
+            class="wiki-cat"
+            @click="category = cat.name; activeTab = '词条库'"
+          >
+            <span class="ic" :style="{ background: cat.color }">{{ cat.icon }}</span>
+            <span class="t">{{ cat.name }}</span>
+            <span class="n">{{ wiki.filter((w) => w.category === cat.name).length }} 篇</span>
+          </button>
+        </div>
+        <div class="wiki-panel">
+          <h3>热门词条 TOP 5</h3>
+          <button
+            v-for="(row, index) in hotList"
+            :key="row.id"
+            type="button"
+            class="rank"
+            @click="openDetail(row.id)"
+          >
+            <span class="i" :class="{ top: index < 3 }">{{ index + 1 }}</span>
+            {{ row.title }}
+            <span class="v">{{ row.views }} 阅读</span>
+          </button>
+        </div>
+      </div>
+
       <div v-else-if="activeTab === 'AI 问答'" class="wiki-chat">
         <p class="chat-placeholder">
-          输入问题后将在此展示简要回答；完整对话流与引用词条可在后端对接 Agent 后启用。
+          输入问题后将在百科首页展示答案；完整对话流与引用词条可在后端对接 Agent 后启用。
         </p>
         <div class="wiki-ask wiki-ask--inline">
           <a-input v-model:value="question" placeholder="毛坯房验房要注意什么？" @press-enter="askAi" />
@@ -851,29 +899,18 @@ onMounted(load)
 }
 
 .wiki-files-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 
   .search {
-    flex: 1;
-    min-width: 0;
+    width: 100%;
   }
-}
-
-.wiki-files-stat {
-  flex-shrink: 0;
-  color: var(--gray-500);
-  font-size: 13px;
-  white-space: nowrap;
 }
 
 .file-grid {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 24px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 20px 16px;
 }
 
 .file-card {
@@ -881,8 +918,7 @@ onMounted(load)
   flex-direction: column;
   align-items: center;
   cursor: pointer;
-  gap: 10px;
-  padding: 4px 6px 8px;
+  gap: 8px;
   text-align: center;
 }
 
@@ -916,27 +952,17 @@ onMounted(load)
   }
 
   &--gallery {
-    width: auto;
-    height: auto;
-    min-height: 54px;
-    border-radius: 0;
-    color: inherit;
-    background: transparent;
+    background: linear-gradient(160deg, var(--main-500), var(--main-700));
   }
 }
 
 .file-name {
   width: 100%;
-  max-width: 132px;
   overflow: hidden;
   font-size: 13px;
-  line-height: 1.35;
   color: var(--gray-900);
   text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  word-break: break-all;
+  white-space: nowrap;
 }
 
 .file-meta {
@@ -1146,4 +1172,5 @@ onMounted(load)
   margin: 0 auto;
   object-fit: contain;
 }
+</style>
 </style>

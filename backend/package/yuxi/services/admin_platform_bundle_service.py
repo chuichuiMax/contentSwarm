@@ -120,6 +120,17 @@ async def get_admin_platform_bundle(db: AsyncSession) -> dict[str, Any]:
     return {"bundle": row.payload, "updatedAt": row.updated_at.isoformat() if row.updated_at else None}
 
 
+async def list_unit_gallery_images_from_bundle(db: AsyncSession, folder_id: str) -> list[dict[str, Any]]:
+    """户型图库图片：与 PC localStorage / 小程序 uni.storage 同源（admin_platform_bundles）。"""
+    data = await get_admin_platform_bundle(db)
+    bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
+    rows = bundle.get("unitGalleryImages") if isinstance(bundle.get("unitGalleryImages"), list) else []
+    fid = str(folder_id or "").strip()
+    if not fid:
+        return []
+    return [row for row in rows if isinstance(row, dict) and str(row.get("folderId") or "") == fid]
+
+
 async def put_admin_platform_bundle(
     db: AsyncSession,
     bundle: dict[str, Any],

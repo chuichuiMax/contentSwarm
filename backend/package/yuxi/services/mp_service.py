@@ -522,8 +522,8 @@ def build_mp_brief_payload(
     photo_ids: list[str] = []
     if service_entry != "好评笔记" and str(cover_asset_id or "").strip():
         photo_ids = _cover_asset_ids(str(cover_asset_id).strip(), cover_asset_ids)
-    values["cover_asset_id"] = photo_ids[0]
-    values["cover_asset_ids"] = photo_ids
+        values["cover_asset_id"] = photo_ids[0]
+        values["cover_asset_ids"] = photo_ids
     else:
         values.pop("cover_asset_id", None)
         values.pop("cover_asset_ids", None)
@@ -736,13 +736,35 @@ async def ensure_platform_user(db: AsyncSession, employee: ContentEmployee) -> U
     return user
 
 
+async def _mp_permission_payload(db: AsyncSession, user: User) -> dict[str, Any]:
+    from yuxi.services.role_service import permission_snapshot
+    from yuxi.utils.logging_config import logger
+
+    try:
+        permission_scoped, permissions = await permission_snapshot(db, user)
+    except Exception:
+        logger.exception("mp permission_snapshot failed for user uid=%s role=%s", user.uid, user.role)
+        permission_scoped, permissions = False, []
+    return {
+        "permission_scoped": permission_scoped,
+        "permissions": permissions,
+        "user_role": str(user.role or ""),
+    }
+
+
 async def _issue_token(db: AsyncSession, employee: ContentEmployee) -> dict[str, Any]:
     employee = await require_app_employee(db, employee.login_account)
     employee.last_login_at = utc_now_naive()
     user = await ensure_platform_user(db, employee)
     token = AuthUtils.create_access_token({"sub": employee.id, "typ": "mp", "uid": user.uid})
     await db.commit()
-    return {"access_token": token, "token_type": "bearer", "employee": _me_dict(employee)}
+    perm = await _mp_permission_payload(db, user)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "employee": _me_dict(employee),
+        **perm,
+    }
 
 
 def _me_dict(employee: ContentEmployee) -> dict[str, Any]:
@@ -799,9 +821,9 @@ async def _invalidate_wechat_access_token() -> None:
 async def _wechat_access_token(appid: str, secret: str, *, force_refresh: bool = False) -> str:
     redis = await get_redis_client()
     if not force_refresh:
-    cached = await redis.get("mp:wx:access_token")
-    if cached:
-        return cached.decode() if isinstance(cached, bytes) else str(cached)
+        cached = await redis.get("mp:wx:access_token")
+        if cached:
+            return cached.decode() if isinstance(cached, bytes) else str(cached)
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.post(
             "https://api.weixin.qq.com/cgi-bin/stable_token",
@@ -871,8 +893,8 @@ def _decrypt_wechat_phone(session_key: str, encrypted_data: str, iv: str) -> str
 
 async def _resolve_wechat_phone(payload: WechatPhonePayload, session: dict[str, Any]) -> str:
     appid, secret = _wechat_credentials()
-        if not (appid and secret):
-                raise _mp_error(503, "WECHAT_NOT_CONFIGURED", "微信登录未配置")
+    if not (appid and secret):
+        raise _mp_error(503, "WECHAT_NOT_CONFIGURED", "微信登录未配置")
     code = (payload.code or "").strip()
     if code:
         return await _wechat_phone_by_code(appid, secret, code)
@@ -928,10 +950,10 @@ async def login_by_wechat_code(payload: WechatCodePayload) -> dict[str, Any]:
     if not isinstance(body, dict):
         raise _mp_error(502, "WECHAT_BAD_RESPONSE", "微信登录响应异常")
     if body.get("errcode") or not body.get("openid") or not body.get("session_key"):
-            raise _mp_error(422, "WECHAT_CODE_INVALID", body.get("errmsg") or "微信登录失败")
-        session["openid"] = body.get("openid")
-        session["session_key"] = body.get("session_key")
-        session["unionid"] = body.get("unionid")
+        raise _mp_error(422, "WECHAT_CODE_INVALID", body.get("errmsg") or "微信登录失败")
+    session["openid"] = body.get("openid")
+    session["session_key"] = body.get("session_key")
+    session["unionid"] = body.get("unionid")
     return await _store_wechat_login_session(session)
 
 
@@ -982,8 +1004,9 @@ async def logout() -> dict[str, bool]:
     return {"success": True}
 
 
-async def get_me(ctx: MpContext) -> dict[str, Any]:
-    return {"employee": _me_dict(ctx.employee), "user_uid": str(ctx.user.uid)}
+async def get_me(db: AsyncSession, ctx: MpContext) -> dict[str, Any]:
+    perm = await _mp_permission_payload(db, ctx.user)
+    return {"employee": _me_dict(ctx.employee), "user_uid": str(ctx.user.uid), **perm}
 
 
 async def get_me_work_code(ctx: MpContext) -> dict[str, Any]:
@@ -1096,6 +1119,21 @@ async def _lock_decoration_visual_material(
     )
 
 
+async def _form_schema_section_safe(section: str, factory, default: Any) -> Any:
+    """生产库未跑全量迁移时，可选字典段失败不应拖垮整页 form-schema。"""
+    from yuxi.utils.logging_config import logger
+
+    try:
+        return await factory()
+    except Exception:
+        logger.exception("mp form-schema section failed: %s", section)
+        return default
+
+
+async def _list_enabled_cover_template_payloads(db: AsyncSession) -> list[dict[str, Any]]:
+    return [_cover_template_item(item) for item in await CoverRepository(db).list_enabled()]
+
+
 async def get_form_schema(
     db: AsyncSession, service_entry: str, *, include_hycanvas_templates: bool = True
 ) -> dict[str, Any]:
@@ -1108,10 +1146,33 @@ async def get_form_schema(
     content_types: list[dict[str, Any]] = []
     flat_variables: list[dict[str, Any]] = []
     requires_content_type = service_entry == "装修家居"
-    target_audiences = await list_enabled_target_audience_names(db) if service_entry == "装修家居" else []
-    resident_populations = await list_enabled_resident_population_names(db) if service_entry == "装修家居" else []
-    process_types = await list_enabled_process_type_names(db) if service_entry == "装修家居" else []
-    process_names_by_type = await list_enabled_process_names_by_type(db) if service_entry == "装修家居" else {}
+    decoration = requires_content_type
+    target_audiences = (
+        await _form_schema_section_safe(
+            "target_audiences", lambda: list_enabled_target_audience_names(db), []
+        )
+        if decoration
+        else []
+    )
+    resident_populations = (
+        await _form_schema_section_safe(
+            "resident_populations", lambda: list_enabled_resident_population_names(db), []
+        )
+        if decoration
+        else []
+    )
+    process_types = (
+        await _form_schema_section_safe("process_types", lambda: list_enabled_process_type_names(db), [])
+        if decoration
+        else []
+    )
+    process_names_by_type = (
+        await _form_schema_section_safe(
+            "process_names_by_type", lambda: list_enabled_process_names_by_type(db), {}
+        )
+        if decoration
+        else {}
+    )
     select_options = catalog_select_options(
         target_audiences=target_audiences,
         resident_populations=resident_populations,
@@ -1140,16 +1201,24 @@ async def get_form_schema(
             select_options=select_options,
         )
     covers = (
-        [_cover_template_item(item) for item in await CoverRepository(db).list_enabled()]
-        if service_entry == "装修家居"
+        await _form_schema_section_safe(
+            "cover_templates", lambda: _list_enabled_cover_template_payloads(db), []
+        )
+        if decoration
         else []
     )
     hycanvas_templates = (
-        await _list_mp_hycanvas_templates() if include_hycanvas_templates and service_entry == "装修家居" else []
+        await _form_schema_section_safe("hycanvas_templates", _list_mp_hycanvas_templates, [])
+        if include_hycanvas_templates and decoration
+        else []
     )
     ai_cover_prompts_by_type_code = (
-        await list_mp_ai_cover_prompts_by_type_code(db, content_types)
-        if service_entry == "装修家居"
+        await _form_schema_section_safe(
+            "ai_cover_prompts_by_type_code",
+            lambda: list_mp_ai_cover_prompts_by_type_code(db, content_types),
+            {},
+        )
+        if decoration
         else {}
     )
     return {

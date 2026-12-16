@@ -39,18 +39,6 @@ const router = createRouter({
       meta: { requiresAuth: false }
     },
     {
-      path: '/share/designer',
-      name: 'DesignerShare',
-      component: () => import('../views/DesignerShareView.vue'),
-      meta: { requiresAuth: false }
-    },
-    {
-      path: '/share/pm-qualification',
-      name: 'PmQualificationShare',
-      component: () => import('../views/PmQualificationShareView.vue'),
-      meta: { requiresAuth: false }
-    },
-    {
       path: '/requirement-list/fill',
       name: 'RequirementListShare',
       component: () => import('../views/RequirementListShareView.vue'),
@@ -222,12 +210,6 @@ const router = createRouter({
           meta: { keepAlive: false, requiresAuth: true }
         },
         {
-          path: 'videos',
-          name: 'VideoProduction',
-          component: () => import('../views/VideoProductionView.vue'),
-          meta: { keepAlive: false, requiresAuth: true }
-        },
-        {
           path: 'covers/:assetId/edit',
           name: 'ContentCoverEditor',
           component: () => import('../views/CoverEditorView.vue'),
@@ -331,19 +313,6 @@ const router = createRouter({
       ]
     },
     {
-      path: '/video-points',
-      name: 'VideoPoints',
-      component: AppLayout,
-      children: [
-        {
-          path: '',
-          name: 'VideoPointsPage',
-          component: () => import('../views/VideoPointsView.vue'),
-          meta: { keepAlive: false, requiresAuth: true, requiresAdmin: true }
-        }
-      ]
-    },
-    {
       path: '/config-manage',
       name: 'config-manage',
       component: AppLayout,
@@ -378,16 +347,6 @@ const router = createRouter({
           name: 'CreativeStyleConfigComp',
           component: () => import('../views/CreativeStyleConfigView.vue'),
           meta: { keepAlive: false, requiresAuth: true }
-        },
-        {
-          path: 'video',
-          name: 'VideoConfig',
-          component: () => import('../views/VideoConfigView.vue'),
-          meta: { keepAlive: false, requiresAuth: true, requiresAdmin: true }
-        },
-        {
-          path: 'video-points',
-          redirect: '/video-points'
         },
         {
           path: 'material-audiences',

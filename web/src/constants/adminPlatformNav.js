@@ -1,8 +1,8 @@
-/** AI 后台管理平台侧栏页签（原型：素材库 / 楼盘管理 / 鸿扬百科 / 整体产品方案） */
+/** 楼盘与资料：左侧侧栏与 AppLayout 保持一致（扁平页签，无「楼盘与资料」分组） */
 export const ADMIN_PLATFORM_NAV_ITEMS = [
   {
     key: 'buildings',
-    name: '楼盘管理',
+    name: '楼盘列表',
     path: '/admin-platform/buildings'
   },
   {
@@ -12,7 +12,7 @@ export const ADMIN_PLATFORM_NAV_ITEMS = [
   },
   {
     key: 'product-solutions',
-    name: '整体产品方案',
+    name: '产品整体方案',
     path: '/admin-platform/product-solutions'
   }
 ]

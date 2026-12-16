@@ -33,32 +33,57 @@ def normalize_designer_store(*values: str | None) -> str:
     return ""
 
 
-def normalize_designer_cases(items: list[Any] | None) -> list[dict[str, Any]]:
-    normalized: list[dict[str, Any]] = []
-    for raw in items or []:
-        if not isinstance(raw, dict):
+def _normalize_case_pics(raw) -> list[dict[str, str]]:
+    pics: list[dict[str, str]] = []
+    if not isinstance(raw, list):
+        return pics
+    for row in raw:
+        if not isinstance(row, dict):
             continue
-        pics = raw.get("pics") if isinstance(raw.get("pics"), list) else []
-        thumb = str(raw.get("thumb") or "").strip()
-        if not thumb and pics and isinstance(pics[0], dict):
-            thumb = str(pics[0].get("url") or "").strip()
-        title = str(raw.get("title") or "").strip()
-        if not title and not thumb:
+        url = str(row.get("url") or "").strip()
+        if not url:
             continue
-        normalized.append(
+        pics.append({"url": url, "alt": str(row.get("alt") or "").strip()[:120]})
+        if len(pics) >= 20:
+            break
+    return pics
+
+
+def normalize_designer_cases(raw) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return cases
+    for row in raw:
+        if not isinstance(row, dict):
+            continue
+        loupan = str(row.get("loupan") or row.get("title") or "").strip()
+        huxing = str(row.get("huxing") or "").strip()
+        ztmianji = str(row.get("ztmianji") or "").strip()
+        fengge = str(row.get("fengge") or "").strip()
+        thumb = str(row.get("thumb") or "").strip()
+        pics = _normalize_case_pics(row.get("pics"))
+        if not thumb and pics:
+            thumb = pics[0]["url"]
+        subtitle_parts = [p for p in (loupan, huxing, f"{ztmianji}m²" if ztmianji else "", fengge) if p]
+        cases.append(
             {
-                "id": raw.get("id"),
-                "title": title,
+                "id": row.get("id"),
+                "catid": row.get("catid"),
+                "title": loupan or str(row.get("title") or "").strip(),
+                "loupan": loupan,
                 "thumb": thumb,
-                "url": str(raw.get("url") or "").strip(),
-                "loupan": str(raw.get("loupan") or "").strip(),
-                "fengge": str(raw.get("fengge") or "").strip(),
-                "huxing": str(raw.get("huxing") or "").strip(),
-                "ztmianji": str(raw.get("ztmianji") or "").strip(),
+                "url": str(row.get("url") or "").strip(),
+                "huxing": huxing,
+                "ztmianji": ztmianji,
+                "fengge": fengge,
+                "subtitle": " - ".join(subtitle_parts),
+                "inputtime": str(row.get("inputtime") or "").strip(),
                 "pics": pics,
             }
         )
-    return normalized
+        if len(cases) >= 24:
+            break
+    return cases
 
 
 def fetch_designer_info_sync(*, name: str, store: str) -> dict[str, Any]:

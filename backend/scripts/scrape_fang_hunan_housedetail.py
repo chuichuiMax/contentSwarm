@@ -515,14 +515,7 @@ def main() -> None:
     if args.limit:
         items = items[: args.limit]
 
-    from yuxi.services.fang_loupan_list_rules import loupan_skip_ids, prune_housedetail_done
-
-    skip_ids = loupan_skip_ids(items if isinstance(items, list) else [])
     done = load_checkpoint(checkpoint)
-    done, pruned_done = prune_housedetail_done(done, skip_ids)
-    if pruned_done:
-        save_checkpoint(checkpoint, done)
-        print(f"进度 checkpoint 已剔除 mark-deleted 楼盘 id {pruned_done} 条", flush=True)
     by_city: dict[str, list[dict]] = defaultdict(list)
 
     if args.output_dir.is_dir():
@@ -556,7 +549,7 @@ def main() -> None:
     try:
         for i, item in enumerate(items, start=1):
             loupan_id = str(item["id"])
-            if loupan_id in skip_ids:
+            if item.get("deleted"):
                 continue
             if loupan_id in done:
                 continue

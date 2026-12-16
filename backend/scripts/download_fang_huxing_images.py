@@ -1,4 +1,4 @@
-"""Download Fang.com loupan floor-plan images from the photo gallery (/photo/)."""
+"""Download Fang.com loupan floor-plan images (户型 list_900) into per-id folders."""
 
 from __future__ import annotations
 
@@ -14,29 +14,66 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 LIST_900_SUFFIX = "/photo/list_900.htm"
-PHOTO_HUB_SUFFIX = "/photo/"
 USER_AGENT = "Mozilla/5.0"
 CAPTCHA_MARKERS = ("checkyzm", "slider", "验证码")
-HUXING_DATA_TYPE = "900"
 HUXING_HREF_MARKERS = ("list_900", "d_house_", "/photo/d_")
-VIDEO_HREF_MARKERS = ("list_999", "/photo/video", "楼盘视频", "photo/list_sp")
+# house: imgwcs2.* ; newer 实景 often: loupanwl.* / oaapp-ios|oaapp-android
+VIEWIMAGE_URL_RE = re.compile(
+    r"(?:https?:)?//[a-z0-9]+\.soufunimg\.com/viewimage/[^\s\"'<>]+",
+    re.I,
+)
+VIEWIMAGE_GUID_RE = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
+)
+VIEWIMAGE_SIZE_RE = re.compile(r"/(\d+)x(\d+)\.(jpg|jpeg|png|webp|gif)$", re.I)
 
 
-def loupan_site_base(list_url: str) -> str:
-    return list_url.split("/loupan/")[0]
+def viewimage_asset_key(url: str) -> str:
+    if not url:
+        return ""
+    base = url.split("?")[0]
+    guid = VIEWIMAGE_GUID_RE.search(base)
+    if guid:
+        return guid.group(0).lower()
+    return VIEWIMAGE_SIZE_RE.sub("", base)
 
 
-def photo_hub_url(list_url: str, loupan_id: str) -> str:
-    return f"{loupan_site_base(list_url)}/loupan/{loupan_id}{PHOTO_HUB_SUFFIX}"
+def viewimage_pixel_area(url: str) -> int:
+    base = (url or "").split("?")[0]
+    m = VIEWIMAGE_SIZE_RE.search(base)
+    if not m:
+        return 0
+    return int(m.group(1)) * int(m.group(2))
+
+
+def build_viewimage_best_map(html: str) -> dict[str, str]:
+    """From Fang album/detail HTML, map each viewimage asset to its largest URL."""
+    best: dict[str, tuple[int, str]] = {}
+    for raw in VIEWIMAGE_URL_RE.findall(html):
+        full = raw if raw.startswith("http") else "https:" + raw
+        clean = full.split("?")[0]
+        key = viewimage_asset_key(clean)
+        if not key:
+            continue
+        area = viewimage_pixel_area(clean)
+        prev = best.get(key)
+        if prev is None or area > prev[0]:
+            best[key] = (area, clean)
+    return {k: v[1] for k, v in best.items()}
+
+
+def best_viewimage_url(url: str, html_map: dict[str, str]) -> str:
+    if not url:
+        return ""
+    key = viewimage_asset_key(url)
+    if key and key in html_map:
+        return html_map[key]
+    return normalize_image_url(url, url, strip_size_suffix=True)
 
 
 def list_900_url(list_url: str, loupan_id: str) -> str:
-    return f"{loupan_site_base(list_url)}/loupan/{loupan_id}{LIST_900_SUFFIX}"
-
-
-def is_video_href(href: str) -> bool:
-    h = href.lower()
-    return any(m.lower() in h for m in VIDEO_HREF_MARKERS)
+    base = list_url.split("/loupan/")[0]
+    return f"{base}/loupan/{loupan_id}{LIST_900_SUFFIX}"
 
 
 def is_captcha_html(html: str) -> bool:
@@ -62,39 +99,6 @@ def normalize_image_url(src: str, page_url: str, *, strip_size_suffix: bool = Fa
     return src.split("?")[0]
 
 
-def parse_photo_hub_huxing(html: str, page_url: str) -> list[dict]:
-    """户型相册：photo 总页里 data-type=900 且 data-kind=image（不含楼盘视频）。"""
-    soup = BeautifulSoup(html, "html.parser")
-    items: list[dict] = []
-    seen: set[str] = set()
-
-    for node in soup.select(f'[data-type="{HUXING_DATA_TYPE}"][data-kind="image"]'):
-        img = node.find("img")
-        if not img:
-            continue
-        src_raw = img.get("src") or img.get("data-src") or ""
-        if "fang_logo" in src_raw or "qrcode" in src_raw:
-            continue
-        picid = str(node.get("picid") or "").strip()
-        title = (img.get("alt") or node.get("title") or "").strip() or (
-            f"huxing_{picid}" if picid else "huxing"
-        )
-        src = normalize_image_url(src_raw, page_url, strip_size_suffix=True)
-        key = picid or src
-        if not src or key in seen:
-            continue
-        seen.add(key)
-        items.append(
-            {
-                "title": title,
-                "detail_url": page_url,
-                "image_url": src,
-                "picid": picid,
-            }
-        )
-    return items
-
-
 def parse_huxing_list(html: str, page_url: str) -> list[dict]:
     soup = BeautifulSoup(html, "html.parser")
     items: list[dict] = []
@@ -102,8 +106,6 @@ def parse_huxing_list(html: str, page_url: str) -> list[dict]:
 
     for a in soup.find_all("a", href=True):
         href = a["href"]
-        if is_video_href(href):
-            continue
         if not any(m in href for m in HUXING_HREF_MARKERS):
             continue
         img = a.find("img")
@@ -129,16 +131,28 @@ def parse_huxing_list(html: str, page_url: str) -> list[dict]:
     return items
 
 
-def parse_detail_large_image(html: str, page_url: str) -> str:
+def parse_detail_large_image(html: str, page_url: str, *, hint_url: str = "") -> str:
+    if hint_url:
+        mapped = best_viewimage_url(hint_url, build_viewimage_best_map(html))
+        if viewimage_pixel_area(mapped) > viewimage_pixel_area(hint_url):
+            return mapped
     soup = BeautifulSoup(html, "html.parser")
-    for sel in ("#sfbd_banner img", ".bigimg img", ".showimg img", ".imgscroll img", "img"):
+    for sel in ("#sfbd_banner img", ".bigimg img", ".showimg img", ".imgscroll img"):
         img = soup.select_one(sel)
         if not img:
             continue
         src = normalize_image_url(
             img.get("src") or img.get("data-src") or "", page_url, strip_size_suffix=True
         )
-        if src and "soufunimg" in src and "logo" not in src.lower():
+        if src and "viewimage" in src and "logo" not in src.lower():
+            return src
+    for img in soup.find_all("img"):
+        src = normalize_image_url(
+            img.get("src") or img.get("data-src") or "", page_url, strip_size_suffix=True
+        )
+        if not src or "viewimage" not in src or "navigation" in src:
+            continue
+        if viewimage_pixel_area(src) >= 200_000:
             return src
     return ""
 
@@ -225,32 +239,101 @@ class BrowserFetcher:
         return self
 
     def __exit__(self, *args) -> None:
-        if self._context and self._owns_context:
-            self._context.close()
-        if self._playwright:
-            self._playwright.stop()
+        try:
+            if self._context and self._owns_context:
+                self._context.close()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if self._playwright:
+                self._playwright.stop()
+        except Exception:  # noqa: BLE001
+            pass
 
-    def get_html(self, url: str) -> str:
+    @staticmethod
+    def is_browser_dead_error(exc: BaseException) -> bool:
+        msg = str(exc).lower()
+        needles = (
+            "target page",
+            "target closed",
+            "browser has been closed",
+            "connection closed",
+            "cdp session",
+            "protocol error",
+            "session closed",
+        )
+        return any(n in msg for n in needles)
+
+    def reconnect_cdp(self) -> None:
+        if not self.cdp_url:
+            return
+        assert self._playwright is not None
+        browser = self._playwright.chromium.connect_over_cdp(self.cdp_url)
+        self._context = browser.contexts[0] if browser.contexts else browser.new_context()
+        self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
+
+    def _page_html(self) -> str:
+        assert self._page is not None
+        last_err: Exception | None = None
+        for _ in range(40):
+            try:
+                return self._page.content()
+            except Exception as exc:  # noqa: BLE001
+                msg = str(exc).lower()
+                if "navigating" in msg or "context was destroyed" in msg:
+                    last_err = exc
+                    time.sleep(0.35)
+                    continue
+                raise
+        if last_err:
+            raise last_err
+        raise RuntimeError("failed to read page html")
+
+    def _get_html_once(self, url: str) -> str:
         assert self._page is not None
         if not self.cdp_url and not getattr(self, "_warmed", False):
             self._page.goto("https://www.fang.com/", wait_until="domcontentloaded", timeout=120_000)
             time.sleep(2)
             self._warmed = True
         self._page.goto(url, wait_until="domcontentloaded", timeout=120_000)
+        try:
+            self._page.wait_for_load_state("networkidle", timeout=20_000)
+        except Exception:
+            pass
         deadline = time.time() + self.captcha_wait_sec
         warned = False
         while time.time() < deadline:
-            html = self._page.content()
+            html = self._page_html()
             if not is_captcha_html(html):
                 return html
             if not warned:
                 print("房天下验证码拦截：请在浏览器中完成验证，脚本会自动继续…", flush=True)
                 warned = True
             time.sleep(1.5)
-        html = self._page.content()
+        html = self._page_html()
         if is_captcha_html(html):
             raise RuntimeError(f"captcha not cleared for {url}")
         return html
+
+    def get_html(self, url: str) -> str:
+        last_err: Exception | None = None
+        for attempt in range(5):
+            try:
+                return self._get_html_once(url)
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+                if self.cdp_url and self.is_browser_dead_error(exc) and attempt < 4:
+                    print(f"浏览器 CDP 断开，正在重连 ({attempt + 1}/4)…", flush=True)
+                    time.sleep(2.0)
+                    try:
+                        self.reconnect_cdp()
+                    except Exception as re_exc:  # noqa: BLE001
+                        last_err = re_exc
+                    continue
+                raise
+        if last_err:
+            raise last_err
+        raise RuntimeError(f"failed to fetch {url}")
 
 
 LOUPAN_LIST_PATH = Path(r"C:\Users\10533\Desktop\楼盘\hunan-loupan.json")
@@ -263,41 +346,6 @@ def load_deleted_loupan_ids(path: Path) -> set[str]:
     data = json.loads(path.read_text(encoding="utf-8"))
     rows = data if isinstance(data, list) else data.get("items") or []
     return {str(row.get("id") or "") for row in rows if row.get("deleted") and row.get("id")}
-
-
-def load_loupan_rows(
-    path: Path,
-    *,
-    city: str = "",
-    deleted_ids: set[str] | None = None,
-) -> list[dict]:
-    """Rows from hunan-loupan.json: skip deleted, require id + loupan home url."""
-    if not path.is_file():
-        return []
-    data = json.loads(path.read_text(encoding="utf-8"))
-    rows = data if isinstance(data, list) else data.get("items") or []
-    out: list[dict] = []
-    for row in rows:
-        if row.get("deleted"):
-            continue
-        loupan_id = str(row.get("id") or "")
-        if not loupan_id or (deleted_ids and loupan_id in deleted_ids):
-            continue
-        row_city = str(row.get("city") or "")
-        if city and row_city != city:
-            continue
-        list_url = str(row.get("url") or "")
-        if not list_url:
-            continue
-        out.append(
-            {
-                "id": loupan_id,
-                "city": row_city,
-                "list_url": list_url,
-                "楼盘名称": str(row.get("name") or ""),
-            }
-        )
-    return out
 
 
 def load_items(input_path: Path, city: str) -> list[dict]:
@@ -359,16 +407,11 @@ def run_city_batch(
             stats["failed"] += 1
             continue
 
-        page_url = photo_hub_url(list_url, loupan_id)
+        page_url = list_900_url(list_url, loupan_id)
         out_dir = output_dir / loupan_id
         try:
             html = browser.get_html(page_url)
-            items = parse_photo_hub_huxing(html, page_url)
-            list_900_page = ""
-            if not items:
-                list_900_page = list_900_url(list_url, loupan_id)
-                html = browser.get_html(list_900_page)
-                items = parse_huxing_list(html, list_900_page)
+            items = parse_huxing_list(html, page_url)
             manifest: list[dict] = []
             if not items:
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -378,11 +421,10 @@ def run_city_batch(
                             "id": loupan_id,
                             "city": city,
                             "list_url": list_url,
-                            "photo_hub_url": page_url,
-                            "list_900_url": list_900_page,
+                            "list_900_url": page_url,
                             "楼盘名称": row.get("楼盘名称", ""),
                             "items": [],
-                            "note": "no floor-plan images on photo hub",
+                            "note": "no floor-plan images on list_900 page",
                         },
                         ensure_ascii=False,
                         indent=2,
@@ -426,8 +468,7 @@ def run_city_batch(
                         "id": loupan_id,
                         "city": city,
                         "list_url": list_url,
-                        "photo_hub_url": page_url,
-                        "list_900_url": list_900_page,
+                        "list_900_url": page_url,
                         "楼盘名称": row.get("楼盘名称", ""),
                         "items": manifest,
                     },
@@ -477,19 +518,11 @@ def run_city_batch(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Download Fang photo-hub floor-plan images (户型) by loupan id."
-    )
+    parser = argparse.ArgumentParser(description="Download Fang list_900 floor-plan images by loupan id.")
     parser.add_argument(
         "--input",
         type=Path,
         default=Path(r"C:\Users\10533\Desktop\楼盘\housedetail_by_city\张家界.json"),
-        help="Per-city housedetail JSON (use with --from-housedetail).",
-    )
-    parser.add_argument(
-        "--from-housedetail",
-        action="store_true",
-        help="Iterate --input / --input-dir instead of --loupan-list.",
     )
     parser.add_argument(
         "--input-dir",
@@ -507,11 +540,7 @@ def main() -> None:
         default="张家界",
         help="Comma-separated city names to skip when using --all-cities (default: 张家界).",
     )
-    parser.add_argument(
-        "--city",
-        default="",
-        help="Only this city (loupan-list mode). Empty = all cities in the list.",
-    )
+    parser.add_argument("--city", default="张家界")
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -563,36 +592,6 @@ def main() -> None:
         captcha_wait_sec=args.captcha_wait_sec,
         cdp_url=args.cdp_url,
     ) as browser:
-        if not args.from_housedetail and not args.all_cities:
-            rows = load_loupan_rows(
-                args.loupan_list, city=args.city, deleted_ids=deleted_ids
-            )
-            if args.limit:
-                rows = rows[: args.limit]
-            if not rows:
-                print("无待下载楼盘（检查 --loupan-list / --city）", flush=True)
-                return
-            by_city: dict[str, list[dict]] = {}
-            for row in rows:
-                by_city.setdefault(row["city"] or "未知", []).append(row)
-            for city_name, city_rows in sorted(by_city.items()):
-                print(f"=== 城市: {city_name} ({len(city_rows)} 楼盘) ===", flush=True)
-                stats, stop_all = run_city_batch(
-                    browser,
-                    city=city_name,
-                    rows=city_rows,
-                    output_dir=args.output_root / city_name,
-                    input_label=str(args.loupan_list),
-                    delay=args.delay,
-                    fetch_detail=args.fetch_detail,
-                    continue_on_captcha=args.continue_on_captcha,
-                    checkpoint=args.checkpoint,
-                    deleted_ids=deleted_ids,
-                )
-                if stop_all:
-                    break
-            return
-
         if args.all_cities:
             city_files = city_json_files(args.input_dir, skip=skip_cities)
             summary: list[dict] = []

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 from pydantic import BaseModel, Field
@@ -18,17 +18,19 @@ from yuxi.services.ai_cover_prompt_catalog_service import resolve_ai_cover_previ
 from yuxi.services.ai_cover_template_service import list_mp_ai_cover_prompts, stored_cover_preview_bytes
 from yuxi.services.personal_materials import folder_counts, list_folder
 from yuxi.services.employee_service import resolve_employee_for_user
+from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.services.encyclopedia_recognize_service import create_encyclopedia_share, list_encyclopedia_files
 from yuxi.services.admin_platform_bundle_service import (
     AdminPlatformBundleBody,
     ensure_admin_platform_bundle_table,
     get_admin_platform_bundle,
     put_admin_platform_bundle,
+    list_unit_gallery_images_from_bundle,
 )
-from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.services.estate_building_service import get_estate_building, list_estate_buildings
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
+from yuxi.storage.minio import upload_image_to_minio
 from yuxi.services.requirement_list_service import (
     MpSharedSubmissionCreate,
     RequirementVisitorSessionCreate,
@@ -154,8 +156,11 @@ async def mp_logout(_ctx: MpContext = Depends(get_mp_context)):
 
 
 @mp.get("/me")
-async def mp_get_me(ctx: MpContext = Depends(get_mp_context)):
-    return await get_me(ctx)
+async def mp_get_me(
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    return await get_me(db, ctx)
 
 
 @mp.get("/me/work-code")
@@ -164,8 +169,11 @@ async def mp_get_me_work_code(ctx: MpContext = Depends(get_mp_context)):
 
 
 @mp.get("/auth/profile")
-async def mp_auth_profile(ctx: MpContext = Depends(get_mp_context)):
-    return await get_me(ctx)
+async def mp_auth_profile(
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    return await get_me(db, ctx)
 
 
 @mp.patch("/me")
@@ -614,6 +622,21 @@ async def mp_requirement_list_share_employees(
     return await list_share_employees(db, keyword=keyword)
 
 
+@mp.get("/employees/{employee_id}/pm-qualification")
+async def mp_get_pm_qualification(
+    employee_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """项目经理资质证书图（访客分享可读，无需小程序登录）。"""
+    employee = await EmployeeRepository(db).get(employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="员工不存在")
+    return {
+        "name": employee.name or "",
+        "images": list(employee.pm_qualification_images or []),
+    }
+
+
 @mp.post("/requirement-lists/{submission_id}/share")
 async def mp_requirement_list_share(
     submission_id: str,
@@ -675,6 +698,18 @@ class MpEncyclopediaShareBody(BaseModel):
     sheets: list = Field(default_factory=list)
 
 
+@mp.get("/admin-platform/unit-gallery-images")
+async def mp_list_unit_gallery_images(
+    folder_id: str = Query(..., alias="folderId"),
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """户型图库文件夹内图片（服务端 bundle，与 PC 同源）。"""
+    await ensure_admin_platform_bundle_table(db)
+    images = await list_unit_gallery_images_from_bundle(db, folder_id)
+    return {"images": images}
+
+
 @mp.get("/admin-platform/bundle")
 async def mp_get_admin_platform_bundle(
     _ctx: MpContext = Depends(get_mp_context),
@@ -706,9 +741,47 @@ async def mp_put_admin_platform_bundle(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+_UNIT_GALLERY_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _public_gallery_image_path(image_url: str) -> str:
+    raw = str(image_url or "").strip().split("?")[0].split("#")[0]
+    if raw.startswith("/public/"):
+        return raw
+    if raw.startswith("http"):
+        try:
+            path = urlparse(raw).path or ""
+            if path.startswith("/public/"):
+                return path
+        except ValueError:
+            return raw
+    return raw
+
+
+@mp.post("/estate-buildings/unit-gallery-images/upload")
+async def mp_upload_unit_gallery_image(
+    file: UploadFile = File(...),
+    ctx: MpContext = Depends(get_mp_context),
+):
+    """户型图库上传：写入 MinIO public 桶，返回 /public/... 路径（与 PC user/upload-image 一致）。"""
+    del ctx
+    try:
+        image_url = await upload_image_to_minio(
+            file,
+            object_prefix="images/estate-unit-gallery",
+            max_size_bytes=_UNIT_GALLERY_IMAGE_MAX_BYTES,
+            too_large_message="图片大小不能超过 5MB",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    public_path = _public_gallery_image_path(image_url)
+    return {"success": True, "image_url": public_path, "url": public_path}
+
+
 @mp.get("/estate-buildings")
 async def mp_list_estate_buildings(
     keyword: str | None = Query(default=None),
+    city: str | None = Query(default=None),
     district: str | None = Query(default=None),
     attr: str | None = Query(default=None),
     building_type: str | None = Query(default=None, alias="type"),
@@ -721,6 +794,7 @@ async def mp_list_estate_buildings(
     return await list_estate_buildings(
         db,
         keyword,
+        city=city,
         district=district,
         attr=attr,
         building_type=building_type,
@@ -733,21 +807,9 @@ async def mp_list_estate_buildings(
 async def mp_get_designer_info(
     name: str = Query(min_length=1),
     store: str = Query(default=""),
-    _ctx: MpContext = Depends(get_mp_context),
 ):
-    del _ctx
+    """设计师资料（鸿扬 designer/info 代理）。小程序页面未必带 JWT，服务端持 API Key，免登录。"""
     return {"designer": fetch_designer_info_sync(name=name, store=store)}
-
-
-@mp.get("/estate-buildings/{item_id}/projects")
-async def mp_list_estate_building_projects(
-    item_id: str,
-    phase: str = Query(min_length=1, description="设计 | 在建 | 竣工"),
-    _ctx: MpContext = Depends(get_mp_context),
-    db: AsyncSession = Depends(get_db),
-):
-    del _ctx
-    return await list_estate_building_projects(db, item_id, phase=phase)
 
 
 @mp.get("/estate-buildings/{item_id}")
@@ -759,20 +821,15 @@ async def mp_get_estate_building(
     return await get_estate_building(db, item_id)
 
 
-@mp.get("/employees/{employee_id}/pm-qualification")
-async def mp_employee_pm_qualification(
-    employee_id: str,
+@mp.get("/estate-buildings/{item_id}/projects")
+async def mp_list_estate_building_projects_route(
+    item_id: str,
+    phase: str = Query(min_length=1, description="设计 | 在建 | 竣工"),
     _ctx: MpContext = Depends(get_mp_context),
     db: AsyncSession = Depends(get_db),
 ):
-    del _ctx
-    employee = await EmployeeRepository(db).get(employee_id)
-    if employee is None:
-        raise HTTPException(status_code=404, detail="员工不存在")
-    return {
-        "name": employee.name or "",
-        "images": list(employee.pm_qualification_images or []),
-    }
+    """小程序楼盘设计/在建/竣工项目列表，与 PC GET /api/estate-buildings/{id}/projects 同源。"""
+    return await list_estate_building_projects(db, item_id, phase=phase)
 
 
 @mp.get("/encyclopedia/files")

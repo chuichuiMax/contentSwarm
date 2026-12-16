@@ -7,10 +7,7 @@ import { useRouter } from 'vue-router'
 import { employeeApi } from '@/apis/employee_api'
 import { roleApi } from '@/apis/role_api'
 import PageHeader from '@/components/shared/PageHeader.vue'
-import ModalTitleShare from '@/components/admin/ModalTitleShare.vue'
 import { assetUrl } from '@/utils/assetUrl'
-import { copyTextToClipboard } from '@/utils/clipboard'
-import { buildPmQualificationShareUrl } from '@/utils/estateShareLinks'
 
 const router = useRouter()
 
@@ -58,7 +55,6 @@ const form = reactive(emptyForm())
 const qualOpen = ref(false)
 const qualTitle = ref('')
 const qualImages = ref([])
-const qualEmployeeId = ref('')
 
 const modalTitle = computed(() => (editingId.value ? '编辑员工' : '新增员工'))
 const roleSelectOptions = computed(() => {
@@ -108,28 +104,7 @@ const openPmQualification = (employee) => {
   }
   qualTitle.value = `${employee.name} · 家装施工交付工程师证书`
   qualImages.value = images.map((url) => assetUrl(url))
-  qualEmployeeId.value = String(employee.id || employee.employee_id || '')
   qualOpen.value = true
-}
-
-async function sharePmQualification() {
-  if (!qualEmployeeId.value) {
-    message.warning('无法生成分享链接')
-    return
-  }
-  const url = buildPmQualificationShareUrl(
-    {
-      employeeId: qualEmployeeId.value,
-      title: qualTitle.value.replace(/\s*·\s*家装施工交付工程师证书$/, '')
-    },
-    window.location.origin
-  )
-  try {
-    await copyTextToClipboard(url)
-    message.success('分享链接已复制')
-  } catch {
-    message.warning('复制失败，请手动复制链接')
-  }
 }
 
 const loginPortLabel = (ports) => {
@@ -606,13 +581,11 @@ onMounted(async () => {
 
     <a-modal
       v-model:open="qualOpen"
+      :title="qualTitle || '项目经理资质'"
       width="720px"
       :footer="null"
       destroy-on-close
     >
-      <template #title>
-        <ModalTitleShare :title="qualTitle || '项目经理资质'" @share="sharePmQualification" />
-      </template>
       <div class="pm-qual-gallery">
         <img v-for="(src, index) in qualImages" :key="index" :src="src" alt="项目经理资质证书" />
       </div>

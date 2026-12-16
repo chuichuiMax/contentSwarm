@@ -11,15 +11,12 @@ import { assetUrl } from '@/utils/assetUrl'
 import { PLAN_FILE_ACCEPT, openPlanFiles, planFileLabel, takePlanFile } from '@/utils/planFiles'
 import { useUserStore } from '@/stores/user'
 import BuildingSweepPanel from '@/views/admin/BuildingSweepPanel.vue'
-import ImageTapPreview from '@/components/shared/ImageTapPreview.vue'
-import { useImageTapPreview } from '@/composables/useImageTapPreview'
 
 const DETAIL_TABS = ['楼盘详情', '户型', '楼盘动态', '楼盘相册', '整体产品方案', '扫楼']
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
-const { previewOpen, previewSrc, previewAlt, openImagePreview } = useImageTapPreview()
 
 const activeTab = ref('楼盘详情')
 const building = ref(null)
@@ -489,31 +486,16 @@ onMounted(loadBuilding)
         </div>
         <div class="unit-grid">
           <article v-for="unit in filteredUnits" :key="unit.id" class="unit-card">
-            <div
-              class="unit-plan unit-click-gallery"
-              role="button"
-              tabindex="0"
-              aria-label="查看户型图库"
-              @click="openUnitGallery(unit)"
-              @keydown.enter="openUnitGallery(unit)"
-            >
+            <button type="button" class="unit-plan" aria-label="查看户型图库" @click="openUnitGallery(unit)">
               <span class="unit-status">{{ unit.status }}</span>
-              <img
-                v-if="unit.image"
-                :src="assetUrl(unit.image)"
-                class="unit-photo previewable"
-                :alt="unit.title"
-                @click.stop="openImagePreview(assetUrl(unit.image), unit.title)"
-              />
+              <img v-if="unit.image" :src="assetUrl(unit.image)" class="unit-photo" :alt="unit.title" />
               <div v-else class="plan-mock" aria-hidden="true" />
-            </div>
-            <div class="unit-banner unit-click-gallery" @click="openUnitGallery(unit)">
+            </button>
+            <div class="unit-banner">
               <span>{{ unit.title }}</span>
               <em>{{ unit.label }}</em>
             </div>
-            <p class="unit-meta unit-click-gallery" @click="openUnitGallery(unit)">
-              {{ unit.layout }}<br>{{ unit.area }}
-            </p>
+            <p class="unit-meta">{{ unit.layout }}<br>{{ unit.area }}</p>
           </article>
         </div>
       </section>
@@ -534,9 +516,8 @@ onMounted(loadBuilding)
                 v-for="(src, mediaIndex) in item.mediaPreviews"
                 :key="mediaIndex"
                 :src="src"
-                class="news-thumb previewable"
+                class="news-thumb"
                 alt=""
-                @click.stop="openImagePreview(src, '楼盘动态')"
               >
             </div>
           </article>
@@ -566,36 +547,22 @@ onMounted(loadBuilding)
           <img
             v-if="albumSubTab === '总平面' && masterPlan"
             :src="assetUrl(masterPlan)"
-            class="master-photo previewable"
+            class="master-photo"
             alt="总平面"
-            @click="openImagePreview(assetUrl(masterPlan), '总平面')"
           />
           <div v-else-if="albumSubTab === '总平面'" class="master-plan" />
           <div v-else class="album-grid">
-            <div
+            <button
               v-for="unit in units"
               :key="unit.id"
+              type="button"
               class="album-unit"
+              @click="openUnitGallery(unit)"
             >
-              <div
-                class="album-unit-visual unit-click-gallery"
-                role="button"
-                tabindex="0"
-                aria-label="查看户型图库"
-                @click="openUnitGallery(unit)"
-                @keydown.enter="openUnitGallery(unit)"
-              >
-                <img
-                  v-if="unit.image"
-                  :src="assetUrl(unit.image)"
-                  class="unit-photo small previewable"
-                  :alt="unit.title"
-                  @click.stop="openImagePreview(assetUrl(unit.image), unit.title)"
-                />
-                <div v-else class="plan-mock small" />
-              </div>
-              <span class="album-unit-label unit-click-gallery" @click="openUnitGallery(unit)">{{ unit.title }}</span>
-            </div>
+              <img v-if="unit.image" :src="assetUrl(unit.image)" class="unit-photo small" :alt="unit.title" />
+              <div v-else class="plan-mock small" />
+              <span>{{ unit.title }}</span>
+            </button>
           </div>
         </div>
       </section>
@@ -773,8 +740,6 @@ onMounted(loadBuilding)
         <a-button type="primary" danger :loading="planUploading" @click="submitPlanUpload">确定</a-button>
       </template>
     </a-modal>
-
-    <ImageTapPreview v-model:open="previewOpen" :src="previewSrc" :alt="previewAlt" />
   </div>
 </template>
 
@@ -929,10 +894,6 @@ onMounted(loadBuilding)
   object-fit: contain;
   background: var(--gray-25);
 
-  &.previewable {
-    cursor: zoom-in;
-  }
-
   &.small {
     height: 120px;
   }
@@ -949,10 +910,6 @@ onMounted(loadBuilding)
   &.small {
     height: 120px;
   }
-}
-
-.unit-click-gallery {
-  cursor: pointer;
 }
 
 .unit-banner {
@@ -1042,10 +999,6 @@ onMounted(loadBuilding)
   border-radius: 4px;
   object-fit: cover;
 
-  &.previewable {
-    cursor: zoom-in;
-  }
-
   &--placeholder {
     width: min(480px, 100%);
     height: 160px;
@@ -1088,10 +1041,6 @@ onMounted(loadBuilding)
   object-fit: contain;
   border-radius: 4px;
   background: var(--gray-0);
-
-  &.previewable {
-    cursor: zoom-in;
-  }
 }
 
 .master-plan {
@@ -1118,19 +1067,15 @@ onMounted(loadBuilding)
   padding: 0;
   border: none;
   background: none;
-}
+  cursor: pointer;
 
-.album-unit-visual {
-  display: block;
-  width: 100%;
-}
-
-.album-unit-label {
-  display: block;
-  margin-top: 6px;
-  font-size: 13px;
-  text-align: center;
-  color: var(--gray-900);
+  span {
+    display: block;
+    margin-top: 6px;
+    font-size: 13px;
+    text-align: center;
+    color: var(--gray-900);
+  }
 }
 
 .link-cell {

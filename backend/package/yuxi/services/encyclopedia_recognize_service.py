@@ -5,8 +5,8 @@ from __future__ import annotations
 import html
 import io
 import json
+import mimetypes
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -29,7 +29,8 @@ from sqlalchemy.orm.attributes import flag_modified
 from yuxi.agents import load_chat_model
 from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.repositories.encyclopedia_file_repository import EncyclopediaFileRepository, EncyclopediaShareRepository
-from yuxi.storage.minio.client import aupload_file_to_minio, get_minio_client
+from yuxi.storage.minio.client import get_minio_client
+from yuxi.storage.oss.client import OssStorageClient, is_oss_storage_enabled
 from yuxi.storage.postgres.models_business import User
 
 ENCYCLOPEDIA_MODEL = "deepseek:deepseek-flash"
@@ -45,6 +46,122 @@ GALLERY_IMAGE_TYPES = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+
+
+def _encyclopedia_object_name(raw: str) -> str:
+    name = str(raw or "").lstrip("/")
+    if name.startswith("public/"):
+        return name[len("public/") :]
+    return name
+
+
+def encyclopedia_public_url(object_name: str) -> str:
+    """百科图走站点 /public/，与 Nginx 反代 MinIO public 桶一致（OSS 开启时双写同 key）。"""
+    key = _encyclopedia_object_name(object_name)
+    return f"/public/{key}"
+
+
+async def _ensure_encyclopedia_site_mirror(key: str) -> bool:
+    """OSS 上的百科对象同步到 MinIO public，保证 /public/encyclopedia/... 可加载。"""
+    minio = get_minio_client()
+    if minio.file_exists("public", key):
+        return True
+    if not is_oss_storage_enabled():
+        return False
+    oss = OssStorageClient()
+    if not oss.file_exists(oss.bucket, key):
+        return False
+    data = await oss.adownload_file(oss.bucket, key)
+    guessed, _ = mimetypes.guess_type(key)
+    await minio.aupload_file("public", key, data, content_type=guessed or "application/octet-stream")
+    return minio.file_exists("public", key)
+
+
+async def store_encyclopedia_object(object_name: str, data: bytes, *, content_type: str) -> str:
+    key = _encyclopedia_object_name(object_name)
+    if is_oss_storage_enabled():
+        oss = OssStorageClient()
+        await oss.aupload_file(oss.bucket, key, data, content_type=content_type)
+        await oss.amake_object_public_read(oss.bucket, key)
+        await get_minio_client().aupload_file("public", key, data, content_type=content_type)
+    else:
+        await get_minio_client().aupload_file("public", key, data, content_type=content_type)
+    return encyclopedia_public_url(key)
+
+
+def encyclopedia_storage_key(url: str) -> str | None:
+    raw = str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
+    if not raw or raw == "pending":
+        return None
+    if raw.startswith("/public/"):
+        if "/encyclopedia/" not in raw:
+            return None
+        return _encyclopedia_object_name(raw)
+    if raw.startswith("http"):
+        try:
+            path = urlparse(raw).path.lstrip("/")
+        except ValueError:
+            return None
+        return path if path.startswith("encyclopedia/") else None
+    return None
+
+
+async def encyclopedia_view_url(stored_url: str) -> str:
+    """返回可加载地址：优先站点 /public/（与 Nginx 反代、小程序合法域名一致），否则预签名。"""
+    key = encyclopedia_storage_key(stored_url)
+    if not key:
+        return str(stored_url or "")
+    public_path = f"/public/{key}"
+    if is_oss_storage_enabled():
+        oss = OssStorageClient()
+        if not oss.file_exists(oss.bucket, key):
+            return str(stored_url or "")
+        if await _ensure_encyclopedia_site_mirror(key):
+            return public_path
+        return oss.get_presigned_url(oss.bucket, key)
+    if str(stored_url).startswith("/public/"):
+        return str(stored_url)
+    return encyclopedia_public_url(key)
+
+
+async def _resolve_outline_urls(outline: dict) -> dict:
+    data = dict(outline or {})
+    images = data.get("images")
+    if isinstance(images, list):
+        resolved_images = []
+        for row in images:
+            if not isinstance(row, dict):
+                resolved_images.append(row)
+                continue
+            url = str(row.get("url") or "")
+            if not url or url == "pending":
+                resolved_images.append(row)
+                continue
+            resolved_images.append({**row, "url": await encyclopedia_view_url(url)})
+        data["images"] = resolved_images
+    sheets = data.get("sheets")
+    if isinstance(sheets, list):
+        resolved_sheets = []
+        for row in sheets:
+            if not isinstance(row, dict):
+                resolved_sheets.append(row)
+                continue
+            url = str(row.get("url") or "")
+            if not url:
+                resolved_sheets.append(row)
+                continue
+            resolved_sheets.append({**row, "url": await encyclopedia_view_url(url)})
+        data["sheets"] = resolved_sheets
+    return data
+
+
+async def delete_encyclopedia_prefix(item_id: str) -> None:
+    prefix = f"encyclopedia/{item_id}/"
+    if is_oss_storage_enabled():
+        oss = OssStorageClient()
+        await oss.adelete_objects_by_prefix(oss.bucket, prefix)
+    else:
+        await get_minio_client().adelete_objects_by_prefix("public", prefix)
 
 
 def extract_document_text(filename: str, data: bytes) -> str:
@@ -695,18 +812,25 @@ async def add_encyclopedia_gallery_images(
     stored = []
     for filename, data, content_type, suffix in prepared:
         object_name = f"encyclopedia/{item.id}/images/{uuid.uuid4().hex}{suffix}"
-        await get_minio_client().aupload_file("public", object_name, data, content_type=content_type)
-        stored.append({"name": filename[:80] or "图片", "url": f"/public/{object_name}"})
+        url = await store_encyclopedia_object(object_name, data, content_type=content_type)
+        stored.append({"name": filename[:80] or "图片", "url": url})
     outline["images"] = [*kept, *stored]
     item.outline = outline
     flag_modified(item, "outline")
     await db.flush()
-    return {"file": item.to_dict()}
+    payload = item.to_dict()
+    payload["outline"] = await _resolve_outline_urls(payload.get("outline") or {})
+    return {"file": payload}
 
 
 async def list_encyclopedia_files(db: AsyncSession) -> dict:
     items = await EncyclopediaFileRepository(db).list_items()
-    return {"files": [item.to_dict() for item in items]}
+    files = []
+    for item in items:
+        payload = item.to_dict()
+        payload["outline"] = await _resolve_outline_urls(payload.get("outline") or {})
+        files.append(payload)
+    return {"files": files}
 
 
 async def save_recognized_encyclopedia_file(
@@ -733,8 +857,8 @@ async def save_recognized_encyclopedia_file(
         sheets = []
         for index, sheet in enumerate(rendered, start=1):
             object_name = f"encyclopedia/{file_id}/{index}.png"
-            await get_minio_client().aupload_file("public", object_name, sheet["data"], content_type="image/png")
-            sheets.append({"title": sheet["title"], "url": f"/public/{object_name}"})
+            url = await store_encyclopedia_object(object_name, sheet["data"], content_type="image/png")
+            sheets.append({"title": sheet["title"], "url": url})
         outline = outline_from_titled_sheets(display_name, sheets)
     else:
         outline = await recognize_encyclopedia_document(source_name, data)
@@ -757,100 +881,28 @@ async def delete_encyclopedia_file(db: AsyncSession, item_id: str) -> dict:
     item = await repo.get(item_id)
     if item is None:
         raise ValueError("文件不存在")
-    await get_minio_client().adelete_objects_by_prefix("public", f"encyclopedia/{item.id}/")
+    await delete_encyclopedia_prefix(item.id)
     await repo.delete(item)
     return {"ok": True}
 
 
 def _is_shareable_public_image_url(url: str) -> bool:
     path = str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
-    if not path.startswith("/public/") or ".." in path:
+    if ".." in path:
         return False
-    return path.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))
+    if not path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+        return False
+    if path.startswith("/public/encyclopedia/"):
+        return True
+    if path.startswith("https://") and "/encyclopedia/" in path:
+        return True
+    return False
 
 
-_MP_COVER_FILE_RE = re.compile(r"^/api/mp/content/covers/([0-9a-f-]{36})/file$", re.IGNORECASE)
-
-
-def _public_path_from_media_url(url: str) -> str:
-    path = str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
-    if _is_shareable_public_image_url(path):
-        return path
-    if path.startswith("http"):
-        try:
-            candidate = urlparse(path).path
-        except ValueError:
-            return ""
-        if _is_shareable_public_image_url(candidate):
-            return candidate
-    return ""
-
-
-def _ext_from_filename(name: str, content_type: str) -> str:
-    lowered = str(name or "").lower()
-    for ext in (".jpeg", ".jpg", ".png", ".webp"):
-        if lowered.endswith(ext):
-            return ext.lstrip(".")
-    mime = str(content_type or "").lower()
-    if "png" in mime:
-        return "png"
-    if "webp" in mime:
-        return "webp"
-    return "jpg"
-
-
-async def _resolve_share_sheet_url(db: AsyncSession, user: User, url: str) -> str:
-    public = _public_path_from_media_url(url)
-    if public:
-        return public
-    path = str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
-    match = _MP_COVER_FILE_RE.match(path)
-    if not match:
-        return ""
-    from yuxi.services.content_cover_service import get_cover_asset_file
-
-    data, content_type, file_name = await get_cover_asset_file(db, user, match.group(1))
-    ext = _ext_from_filename(file_name, content_type)
-    object_name = f"encyclopedia/unit-gallery/{uuid.uuid4().hex}.{ext}"
-    uploaded = await aupload_file_to_minio("public", object_name, data)
-    return _public_path_from_media_url(uploaded)
-
-
-async def _resolve_share_sheets(db: AsyncSession, user: User, raw_sheets) -> list[dict]:
+def _clean_sheets(raw_sheets) -> list[dict]:
     sheets: list[dict] = []
     if not isinstance(raw_sheets, list):
         return sheets
-    for sheet in raw_sheets:
-        if not isinstance(sheet, dict):
-            continue
-        resolved_url = await _resolve_share_sheet_url(db, user, str(sheet.get("url") or ""))
-        if not resolved_url:
-            continue
-        entry = dict(sheet)
-        entry["url"] = resolved_url
-        sheets.append(entry)
-    return sheets
-
-
-async def _resolve_share_sheet_groups(db: AsyncSession, user: User, raw_groups) -> list[dict]:
-    groups: list[dict] = []
-    if not isinstance(raw_groups, list):
-        return groups
-    for raw in raw_groups:
-        if not isinstance(raw, dict):
-            continue
-        label = str(raw.get("label") or "").strip()
-        sheets = await _resolve_share_sheets(db, user, raw.get("sheets"))
-        if label and sheets:
-            groups.append({"label": label, "sheets": sheets})
-    return groups
-
-
-def _clean_sheets(raw_sheets, *, material_type: str = "") -> list[dict]:
-    sheets: list[dict] = []
-    if not isinstance(raw_sheets, list):
-        return sheets
-    default_type = str(material_type or "").strip()[:32]
     for sheet in raw_sheets:
         if not isinstance(sheet, dict):
             continue
@@ -858,64 +910,15 @@ def _clean_sheets(raw_sheets, *, material_type: str = "") -> list[dict]:
         url = str(sheet.get("url") or "").strip().split("?", 1)[0].split("#", 1)[0]
         if not _is_shareable_public_image_url(url):
             continue
-        entry: dict = {"title": title, "url": url[:300]}
-        sheet_type = str(sheet.get("material_type") or default_type or "").strip()[:32]
-        if sheet_type:
-            entry["material_type"] = sheet_type
-        sheets.append(entry)
+        sheets.append({"title": title, "url": url[:300]})
         if len(sheets) >= 50:
             break
     return sheets
 
 
-def _clean_sheet_groups(raw_groups) -> list[dict]:
-    groups: list[dict] = []
-    if not isinstance(raw_groups, list):
-        return groups
-    for raw in raw_groups:
-        if not isinstance(raw, dict):
-            continue
-        label = str(raw.get("label") or "").strip()[:32]
-        sheets = _clean_sheets(raw.get("sheets"), material_type=label)
-        if label and sheets:
-            groups.append({"label": label, "sheets": sheets})
-    return groups
-
-
-def _clean_unit_gallery(raw) -> dict | None:
-    if not isinstance(raw, dict):
-        return None
-    building_name = str(raw.get("building_name") or "").strip()[:80]
-    folder_name = str(raw.get("folder_name") or "").strip()[:80]
-    area = str(raw.get("area") or "").strip()[:32]
-    layout = str(raw.get("layout") or "").strip()[:80]
-    hero_caption = str(raw.get("hero_caption") or "").strip()[:120]
-    if not building_name and not folder_name and not area:
-        return None
-    payload = {
-        "building_name": building_name,
-        "folder_name": folder_name,
-        "area": area,
-        "layout": layout,
-    }
-    if hero_caption:
-        payload["hero_caption"] = hero_caption
-    return payload
-
-
-def prepare_share_outline(
-    title: str,
-    parts: list,
-    sheets: list | None = None,
-    *,
-    sheet_groups: list | None = None,
-    unit_gallery: dict | None = None,
-) -> dict:
+def prepare_share_outline(title: str, parts: list, sheets: list | None = None) -> dict:
     fallback = str(title or "").strip() or "鸿扬百科"
-    cleaned_groups = _clean_sheet_groups(sheet_groups)
     cleaned_sheets = _clean_sheets(sheets)
-    if cleaned_groups:
-        cleaned_sheets = [sheet for group in cleaned_groups for sheet in group["sheets"]]
     try:
         outline = normalize_outline({"title": fallback, "parts": parts}, fallback)
     except ValueError as exc:
@@ -924,12 +927,6 @@ def prepare_share_outline(
         outline = {"title": fallback[:80], "parts": []}
     if cleaned_sheets:
         outline["sheets"] = cleaned_sheets
-    if cleaned_groups:
-        outline["sheet_groups"] = cleaned_groups
-    unit_payload = _clean_unit_gallery(unit_gallery)
-    if unit_payload:
-        outline["unit_gallery"] = unit_payload
-        outline["share_kind"] = "unit_gallery"
     return outline
 
 
@@ -942,32 +939,15 @@ async def sharer_contact(db: AsyncSession, user: User) -> dict:
     return {
         "name": ((employee.name if employee else "") or (user.username or ""))[:80],
         "role": (employee.role if employee else "")[:64],
+        "branch": ((employee.current_branch if employee else "") or (employee.current_department if employee else "") or "")[:80],
         "phone": ((employee.login_account if employee else "") or phone)[:32],
     }
 
 
 async def create_encyclopedia_share(
-    db: AsyncSession,
-    user: User,
-    title: str,
-    parts: list,
-    sheets: list | None = None,
-    *,
-    sheet_groups: list | None = None,
-    unit_gallery: dict | None = None,
-    hide_brand: bool = False,
+    db: AsyncSession, user: User, title: str, parts: list, sheets: list | None = None
 ) -> dict:
-    resolved_groups = await _resolve_share_sheet_groups(db, user, sheet_groups)
-    resolved_sheets = await _resolve_share_sheets(db, user, sheets)
-    outline = prepare_share_outline(
-        title,
-        parts,
-        resolved_sheets,
-        sheet_groups=resolved_groups,
-        unit_gallery=unit_gallery,
-    )
-    if hide_brand:
-        outline["hide_brand"] = True
+    outline = prepare_share_outline(title, parts, sheets)
     outline["sharer"] = await sharer_contact(db, user)
     item = await EncyclopediaShareRepository(db).create(
         {
@@ -984,7 +964,17 @@ async def get_encyclopedia_share(db: AsyncSession, share_id: str) -> dict:
     item = await EncyclopediaShareRepository(db).get(share_id)
     if item is None:
         raise ValueError("分享不存在或已失效")
-    return item.to_public_dict()
+    data = item.to_public_dict()
+    resolved = await _resolve_outline_urls(
+        {
+            "title": data.get("title"),
+            "parts": data.get("parts"),
+            "sheets": data.get("sheets"),
+        }
+    )
+    data["parts"] = resolved.get("parts") or data.get("parts") or []
+    data["sheets"] = resolved.get("sheets") if isinstance(resolved.get("sheets"), list) else data.get("sheets") or []
+    return data
 
 
 def _share_item_html(item: dict) -> str:
@@ -997,195 +987,18 @@ def _share_item_html(item: dict) -> str:
     )
 
 
-def _share_sheet_figure(
-    sheet: dict,
-    *,
-    group_label: str = "",
-    with_type_heading: bool = False,
-) -> str:
-    if not isinstance(sheet, dict):
-        return ""
-    url = str(sheet.get("url") or "")
-    if not _is_shareable_public_image_url(url):
-        return ""
-    title = str(sheet.get("title") or "材料图片")
-    material_type = str(sheet.get("material_type") or group_label or "").strip()
-    caption = material_type or title
-    if material_type and title and title not in {material_type, "材料图片", "图片"}:
-        caption = f"{material_type} · {title}"
-    alt = html.escape(material_type or title)
-    src = html.escape(url, quote=True)
-    cap = html.escape(caption)
-    heading = ""
-    if with_type_heading and material_type:
-        heading = f'<p class="unit-type-above">{html.escape(material_type)}</p>'
-    figcaption = "" if with_type_heading else f"<figcaption>{cap}</figcaption>"
-    figure_class = "sheet unit-sheet" if with_type_heading else "sheet"
-    return (
-        f'<figure class="{figure_class}">'
-        f'{heading}<img class="share-preview-img" src="{src}" alt="{alt}">{figcaption}'
-        "</figure>"
-    )
-
-
-_SHARE_IMAGE_PREVIEW_ASSETS = """
-    figure.sheet img.share-preview-img,
-    .unit-group img.share-preview-img { cursor: zoom-in; }
-    .image-tap-preview {
-      position: fixed; inset: 0; z-index: 2000;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 16px; padding: 24px 16px 32px;
-      background: rgb(0 0 0 / 88%); cursor: zoom-out;
-    }
-    .image-tap-preview img {
-      max-width: min(100%, 920px); max-height: min(72vh, 720px);
-      width: auto; height: auto; object-fit: contain;
-      border-radius: 4px; background: #fff; cursor: default;
-    }
-    .image-tap-preview .hint {
-      margin: 0; padding: 8px 18px; border-radius: 999px;
-      background: rgb(255 255 255 / 14%); color: rgb(255 255 255 / 92%);
-      font-size: 14px; line-height: 1.4; user-select: none;
-    }
-"""
-
-_SHARE_IMAGE_PREVIEW_SCRIPT = """
-<script>
-(function () {
-  var overlay = null;
-  function onKey(e) { if (e.key === "Escape") close(); }
-  function close() {
-    if (!overlay) return;
-    overlay.remove();
-    overlay = null;
-    document.removeEventListener("keydown", onKey);
-  }
-  function openPreview(src, alt) {
-    close();
-    overlay = document.createElement("div");
-    overlay.className = "image-tap-preview";
-    overlay.setAttribute("role", "dialog");
-    overlay.setAttribute("aria-modal", "true");
-    var img = document.createElement("img");
-    img.src = src;
-    img.alt = alt || "预览图";
-    img.addEventListener("click", function (e) { e.stopPropagation(); });
-    var hint = document.createElement("p");
-    hint.className = "hint";
-    hint.textContent = "点击任意处关闭";
-    overlay.appendChild(img);
-    overlay.appendChild(hint);
-    overlay.addEventListener("click", close);
-    document.body.appendChild(overlay);
-    document.addEventListener("keydown", onKey);
-  }
-  function bindPreview(el) {
-    el.addEventListener("click", function () {
-      var img = el.tagName === "IMG" ? el : el.querySelector("img.share-preview-img");
-      var src = el.getAttribute("data-preview-src") || (img && img.getAttribute("src")) || "";
-      var alt = el.getAttribute("data-preview-alt") || (img && img.getAttribute("alt")) || "";
-      if (src) openPreview(src, alt);
-    });
-  }
-  document.querySelectorAll("img.share-preview-img").forEach(bindPreview);
-  document.querySelectorAll(".unit-hero[data-preview-src]").forEach(bindPreview);
-})();
-</script>
-"""
-
-
 def _share_sheets_html(sheets) -> str:
-    return "".join(_share_sheet_figure(sheet) for sheet in sheets or [])
-
-
-def _pick_hero_sheet(sheet_groups: list, sheets: list | None) -> dict | None:
-    for group in sheet_groups or []:
-        if not isinstance(group, dict):
-            continue
-        if group.get("label") == "效果图":
-            for sheet in group.get("sheets") or []:
-                if isinstance(sheet, dict) and sheet.get("url"):
-                    return sheet
-    for group in sheet_groups or []:
-        if not isinstance(group, dict):
-            continue
-        for sheet in group.get("sheets") or []:
-            if isinstance(sheet, dict) and sheet.get("url"):
-                return sheet
+    blocks = []
     for sheet in sheets or []:
-        if isinstance(sheet, dict) and sheet.get("url"):
-            return sheet
-    return None
-
-
-def _hero_overlay_copy(unit: dict, hero: dict | None, page_title: str) -> tuple[str, str]:
-    unit = unit if isinstance(unit, dict) else {}
-    name = str(unit.get("building_name") or "").strip()
-    area = str(unit.get("area") or "").strip()
-    if name and area:
-        title_line = f"{html.escape(name)} · {html.escape(area)}"
-    else:
-        title_line = html.escape(page_title)
-    caption = str(unit.get("hero_caption") or "").strip()
-    if caption:
-        return title_line, html.escape(caption)
-    layout = str(unit.get("layout") or "").strip()
-    kind = "实景首图" if hero else "图片"
-    sub = f"{html.escape(layout)} · {kind}" if layout else kind
-    return title_line, sub
-
-
-def _share_unit_hero_html(hero: dict, unit: dict, page_title: str) -> str:
-    url = str(hero.get("url") or "")
-    if not _is_shareable_public_image_url(url):
-        return ""
-    src = html.escape(url, quote=True)
-    alt = html.escape(str(hero.get("title") or "封面图"))
-    title_line, sub_line = _hero_overlay_copy(unit, hero, page_title)
-    return (
-        f'<section class="unit-hero" role="button" tabindex="0" data-preview-src="{src}" data-preview-alt="{alt}">'
-        f'<img class="share-preview-img" src="{src}" alt="{alt}" draggable="false">'
-        f'<div class="unit-hero-copy"><strong>{title_line}</strong><span>{sub_line}</span></div>'
-        "</section>"
-    )
-
-
-def _share_sheet_groups_html(sheet_groups, *, skip_url: str = "") -> str:
-    blocks: list[str] = []
-    skip = str(skip_url or "").strip()
-    for group in sheet_groups or []:
-        if not isinstance(group, dict):
+        if not isinstance(sheet, dict):
             continue
-        label = str(group.get("label") or "").strip()
-        sheets = [
-            sheet
-            for sheet in group.get("sheets") or []
-            if isinstance(sheet, dict) and str(sheet.get("url") or "").strip() != skip
-        ]
-        figures = "".join(
-            _share_sheet_figure(sheet, group_label=label, with_type_heading=True) for sheet in sheets
-        )
-        if not label or not figures:
+        url = str(sheet.get("url") or "")
+        if not _is_shareable_public_image_url(url):
             continue
-        blocks.append(f'<section class="unit-group">{figures}</section>')
+        title = html.escape(str(sheet.get("title") or "材料图片"))
+        src = html.escape(url, quote=True)
+        blocks.append(f'<figure class="sheet"><img src="{src}" alt="{title}"><figcaption>{title}</figcaption></figure>')
     return "".join(blocks)
-
-
-def _share_unit_basic_html(unit: dict) -> str:
-    if not isinstance(unit, dict):
-        return ""
-    rows: list[str] = []
-    if unit.get("building_name"):
-        rows.append(f"<li><span>楼盘名称</span><strong>{html.escape(str(unit['building_name']))}</strong></li>")
-    if unit.get("area"):
-        rows.append(f"<li><span>面积</span><strong>{html.escape(str(unit['area']))}</strong></li>")
-    if unit.get("layout"):
-        rows.append(f"<li><span>户型</span><strong>{html.escape(str(unit['layout']))}</strong></li>")
-    if unit.get("folder_name"):
-        rows.append(f"<li><span>户号</span><strong>{html.escape(str(unit['folder_name']))}</strong></li>")
-    if not rows:
-        return ""
-    return f'<section class="unit-basic"><h2>基本信息</h2><ul>{"".join(rows)}</ul></section>'
 
 
 def render_encyclopedia_share_page(share: dict) -> str:
@@ -1216,44 +1029,7 @@ def render_encyclopedia_share_page(share: dict) -> str:
             "</section>"
         )
     title = html.escape(str(share.get("title") or "鸿扬百科"))
-    hide_brand = bool(share.get("hide_brand"))
-    brand_html = "" if hide_brand else '<p class="brand">鸿扬百科</p>'
     footer = _sharer_footer(share.get("sharer") if isinstance(share.get("sharer"), dict) else {})
-    sheet_groups = share.get("sheet_groups") if isinstance(share.get("sheet_groups"), list) else []
-    is_unit_gallery = (
-        share.get("share_kind") == "unit_gallery"
-        or bool(share.get("unit_gallery"))
-        or (hide_brand and sheet_groups)
-    )
-    unit = share.get("unit_gallery") if isinstance(share.get("unit_gallery"), dict) else {}
-    page_title = str(share.get("title") or "鸿扬百科")
-    main_class = "unit-main" if is_unit_gallery and sheet_groups else ""
-    if is_unit_gallery and sheet_groups:
-        hero = _pick_hero_sheet(sheet_groups, share.get("sheets"))
-        hero_url = str(hero.get("url") or "") if hero else ""
-        hero_html = _share_unit_hero_html(hero, unit, page_title) if hero else ""
-        unit_article = (
-            '<article class="unit-share">'
-            f'<header class="unit-top"><h1>{title}</h1></header>'
-            f"{hero_html}"
-            f"{_share_unit_basic_html(unit)}"
-            f"{_share_sheet_groups_html(sheet_groups, skip_url=hero_url)}"
-            f"{footer}"
-            "</article>"
-        )
-        main_inner = unit_article
-    elif sheet_groups:
-        main_inner = (
-            f"<header>{brand_html}<h1>{title}</h1></header>"
-            f"{_share_sheets_html([])}{_share_sheet_groups_html(sheet_groups)}{footer}"
-        )
-    else:
-        main_inner = (
-            f"<header>{brand_html}<h1>{title}</h1></header>"
-            f"{_share_sheets_html(share.get('sheets'))}"
-            f"{''.join(sections)}"
-            f"{footer}"
-        )
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1277,38 +1053,23 @@ def render_encyclopedia_share_page(share: dict) -> str:
     figure.sheet {{ margin: 0; border-top: 8px solid #f6f7f9; }}
     figure.sheet img {{ display: block; width: 100%; }}
     figure.sheet figcaption {{ padding: 10px 16px 14px; color: #4e5969; font-size: 13px; }}
-    .unit-basic {{ margin: 12px 12px 0; padding: 14px 16px; border-radius: 12px; background: #fff; }}
-    .unit-basic h2 {{ margin: 0 0 12px; font-size: 16px; }}
-    .unit-basic ul {{ margin: 0; padding: 0; list-style: none; }}
-    .unit-basic li {{ display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 14px; color: #646a73; }}
-    .unit-basic li + li {{ border-top: 1px solid #f0f1f3; }}
-    .unit-basic strong {{ color: #1f2329; font-weight: 500; }}
-    .unit-group {{ margin: 16px 12px 0; }}
-    .unit-type-above {{ margin: 0 0 10px; padding: 0 4px; font-size: 18px; font-weight: 600; color: #1f2329; }}
-    .unit-group figure.unit-sheet {{ margin: 0 0 16px; }}
-    .unit-group figure.unit-sheet img {{ border-radius: 12px; }}
-    .unit-share .unit-top {{ padding: 16px 16px 10px; background: #fff; }}
-    .unit-share .unit-top h1 {{ margin: 0; font-size: 20px; font-weight: 600; line-height: 1.4; }}
-    .unit-hero {{ position: relative; margin: 8px 12px 0; overflow: hidden; border-radius: 12px; background: #e8eaee; cursor: zoom-in; }}
-    .unit-hero img {{ display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }}
-    .unit-hero-copy {{ position: absolute; inset: auto 0 0 0; padding: 28px 14px 14px; background: linear-gradient(180deg, rgb(0 0 0 / 0%) 0%, rgb(0 0 0 / 62%) 100%); color: #fff; pointer-events: none; }}
-    .unit-hero-copy strong {{ display: block; font-size: 17px; line-height: 1.35; }}
-    .unit-hero-copy span {{ display: block; margin-top: 6px; font-size: 13px; opacity: 0.92; }}
-    .unit-basic h2 {{ padding: 0; border: 0; }}
-    main.unit-main {{ max-width: 480px; background: #f6f7f9; }}
-    .sharer {{ border-top: 8px solid #f6f7f9; margin: 12px; border-radius: 10px; background: #fff; }}
+    .sharer {{ border-top: 8px solid #f6f7f9; }}
     .row {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; font-size: 16px; }}
     .row + .row {{ border-top: 1px solid #f0f1f3; }}
     .phone {{ display: inline-flex; align-items: center; gap: 6px; color: #3370ff; text-decoration: none; }}
     .phone em {{ padding: 2px 10px; border: 1px solid #3370ff; border-radius: 14px; font-style: normal; font-size: 13px; }}
-    {_SHARE_IMAGE_PREVIEW_ASSETS}
   </style>
 </head>
 <body>
-  <main class="{main_class}">
-    {main_inner}
+  <main>
+    <header>
+      <p class="brand">鸿扬百科</p>
+      <h1>{title}</h1>
+    </header>
+    {_share_sheets_html(share.get("sheets"))}
+    {''.join(sections)}
+    {footer}
   </main>
-  {_SHARE_IMAGE_PREVIEW_SCRIPT}
 </body>
 </html>"""
 

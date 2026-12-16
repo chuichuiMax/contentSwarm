@@ -1,10 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { estateBuildingApi } from '@/apis/estate_building_api'
-import ModalTitleShare from '@/components/admin/ModalTitleShare.vue'
-import { copyTextToClipboard } from '@/utils/clipboard'
-import { buildDesignerShareUrl } from '@/utils/estateShareLinks'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -49,53 +46,46 @@ function close() {
   emit('update:open', false)
 }
 
-const modalTitle = computed(
-  () => profile.value?.title || props.query?.name || '设计师'
-)
-
-async function shareDesigner() {
-  const q = props.query
-  if (!q?.name) return
-  const url = buildDesignerShareUrl({ name: q.name, store: q.store }, window.location.origin)
-  try {
-    await copyTextToClipboard(url)
-    message.success('分享链接已复制')
-  } catch {
-    message.warning('复制失败，请手动复制链接')
-  }
-}
-
 function experienceText(item) {
   if (item?.experience_years) return `${item.experience_years}年`
   if (item?.cynx) return `${item.cynx}年起`
   return ''
 }
 
+function caseTitle(item) {
+  return item?.loupan || item?.title || '案例'
+}
+
 function caseSubtitle(item) {
-  const area = String(item?.ztmianji || '').trim()
-  const parts = [
-    item?.loupan,
-    item?.huxing,
-    area ? `${area}㎡` : '',
-    item?.fengge
-  ].map((part) => String(part || '').trim()).filter(Boolean)
-  if (parts.length) return parts.join(' - ')
-  return String(item?.subtitle || item?.desc || '').trim()
+  if (item?.subtitle) return item.subtitle
+  const parts = []
+  const loupan = caseTitle(item)
+  if (loupan) parts.push(loupan)
+  if (item?.huxing) parts.push(item.huxing)
+  if (item?.ztmianji) parts.push(`${item.ztmianji}m²`)
+  if (item?.fengge) parts.push(item.fengge)
+  return parts.join(' - ')
+}
+
+function caseThumb(item) {
+  return item?.thumb || item?.image || item?.pics?.[0]?.url || ''
+}
+
+function caseKey(item, index) {
+  return item?.id != null ? String(item.id) : `case-${index}`
 }
 </script>
 
 <template>
   <a-modal
     :open="open"
+    :title="profile?.title || query?.name || '设计师'"
     width="920px"
     :footer="null"
     destroy-on-close
     class="designer-profile-modal"
     @cancel="close"
   >
-    <template #title>
-      <ModalTitleShare :title="modalTitle" @share="shareDesigner" />
-    </template>
     <a-spin :spinning="loading">
       <div v-if="profile" class="designer-profile">
         <div class="profile-main">
@@ -125,22 +115,19 @@ function caseSubtitle(item) {
           <div v-if="profile.cases?.length" class="case-grid">
             <a
               v-for="(item, index) in profile.cases"
-              :key="item.id ?? item.url ?? index"
+              :key="caseKey(item, index)"
               class="case-card"
               :href="item.url || profile.url"
               target="_blank"
               rel="noopener noreferrer"
             >
-              <img
-                v-if="item.thumb || item.image"
-                :src="item.thumb || item.image"
-                :alt="item.title || '案例封面'"
-                loading="lazy"
-              />
+              <img v-if="caseThumb(item)" :src="caseThumb(item)" :alt="caseTitle(item)" loading="lazy" />
               <div class="case-copy">
-                <strong>{{ item.title }}</strong>
-                <small v-if="caseSubtitle(item)">{{ caseSubtitle(item) }}</small>
-                <span class="case-arrow" aria-hidden="true">→</span>
+                <div class="case-title-row">
+                  <strong>{{ caseTitle(item) }}</strong>
+                  <span class="case-arrow" aria-hidden="true">→</span>
+                </div>
+                <small>{{ caseSubtitle(item) }}</small>
               </div>
             </a>
           </div>
@@ -232,53 +219,49 @@ function caseSubtitle(item) {
   display: block;
   color: inherit;
   background: var(--gray-0);
-  border-radius: 12px;
+  border: 1px solid var(--gray-150);
+  border-radius: 8px;
   overflow: hidden;
   text-decoration: none;
-  box-shadow: 0 4px 16px rgb(15 23 42 / 8%);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
-
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 22px rgb(15 23 42 / 12%);
-  }
 
   img {
     width: 100%;
     aspect-ratio: 4/3;
     object-fit: cover;
     display: block;
-    border-radius: 12px 12px 0 0;
   }
 
   .case-copy {
-    position: relative;
-    padding: 14px 36px 14px 14px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    min-height: 72px;
+
+    .case-title-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
 
     strong {
-      font-size: 16px;
-      line-height: 1.35;
+      font-size: 15px;
       color: var(--gray-900);
+      font-weight: 600;
+    }
+
+    .case-arrow {
+      flex-shrink: 0;
+      color: var(--gray-400);
+      font-size: 16px;
+      line-height: 1;
     }
 
     small {
       color: var(--gray-500);
+      line-height: 1.45;
       font-size: 13px;
-      line-height: 1.5;
     }
-  }
-
-  .case-arrow {
-    position: absolute;
-    right: 14px;
-    bottom: 16px;
-    color: var(--gray-400);
-    font-size: 18px;
-    line-height: 1;
   }
 }
 

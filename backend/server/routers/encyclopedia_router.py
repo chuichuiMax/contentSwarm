@@ -33,9 +33,6 @@ class EncyclopediaShareBody(BaseModel):
     title: str = ""
     parts: list = Field(default_factory=list)
     sheets: list = Field(default_factory=list)
-    sheet_groups: list = Field(default_factory=list)
-    unit_gallery: dict | None = None
-    hide_brand: bool = False
 
 
 @encyclopedia.get("/files")
@@ -114,16 +111,7 @@ async def create_share(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        return await create_encyclopedia_share(
-            db,
-            current_user,
-            body.title,
-            body.parts,
-            body.sheets,
-            sheet_groups=body.sheet_groups,
-            unit_gallery=body.unit_gallery,
-            hide_brand=body.hide_brand,
-        )
+        return await create_encyclopedia_share(db, current_user, body.title, body.parts, body.sheets)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

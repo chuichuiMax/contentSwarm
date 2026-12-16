@@ -193,6 +193,7 @@ async def list_estate_buildings(
     keyword: str | None = None,
     *,
     district: str | None = None,
+    city: str | None = None,
     attr: str | None = None,
     building_type: str | None = None,
     link_tab: str | None = None,
@@ -203,10 +204,18 @@ async def list_estate_buildings(
     repo = EstateBuildingRepository(db)
     kw = keyword.strip() if keyword else None
     dist = district.strip() if district else None
+    city_val = city.strip() if city else None
     attr_val = attr.strip() if attr else None
     type_val = building_type.strip() if building_type else None
     tab = normalize_link_tab(link_tab)
-    count_kw = dict(keyword=kw, district=dist, attr=attr_val, building_type=type_val, link_tab=tab)
+    count_kw = dict(
+        keyword=kw,
+        district=dist,
+        city=city_val,
+        attr=attr_val,
+        building_type=type_val,
+        link_tab=tab,
+    )
 
     if page is None and page_size is None:
         items = await repo.list_items(**count_kw)

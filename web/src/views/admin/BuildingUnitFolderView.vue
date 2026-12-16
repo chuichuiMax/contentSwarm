@@ -1,15 +1,16 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { ArrowLeft, Check, Plus, X } from 'lucide-vue-next'
 import { encyclopediaApi } from '@/apis/encyclopedia_api'
 import { userApi } from '@/apis/user_api'
 import { copyTextToClipboard } from '@/utils/clipboard'
+import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
+import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
 import { assetUrl } from '@/utils/assetUrl'
+import { mergeUnitGalleryImagesFromServer, normalizeUnitGalleryStoredUrl } from '@/utils/unitGalleryAssets'
 import { useUserStore } from '@/stores/user'
-import ImageTapPreview from '@/components/shared/ImageTapPreview.vue'
-import { useImageTapPreview } from '@/composables/useImageTapPreview'
 
 const MATERIAL_TYPES = ['毛坯图', '效果图', '平面图']
 const SPACES = [
@@ -23,13 +24,11 @@ const SPACES = [
 
 const props = defineProps({
   building: { type: Object, required: true },
-  folder: { type: Object, required: true },
-  unit: { type: Object, default: null }
+  folder: { type: Object, required: true }
 })
 const emit = defineEmits(['back'])
 
 const userStore = useUserStore()
-const { previewOpen, previewSrc, previewAlt, openImagePreview } = useImageTapPreview()
 const activeTab = ref('毛坯图')
 const images = ref([])
 const selectedIds = ref([])
@@ -45,18 +44,24 @@ const fileInputs = [fileInput0, fileInput1]
 
 const addressText = computed(() => `${props.building.name || ''}${props.folder.name || ''}`)
 const visibleImages = computed(() => images.value.filter((item) => item.materialType === activeTab.value))
-const selectedCount = computed(() => selectedIds.value.length)
-const selectedCrossTab = computed(() => {
-  const picked = images.value.filter((item) => selectedIds.value.includes(item.id))
-  const types = new Set(picked.map((item) => item.materialType))
-  return types.size > 1
-})
 
-function loadImages() {
-  images.value = adminPlatformStore.unitGalleryImagesForFolder(props.folder.id)
+async function loadImages() {
+  const folderId = props.folder?.id
+  if (!folderId) {
+    images.value = []
+    return
+  }
+  await ensureAdminPlatformBundle()
+  try {
+    const data = await estateBuildingApi.listUnitGalleryImages(folderId)
+    mergeUnitGalleryImagesFromServer(adminPlatformStore, folderId, data?.images)
+  } catch {
+    /* 使用本地缓存 */
+  }
+  images.value = adminPlatformStore.unitGalleryImagesForFolder(folderId)
 }
 
-loadImages()
+watch(() => props.folder?.id, loadImages, { immediate: true })
 
 function displayName(fileName, room) {
   const base = String(fileName || '图片').replace(/\.[^.]+$/, '') || '图片'
@@ -192,56 +197,26 @@ async function copyShareUrl(url) {
   }
 }
 
-function toShareSheet(item) {
-  const url = shareImagePath(item.url)
-  if (!url.startsWith('/public/')) return null
-  const materialType = item.materialType || activeTab.value
-  return { title: item.name || '图片', url, material_type: materialType }
-}
-
-function buildSheetGroups(picked) {
-  return MATERIAL_TYPES.map((label) => ({
-    label,
-    sheets: picked
-      .filter((item) => item.materialType === label)
-      .map(toShareSheet)
-      .filter(Boolean)
-  })).filter((group) => group.sheets.length)
-}
-
 async function shareSelected() {
-  const picked = images.value.filter((item) => selectedIds.value.includes(item.id))
+  const picked = visibleImages.value.filter((item) => selectedIds.value.includes(item.id))
   if (!picked.length) {
-    message.warning('请选择要分享的图片（可切换毛坯图/效果图/平面图多选）')
+    message.warning('请选择要分享的图片')
     return
   }
-  const sheetGroups = buildSheetGroups(picked)
-  const sheets = sheetGroups.flatMap((group) => group.sheets)
+  const sheets = picked
+    .map((item) => ({
+      title: item.name || '图片',
+      url: shareImagePath(item.url)
+    }))
+    .filter((sheet) => sheet.url.startsWith('/public/'))
   if (!sheets.length) {
     message.error('所选图片地址无效，无法生成分享链接')
     return
   }
   sharing.value = true
   try {
-    const area = props.folder?.area ? `${props.folder.area}㎡` : ''
-    const layout = props.unit?.title || props.folder?.remark || ''
-    const buildingName = props.building?.name || ''
-    const title = buildingName && area ? `${buildingName}建面${props.folder.area}㎡` : buildingName || props.folder?.name || '户型图库'
-    const heroCaption = [layout, picked[0]?.name].filter(Boolean).join(' · ')
-    const saved = await encyclopediaApi.createShare({
-      title,
-      parts: [],
-      sheets,
-      sheet_groups: sheetGroups,
-      unit_gallery: {
-        building_name: buildingName,
-        folder_name: props.folder?.name || '',
-        area,
-        layout,
-        hero_caption: heroCaption
-      },
-      hide_brand: true
-    })
+    const title = [props.building?.name, props.folder?.name, activeTab.value].filter(Boolean).join('-')
+    const saved = await encyclopediaApi.createShare({ title: title || '户型图库', parts: [], sheets })
     const url = `${window.location.origin}/share/encyclopedia/${saved.share.id}`
     Modal.success({
       title: '分享链接已生成',
@@ -268,8 +243,9 @@ async function submitUpload() {
     for (const slot of picked) {
       const file = await prepareUploadFile(slot.file)
       const data = await userApi.uploadImage(file)
-      const url = data?.image_url || data?.url
-      if (!url) throw new Error('上传失败')
+      const rawUrl = data?.image_url || data?.url
+      if (!rawUrl) throw new Error('上传失败')
+      const url = normalizeUnitGalleryStoredUrl(rawUrl)
       created.push({
         id: `ugi-${Date.now()}-${created.length}`,
         folderId: props.folder.id,
@@ -332,26 +308,16 @@ onBeforeUnmount(() => {
         </div>
         <div class="folder-actions">
           <a-button type="primary" @click="openUpload">上传图片</a-button>
-          <a-button :loading="sharing" @click="shareSelected">
-            分享<span v-if="selectedCount" class="share-count">（{{ selectedCount }}）</span>
-          </a-button>
+          <a-button :loading="sharing" @click="shareSelected">分享</a-button>
         </div>
       </div>
     </div>
 
     <div class="page-body">
-      <p v-if="selectedCount" class="selection-hint">
-        已选 {{ selectedCount }} 张<span v-if="selectedCrossTab">，含多种素材类型</span>；可切换上方 Tab 继续勾选后一并分享
-      </p>
       <div v-if="visibleImages.length" class="photo-grid">
         <article v-for="item in visibleImages" :key="item.id" class="photo-card">
           <div class="photo-frame">
-            <img
-              :src="assetUrl(item.url)"
-              :alt="item.name"
-              class="previewable"
-              @click="openImagePreview(assetUrl(item.url), item.name)"
-            >
+            <img :src="assetUrl(item.url)" :alt="item.name">
             <button
               type="button"
               class="photo-check"
@@ -438,8 +404,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </a-modal>
-
-    <ImageTapPreview v-model:open="previewOpen" :src="previewSrc" :alt="previewAlt" />
   </div>
 </template>
 
@@ -500,20 +464,6 @@ onBeforeUnmount(() => {
   padding: 20px var(--page-padding) 40px;
 }
 
-.selection-hint {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--main-50);
-  color: var(--gray-700);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.share-count {
-  margin-left: 2px;
-}
-
 .photo-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -552,10 +502,6 @@ onBeforeUnmount(() => {
     width: 100%;
     height: 100%;
     object-fit: cover;
-
-    &.previewable {
-      cursor: zoom-in;
-    }
   }
 }
 

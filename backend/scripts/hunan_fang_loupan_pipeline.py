@@ -111,20 +111,13 @@ def step_housedetail(
     cdp_url: str,
     limit: int,
 ) -> dict:
-    from yuxi.services.fang_loupan_list_rules import loupan_skip_ids, prune_housedetail_done
-
     mod = _load_module(_SCRAPE_DETAIL, "scrape_fang_hunan_housedetail")
-    all_rows = load_loupan_list(loupan_path)
-    skip_ids = loupan_skip_ids(all_rows)
-    items = [r for r in all_rows if str(r.get("id") or "") not in skip_ids]
+    items = [r for r in load_loupan_list(loupan_path) if not r.get("deleted")]
     if limit:
         items = items[:limit]
     detail_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = detail_dir / "_pipeline_housedetail_done.json"
     done = mod.load_checkpoint(checkpoint)
-    done, pruned_done = prune_housedetail_done(done, skip_ids)
-    if pruned_done:
-        mod.save_checkpoint(checkpoint, done)
     by_city: dict[str, list[dict]] = {}
     for fp in detail_dir.glob("*.json"):
         if fp.name.startswith("_"):
@@ -158,13 +151,11 @@ def step_housedetail(
             return fetcher.get_html(url)
         return mod.fetch_html(url)
 
-    stats = {"ok": 0, "fail": 0, "skip": 0, "pruned_from_checkpoint": pruned_done}
+    stats = {"ok": 0, "fail": 0, "skip": 0}
     fail_log = detail_dir / "_pipeline_housedetail_fail.jsonl"
     try:
         for item in items:
             lid = str(item["id"])
-            if lid in skip_ids:
-                continue
             if lid in done:
                 stats["skip"] += 1
                 continue
@@ -229,18 +220,20 @@ def _merge_list_row_for_import(detail_row: dict, list_row: dict | None) -> dict:
 
 
 async def step_import_estate(*, loupan_path: Path, detail_dir: Path, dry_run: bool) -> dict:
-    from yuxi.services.fang_loupan_list_rules import loupan_skip_ids
-
     sync = _load_module(_SYNC, "fang_housedetail_sync")
     loupan_rows = load_loupan_list(loupan_path)
     loupan_by_id = {str(r["id"]): r for r in loupan_rows if r.get("id")}
-    skip_ids = loupan_skip_ids(loupan_rows)
+    deleted = {
+        str(r["id"])
+        for r in loupan_rows
+        if r.get("deleted") and r.get("id")
+    }
     rows: list[dict] = []
     for fp in sorted(detail_dir.glob("*.json")):
         if fp.name.startswith("_"):
             continue
         for row in json.loads(fp.read_text(encoding="utf-8")):
-            if str(row.get("id")) in skip_ids:
+            if str(row.get("id")) in deleted:
                 continue
             merged = _merge_list_row_for_import(row, loupan_by_id.get(str(row.get("id") or "")))
             update = sync.estate_update_from_housedetail(merged)
@@ -355,46 +348,6 @@ def step_huxing_download(
     return {"cities": stats_all}
 
 
-def _huxing_title_from_stem(stem: str) -> str:
-    import re
-
-    text = (stem or "").strip()
-    matched = re.match(r"^\d+[_-](.+)$", text)
-    return matched.group(1).strip() if matched else text
-
-
-def _huxing_image_files(img_dir: Path) -> list[tuple[Path, str]]:
-    """Return (path, display_title) ordered by manifest when present."""
-    allowed = {".jpg", ".jpeg", ".png", ".webp"}
-    manifest_path = img_dir / "_manifest.json"
-    if manifest_path.is_file():
-        try:
-            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            payload = {}
-        ordered: list[tuple[Path, str]] = []
-        for item in payload.get("items") or []:
-            file_name = str(item.get("file") or "").strip()
-            if not file_name:
-                continue
-            path = img_dir / file_name
-            if not path.is_file() or path.suffix.lower() not in allowed:
-                continue
-            title = str(item.get("title") or "").strip() or _huxing_title_from_stem(path.stem)
-            ordered.append((path, title))
-        if ordered:
-            return ordered
-    files = sorted(p for p in img_dir.iterdir() if p.suffix.lower() in allowed)
-    return [(path, _huxing_title_from_stem(path.stem)) for path in files]
-
-
-def _guess_image_content_type(path: Path) -> str:
-    import mimetypes
-
-    guessed, _ = mimetypes.guess_type(path.name)
-    return guessed or "image/jpeg"
-
-
 async def step_huxing_apply_db(*, loupan_path: Path, huxing_root: Path, dry_run: bool) -> dict:
     from yuxi.services.estate_building_service import floor_plan_unit
 
@@ -405,11 +358,10 @@ async def step_huxing_apply_db(*, loupan_path: Path, huxing_root: Path, dry_run:
     from yuxi.storage.minio import get_minio_client
 
     storage = get_minio_client()
-    stats = {"buildings": 0, "images": 0, "skipped_no_building": 0, "skipped_no_folder": 0, "skipped_deleted": 0}
+    stats = {"buildings": 0, "images": 0, "skipped": 0}
     try:
         for row in load_loupan_list(loupan_path):
             if row.get("deleted"):
-                stats["skipped_deleted"] += 1
                 continue
             lid = str(row["id"])
             code = f"F{lid}"
@@ -417,27 +369,25 @@ async def step_huxing_apply_db(*, loupan_path: Path, huxing_root: Path, dry_run:
                 "select id, floor_plans from estate_buildings where code = $1", code
             )
             if building is None:
-                stats["skipped_no_building"] += 1
+                stats["skipped"] += 1
                 continue
             city = str(row.get("city") or "未知")
             img_dir = huxing_root / city / lid
             if not img_dir.is_dir():
-                stats["skipped_no_folder"] += 1
+                stats["skipped"] += 1
                 continue
-            file_rows = _huxing_image_files(img_dir)
-            if not file_rows:
+            files = sorted(
+                p for p in img_dir.iterdir() if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}
+            )
+            if not files:
                 continue
             plans: list[dict] = []
-            for index, (path, title) in enumerate(file_rows, start=1):
+            for index, path in enumerate(files, start=1):
                 data = path.read_bytes()
                 object_name = f"estate-huxing/{building['id']}/{index:02d}{path.suffix.lower()}"
                 if not dry_run:
-                    await storage.aupload_file(
-                        "public",
-                        object_name,
-                        data,
-                        content_type=_guess_image_content_type(path),
-                    )
+                    await storage.aupload_file("public", object_name, data, content_type="image/jpeg")
+                title = path.stem
                 plans.append(
                     floor_plan_unit(index=index, title=title, image=f"/public/{object_name}")
                 )

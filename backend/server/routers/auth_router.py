@@ -363,7 +363,8 @@ async def read_users_me(authorization: str | None = Header(None), db: AsyncSessi
         if payload and payload.get("typ") == "mp":
             from yuxi.services.mp_service import authenticate_mp_request, get_me
 
-            return await get_me(await authenticate_mp_request(db, authorization))
+            ctx = await authenticate_mp_request(db, authorization)
+            return await get_me(db, ctx)
 
     current_user = await get_required_user(await get_current_user(authorization, db))
     user_dict = current_user.to_dict()

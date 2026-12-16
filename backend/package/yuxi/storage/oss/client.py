@@ -302,6 +302,18 @@ class OssStorageClient:
     ) -> UploadResult:
         return await asyncio.to_thread(self.upload_file, bucket_name, object_name, data, content_type)
 
+    def make_object_public_read(self, bucket_name: str, object_name: str) -> None:
+        key = self._object_key(bucket_name, object_name)
+        try:
+            self.client.put_object_acl(
+                oss.PutObjectAclRequest(bucket=self.bucket, key=key, acl=oss.ObjectACL.PUBLIC_READ)
+            )
+        except Exception as exc:  # noqa: BLE001 — 桶策略禁止时列表接口仍有预签名
+            logger.warning("OSS put_object_acl public-read failed for %s: %s", key, exc)
+
+    async def amake_object_public_read(self, bucket_name: str, object_name: str) -> None:
+        await asyncio.to_thread(self.make_object_public_read, bucket_name, object_name)
+
     async def acopy_file(
         self, bucket_name: str, source_object_name: str, object_name: str,
         *, source_bucket_name: str | None = None, content_type: str | None = None,

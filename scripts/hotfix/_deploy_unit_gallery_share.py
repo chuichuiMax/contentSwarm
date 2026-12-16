@@ -11,11 +11,7 @@ PASSWORD = os.environ.get("DEPLOY_SSH_PASSWORD") or "Hirun2026@"
 REPO = Path(__file__).resolve().parents[2]
 FILES = [
     "backend/package/yuxi/services/encyclopedia_recognize_service.py",
-    "backend/package/yuxi/storage/postgres/models_content.py",
-    "backend/server/routers/encyclopedia_router.py",
     "web/src/views/admin/BuildingUnitFolderView.vue",
-    "web/src/views/admin/BuildingUnitGalleryView.vue",
-    "web/src/views/EncyclopediaShareView.vue",
 ]
 
 
@@ -37,9 +33,6 @@ def main() -> int:
             sftp.put(str(local), remote)
             if rel.startswith("backend/package/"):
                 container = "/app/package/" + rel[len("backend/package/") :].replace("\\", "/")
-                run(c, f"docker cp '{remote}' api-dev:{container}", timeout=30)
-            elif rel.startswith("backend/server/"):
-                container = "/app/server/" + rel[len("backend/server/") :].replace("\\", "/")
                 run(c, f"docker cp '{remote}' api-dev:{container}", timeout=30)
             print("PUT", rel)
         sftp.close()
