@@ -14,6 +14,14 @@ export const estateBuildingApi = {
     apiGet(
       `/api/estate-buildings/admin-platform/unit-gallery-images?folderId=${encodeURIComponent(folderId)}`
     ),
+  listUnitGalleryLinks: (folderId) =>
+    apiGet(
+      `/api/estate-buildings/admin-platform/unit-gallery-links?folderId=${encodeURIComponent(folderId)}`
+    ),
+  listUnitGalleries: (buildingId, params) =>
+    apiGet(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/unit-galleries${encodeQuery(params)}`
+    ),
   listBuildings: (params) => apiGet(`/api/estate-buildings${encodeQuery(params)}`),
   listBuildingProjects: (buildingId, params) =>
     apiGet(`/api/estate-buildings/${buildingId}/projects${encodeQuery(params)}`),

@@ -10,6 +10,7 @@ const KEYS = {
   buildingSweeps: 'cs-admin-platform-building-sweeps-v1',
   unitGalleries: 'cs-admin-platform-unit-galleries-v1',
   unitGalleryImages: 'cs-admin-platform-unit-gallery-images-v1',
+  unitGalleryLinks: 'cs-admin-platform-unit-gallery-links-v1',
   deletedRowIds: 'cs-admin-platform-deleted-row-ids-v1'
 }
 

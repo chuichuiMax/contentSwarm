@@ -12,7 +12,9 @@ const router = useRouter()
 const loading = ref(false)
 const saving = ref(false)
 const keyword = ref('')
+const cityFilter = ref(undefined)
 const districtFilter = ref(undefined)
+const typeFilter = ref(undefined)
 const linkageFilter = ref('')
 const rows = ref([])
 const listTotal = ref(0)
@@ -24,6 +26,23 @@ const LINKAGE_FILTER_OPTIONS = [
   { label: 'ERP未匹配', value: 'erp_unmatched' }
 ]
 
+const CITY_OPTIONS = [
+  '长沙市',
+  '张家界',
+  '岳阳市',
+  '株洲市',
+  '湘潭市',
+  '衡阳市',
+  '邵阳市',
+  '郴州市',
+  '常德市',
+  '益阳市',
+  '娄底市',
+  '怀化市',
+  '永州市',
+  '湘西'
+]
+
 const DISTRICT_OPTIONS = [
   '芙蓉区',
   '天心区',
@@ -33,7 +52,11 @@ const DISTRICT_OPTIONS = [
   '望城区',
   '长沙县',
   '浏阳市',
-  '宁乡市'
+  '宁乡市',
+  '永定区',
+  '武陵源区',
+  '慈利县',
+  '桑植县'
 ]
 const formOpen = ref(false)
 const householdOpen = ref(false)
@@ -77,7 +100,9 @@ function buildListParams() {
   if (tab) params.link_tab = tab
   const kw = keyword.value.trim()
   if (kw) params.keyword = kw
+  if (cityFilter.value) params.city = cityFilter.value
   if (districtFilter.value) params.district = districtFilter.value
+  if (typeFilter.value) params.type = typeFilter.value
   return params
 }
 
@@ -96,7 +121,7 @@ async function load() {
   }
 }
 
-watch([linkageFilter, districtFilter], () => {
+watch([linkageFilter, cityFilter, districtFilter, typeFilter], () => {
   load()
 })
 
@@ -324,11 +349,25 @@ onMounted(load)
           :options="LINKAGE_FILTER_OPTIONS"
         />
         <a-select
+          v-model:value="cityFilter"
+          allow-clear
+          placeholder="所属区域"
+          class="toolbar-filter"
+          :options="CITY_OPTIONS.map((c) => ({ label: c, value: c }))"
+        />
+        <a-select
           v-model:value="districtFilter"
           allow-clear
-          placeholder="区/县"
+          placeholder="所属区县"
           class="toolbar-filter"
           :options="DISTRICT_OPTIONS.map((d) => ({ label: d, value: d }))"
+        />
+        <a-select
+          v-model:value="typeFilter"
+          allow-clear
+          placeholder="楼盘类型"
+          class="toolbar-filter"
+          :options="BUILDING_TYPES.map((t) => ({ label: t, value: t }))"
         />
         <a-button @click="load"><RefreshCw :size="15" /> 刷新</a-button>
         <span class="hint">共 {{ listTotal }} 条 · 数据已落库</span>

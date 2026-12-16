@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -11,7 +12,7 @@ from yuxi.storage.postgres.models_content import AdminPlatformBundle
 from yuxi.utils.datetime_utils import utc_now_naive
 
 BUNDLE_ROW_ID = "global"
-LIST_DATASETS = ("buildingNews", "buildingSweeps", "unitGalleries", "unitGalleryImages")
+LIST_DATASETS = ("buildingNews", "buildingSweeps", "unitGalleries", "unitGalleryImages", "unitGalleryLinks")
 TOMBSTONE_KEY = "deletedRowIds"
 
 
@@ -125,6 +126,92 @@ async def list_unit_gallery_images_from_bundle(db: AsyncSession, folder_id: str)
     data = await get_admin_platform_bundle(db)
     bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
     rows = bundle.get("unitGalleryImages") if isinstance(bundle.get("unitGalleryImages"), list) else []
+    fid = str(folder_id or "").strip()
+    if not fid:
+        return []
+    return [row for row in rows if isinstance(row, dict) and str(row.get("folderId") or "") == fid]
+
+
+async def list_unit_galleries_from_bundle(
+    db: AsyncSession,
+    building_id: str,
+    *,
+    unit_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """户型图库文件夹列表（PC / 小程序同源 admin_platform_bundles.unitGalleries）。"""
+    data = await get_admin_platform_bundle(db)
+    bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
+    rows = bundle.get("unitGalleries") if isinstance(bundle.get("unitGalleries"), list) else []
+    bid = str(building_id or "").strip()
+    if not bid:
+        return []
+    uid = str(unit_id or "").strip() if unit_id is not None else ""
+    scoped: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("buildingId") or "") != bid:
+            continue
+        if unit_id is not None and str(row.get("unitId") or "") != uid:
+            continue
+        scoped.append(row)
+    scoped.sort(key=lambda item: str(item.get("name") or ""))
+    return scoped
+
+
+def _gallery_link_uploaded_at() -> str:
+    now = utc_now_naive()
+    return now.strftime("%Y%m%d %H:%M:%S")
+
+
+def _normalize_gallery_link_url(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return ""
+    if raw.lower().startswith(("http://", "https://")):
+        return raw
+    return f"https://{raw.lstrip('/')}"
+
+
+async def append_unit_gallery_link_to_bundle(
+    db: AsyncSession,
+    *,
+    folder_id: str,
+    building_id: str,
+    material_type: str,
+    url: str,
+    uploader: str,
+    updated_by: str | None = None,
+) -> dict[str, Any]:
+    fid = str(folder_id or "").strip()
+    bid = str(building_id or "").strip()
+    link_url = _normalize_gallery_link_url(url)
+    if not fid or not bid or not link_url:
+        raise ValueError("folderId、buildingId 与链接不能为空")
+    material = str(material_type or "毛坯图").strip()[:32] or "毛坯图"
+    entry = {
+        "id": f"ugl-{uuid.uuid4().hex}",
+        "folderId": fid,
+        "buildingId": bid,
+        "materialType": material,
+        "url": link_url[:500],
+        "uploadedAt": _gallery_link_uploaded_at(),
+        "uploader": (uploader or "当前用户")[:80],
+    }
+    row = await db.get(AdminPlatformBundle, BUNDLE_ROW_ID)
+    payload = dict(row.payload) if row and isinstance(row.payload, dict) else {}
+    links = [item for item in (payload.get("unitGalleryLinks") or []) if isinstance(item, dict)]
+    links.insert(0, entry)
+    payload["unitGalleryLinks"] = links
+    await put_admin_platform_bundle(db, payload, updated_by=updated_by or "")
+    return {"link": entry}
+
+
+async def list_unit_gallery_links_from_bundle(db: AsyncSession, folder_id: str) -> list[dict[str, Any]]:
+    """户型图库外链，与 PC localStorage / 小程序 bundle 同源。"""
+    data = await get_admin_platform_bundle(db)
+    bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
+    rows = bundle.get("unitGalleryLinks") if isinstance(bundle.get("unitGalleryLinks"), list) else []
     fid = str(folder_id or "").strip()
     if not fid:
         return []

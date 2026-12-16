@@ -18,6 +18,11 @@ function itemKey(partIndex, groupIndex, itemIndex) {
   return `${partIndex}-${groupIndex}-${itemIndex}`
 }
 
+function isImageSheet(url) {
+  const path = String(url || '').split('?')[0].split('#')[0]
+  return path.startsWith('/public/') || /\.(png|jpe?g|webp)$/i.test(path)
+}
+
 function toggleItem(partIndex, groupIndex, itemIndex) {
   const key = itemKey(partIndex, groupIndex, itemIndex)
   openItems.value = openItems.value.includes(key)
@@ -51,10 +56,15 @@ onMounted(async () => {
         <h1>{{ title }}</h1>
       </header>
       <section v-if="sheets.length" class="h5-sheets">
-        <figure v-for="(sheet, index) in sheets" :key="index">
-          <img :src="assetUrl(sheet.url)" :alt="sheet.title || '材料图片'" />
-          <figcaption>{{ sheet.title || '材料图片' }}</figcaption>
-        </figure>
+        <template v-for="(sheet, index) in sheets" :key="index">
+          <figure v-if="isImageSheet(sheet.url)">
+            <img :src="assetUrl(sheet.url)" :alt="sheet.title || '材料图片'" />
+            <figcaption>{{ sheet.title || '材料图片' }}</figcaption>
+          </figure>
+          <p v-else class="h5-link">
+            <a :href="sheet.url" target="_blank" rel="noopener noreferrer">{{ sheet.title || sheet.url }}</a>
+          </p>
+        </template>
       </section>
       <section v-for="(part, partIndex) in parts" :key="partIndex" class="h5-part">
         <h2>{{ part.title }}</h2>
@@ -134,8 +144,22 @@ onMounted(async () => {
     margin: 0;
   }
 
-  figure + figure {
+  figure + figure,
+  .h5-link + figure,
+  figure + .h5-link,
+  .h5-link + .h5-link {
     border-top: 8px solid #f6f7f9;
+  }
+
+  .h5-link {
+    margin: 0;
+    padding: 16px;
+    font-size: 15px;
+
+    a {
+      color: #1677ff;
+      word-break: break-all;
+    }
   }
 
   img {

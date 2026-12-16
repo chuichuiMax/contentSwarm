@@ -8,6 +8,8 @@ from yuxi.services.admin_platform_bundle_service import (
     get_admin_platform_bundle,
     put_admin_platform_bundle,
     list_unit_gallery_images_from_bundle,
+    list_unit_gallery_links_from_bundle,
+    list_unit_galleries_from_bundle,
 )
 from yuxi.services.estate_building_service import (
     EstateBuildingCreate,
@@ -38,6 +40,31 @@ async def list_unit_gallery_images_route(
     await ensure_admin_platform_bundle_table(db)
     images = await list_unit_gallery_images_from_bundle(db, folder_id)
     return {"images": images}
+
+
+@estate_buildings.get("/admin-platform/unit-gallery-links")
+async def list_unit_gallery_links_route(
+    folder_id: str = Query(..., alias="folderId"),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    await ensure_admin_platform_bundle_table(db)
+    links = await list_unit_gallery_links_from_bundle(db, folder_id)
+    return {"links": links}
+
+
+@estate_buildings.get("/{building_id}/unit-galleries")
+async def list_unit_galleries_route(
+    building_id: str,
+    unit_id: str | None = Query(default=None, alias="unitId"),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    await ensure_admin_platform_bundle_table(db)
+    folders = await list_unit_galleries_from_bundle(db, building_id, unit_id=unit_id)
+    return {"folders": folders}
 
 
 @estate_buildings.get("/admin-platform/bundle")

@@ -15,7 +15,7 @@ function savedBundle(bundle) {
   return saved
 }
 
-const LIST_DATASETS = ['buildingNews', 'buildingSweeps', 'unitGalleries', 'unitGalleryImages']
+const LIST_DATASETS = ['buildingNews', 'buildingSweeps', 'unitGalleries', 'unitGalleryImages', 'unitGalleryLinks']
 const PC_MASTER_DATASETS = ['plans']
 
 function rowKey(row) {

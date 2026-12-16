@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Float, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yuxi.services.estate_building_link_tab import apply_link_tab_filter
 from yuxi.storage.postgres.models_content import EstateBuilding
 from yuxi.utils.datetime_utils import utc_now_naive
+
+
+def _price_per_sqm_sort_expr():
+    """从售价文案中提取数字，用于按单价从高到低排序（「价格待定」等排到最后）。"""
+    stripped = func.regexp_replace(EstateBuilding.price_per_sqm, r"[^0-9.]", "", "g")
+    return cast(func.nullif(stripped, ""), Float)
 
 
 class EstateBuildingRepository:
@@ -109,7 +115,8 @@ class EstateBuildingRepository:
             building_type=building_type,
             link_tab=link_tab,
         )
-        query = query.order_by(EstateBuilding.created_at.desc(), EstateBuilding.id.desc())
+        price_sort = _price_per_sqm_sort_expr()
+        query = query.order_by(price_sort.desc().nulls_last(), EstateBuilding.id.desc())
         if offset:
             query = query.offset(max(0, int(offset)))
         if limit is not None:

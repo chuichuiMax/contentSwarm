@@ -894,9 +894,20 @@ def _is_shareable_public_image_url(url: str) -> bool:
         return False
     if path.startswith("/public/encyclopedia/"):
         return True
+    if path.startswith("/public/images/"):
+        return True
     if path.startswith("https://") and "/encyclopedia/" in path:
         return True
     return False
+
+
+def _is_shareable_sheet_url(url: str) -> bool:
+    if _is_shareable_public_image_url(url):
+        return True
+    path = str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
+    if ".." in path:
+        return False
+    return path.lower().startswith(("http://", "https://"))
 
 
 def _clean_sheets(raw_sheets) -> list[dict]:
@@ -908,7 +919,7 @@ def _clean_sheets(raw_sheets) -> list[dict]:
             continue
         title = str(sheet.get("title") or "").strip()[:80] or "材料图片"
         url = str(sheet.get("url") or "").strip().split("?", 1)[0].split("#", 1)[0]
-        if not _is_shareable_public_image_url(url):
+        if not _is_shareable_sheet_url(url):
             continue
         sheets.append({"title": title, "url": url[:300]})
         if len(sheets) >= 50:
@@ -992,12 +1003,15 @@ def _share_sheets_html(sheets) -> str:
     for sheet in sheets or []:
         if not isinstance(sheet, dict):
             continue
-        url = str(sheet.get("url") or "")
-        if not _is_shareable_public_image_url(url):
+        url = str(sheet.get("url") or "").strip()
+        if not _is_shareable_sheet_url(url):
             continue
         title = html.escape(str(sheet.get("title") or "材料图片"))
         src = html.escape(url, quote=True)
-        blocks.append(f'<figure class="sheet"><img src="{src}" alt="{title}"><figcaption>{title}</figcaption></figure>')
+        if _is_shareable_public_image_url(url):
+            blocks.append(f'<figure class="sheet"><img src="{src}" alt="{title}"><figcaption>{title}</figcaption></figure>')
+        else:
+            blocks.append(f'<p class="sheet-link"><a href="{src}" rel="noopener noreferrer" target="_blank">{title}</a></p>')
     return "".join(blocks)
 
 

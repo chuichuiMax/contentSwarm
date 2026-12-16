@@ -26,6 +26,9 @@ from yuxi.services.admin_platform_bundle_service import (
     get_admin_platform_bundle,
     put_admin_platform_bundle,
     list_unit_gallery_images_from_bundle,
+    list_unit_gallery_links_from_bundle,
+    list_unit_galleries_from_bundle,
+    append_unit_gallery_link_to_bundle,
 )
 from yuxi.services.estate_building_service import get_estate_building, list_estate_buildings
 from yuxi.services.estate_project_service import list_estate_building_projects
@@ -708,6 +711,64 @@ async def mp_list_unit_gallery_images(
     await ensure_admin_platform_bundle_table(db)
     images = await list_unit_gallery_images_from_bundle(db, folder_id)
     return {"images": images}
+
+
+@mp.get("/admin-platform/unit-gallery-links")
+async def mp_list_unit_gallery_links(
+    folder_id: str = Query(..., alias="folderId"),
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    del _ctx
+    await ensure_admin_platform_bundle_table(db)
+    links = await list_unit_gallery_links_from_bundle(db, folder_id)
+    return {"links": links}
+
+
+class UnitGalleryLinkBody(BaseModel):
+    folder_id: str = Field(min_length=1, alias="folderId")
+    building_id: str = Field(min_length=1, alias="buildingId")
+    material_type: str = Field(default="毛坯图", max_length=32, alias="materialType")
+    url: str = Field(min_length=1, max_length=500)
+
+    model_config = {"populate_by_name": True}
+
+
+@mp.post("/admin-platform/unit-gallery-links")
+async def mp_create_unit_gallery_link(
+    body: UnitGalleryLinkBody,
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """新增户型图库外链，写入 bundle（与 PC localStorage + 同步同源）。"""
+    await ensure_admin_platform_bundle_table(db)
+    user = getattr(ctx, "user", None)
+    uploader = (getattr(user, "username", None) or getattr(user, "name", None) or "")[:80]
+    try:
+        return await append_unit_gallery_link_to_bundle(
+            db,
+            folder_id=body.folder_id,
+            building_id=body.building_id,
+            material_type=body.material_type,
+            url=body.url,
+            uploader=uploader or "小程序用户",
+            updated_by=str(getattr(user, "uid", "") or ""),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@mp.get("/estate-buildings/{building_id}/unit-galleries")
+async def mp_list_unit_galleries(
+    building_id: str,
+    unit_id: str | None = Query(default=None, alias="unitId"),
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    del _ctx
+    await ensure_admin_platform_bundle_table(db)
+    folders = await list_unit_galleries_from_bundle(db, building_id, unit_id=unit_id)
+    return {"folders": folders}
 
 
 @mp.get("/admin-platform/bundle")

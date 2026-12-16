@@ -20,6 +20,7 @@ const KEYS = {
   buildingSweeps: 'cs-admin-platform-building-sweeps-v1',
   unitGalleries: 'cs-admin-platform-unit-galleries-v1',
   unitGalleryImages: 'cs-admin-platform-unit-gallery-images-v1',
+  unitGalleryLinks: 'cs-admin-platform-unit-gallery-links-v1',
   deletedRowIds: 'cs-admin-platform-deleted-row-ids-v1'
 }
 
@@ -225,6 +226,15 @@ export const adminPlatformStore = {
   },
   unitGalleryImagesForFolder(folderId) {
     return this.loadUnitGalleryImages().filter((row) => String(row.folderId) === String(folderId))
+  },
+  loadUnitGalleryLinks() {
+    return readJson(KEYS.unitGalleryLinks, [])
+  },
+  saveUnitGalleryLinks(rows) {
+    return writeJson(KEYS.unitGalleryLinks, rows)
+  },
+  unitGalleryLinksForFolder(folderId) {
+    return this.loadUnitGalleryLinks().filter((row) => String(row.folderId) === String(folderId))
   },
   sweepsForBuilding(buildingId, estateName) {
     const name = String(estateName || '').trim()

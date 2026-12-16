@@ -63,6 +63,11 @@ def test_prepare_share_outline_keeps_gallery_images():
     assert outline["sheets"] == [{"title": "200x150 (1).jpg", "url": url}]
 
 
+def test_prepare_share_outline_accepts_http_link_sheet():
+    outline = prepare_share_outline("户型链接", [], [{"title": "参考", "url": "https://www.example.com/page"}])
+    assert outline["sheets"][0]["url"] == "https://www.example.com/page"
+
+
 def test_prepare_share_outline_drops_external_sheet_url():
     try:
         prepare_share_outline("材料介绍", [], [{"title": "涂裱工材料", "url": "https://example.com/a.png"}])

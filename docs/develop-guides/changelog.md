@@ -1,5 +1,6 @@
 # 未发布
 
+- 测试机（172.16.103.15）可通过 `scripts/hotfix/_deploy_mp_encyclopedia_estate_test.py` 与生产对齐鸿扬百科 + 楼盘管理后端及 PC 管理页源码热更新部署。
 - 鸿扬百科列表/分享：`encyclopedia_view_url` 在 OSS 对象存在时返回 `/public/{key}`（走站点域名），不再向小程序下发 OSS 预签名 URL。
 - 鸿扬百科 OSS 上传：同步写入 MinIO `public` 桶（与素材库站点 `/public/` 反代一致）；列表加载时对仅存 OSS 的旧图按需回填 MinIO，修复管理端图库裂图。
 - 鸿扬百科图库/PDF 拆页上传：生产 `STORAGE_BACKEND=oss` 时写入阿里云 OSS（key `encyclopedia/...`），返回 `OSS_PUBLIC_BASE_URL` 公网地址，PC 与小程序 `/api/mp/encyclopedia/files` 读同一份 `outline`。
@@ -8,8 +9,10 @@
 - 小程序 `GET /api/mp/estate-buildings/designer-info` 免登录代理鸿扬设计师资料（服务端持 `HI_RUN_DESIGNER_API_KEY`）。
 - 小程序 `GET /api/mp/estate-buildings/{id}/projects?phase=` 与 PC 同源返回设计/在建/竣工项目（ERP `project_informations`）。
 - 户型图库：`GET /api/estate-buildings/admin-platform/unit-gallery-images?folderId=`（PC）、`GET /api/mp/admin-platform/unit-gallery-images`（小程序）从 `admin_platform_bundles` 读图；小程序 `POST /api/mp/estate-buildings/unit-gallery-images/upload` 上传至 MinIO `/public/images/estate-unit-gallery/`。
+- 小程序楼盘「户型」图库文件夹：`GET /api/mp/estate-buildings/{buildingId}/unit-galleries?unitId=` 卡片列表与 PC 同源；`POST /api/mp/admin-platform/unit-gallery-links` 写外链。`ai-acquireCustomers` 已接双列卡片、下拉刷新与文件夹「链接」Tab。
 - 侧栏「楼盘列表 / 鸿扬百科 / 产品整体方案」与「视频生产 / 图片设计 / 工作区」同级展示，去掉「楼盘与资料」折叠分组。
 - 设计师资料弹窗展示官网 `cases` 精选案例：缩略图、楼盘/户型/面积/风格副标题，跳转案例详情页。
+- 楼盘户型图库新增「链接」页：表格展示外链（素材类型、上传人、时间），支持上传链接、删除与分享 H5（外链与图片均可）。
 - 楼盘户型图库（毛坯/效果/平面图）勾选图片后「分享」生成 H5 链接（与鸿扬百科同源），支持 `/public/images/` 上传图。
 - 湖南流水线 `import-estate`：详情字段为空时用名单地址补全后写入楼盘表；仅插入新 code/name。
 - 楼盘管理列表支持「数据来源」下拉（默认全部：已关联 / 房天下未匹配 / ERP未匹配）与区/县筛选；「数据来源」列展示上述三类状态。
@@ -39,6 +42,7 @@
 - 删除扫楼后刷新不再把这条记录加回来。
 - 小程序新增扫楼会写回同一份数据。中铁·岭南府补上哈哈锤，并去掉没有编号的重复铜锤，PC 和小程序都显示这三条。
 - PC 和小程序新增的楼盘动态、方案、扫楼会合并进同一份数据，两端都能看到。铜锤这条扫楼补上了编号，小程序可以显示。
+- PC 楼盘列表搜索支持所属区域（`city`）、所属区县（`district`）、楼盘类型（`type`），与小程序筛选参数一致；PC/小程序列表均按当前售价（`price_per_sqm`）从高到低排序。
 - 小程序楼盘列表 `/api/mp/estate-buildings` 带 `page`、`page_size` 时只返回当前页，`total` 仍是符合条件的全部数量。
 - 小程序楼盘列表接口 `/api/mp/estate-buildings` 与 PC 楼盘列表读同一张表，需小程序登录后访问。
 - 中铁·岭南府楼盘相册「总平面」显示鸟瞰总图。
