@@ -59,7 +59,7 @@ async def test_direct_generation_uses_only_requested_inputs(monkeypatch):
 
     assert result.title == "费用标题🔥"
     assert result.body == "费用正文😭\n\n收藏这篇对照。"
-    assert result.topics == ["装修避坑"]
+    assert result.topics == ["装修避坑", "鸿扬家装"]
     assert load_model_calls == [
         {
             "fully_specified_name": "ark:doubao-seed-2-1-pro-260915",
@@ -118,7 +118,7 @@ async def test_direct_generation_pins_region_company_topic(monkeypatch):
         user_request='{"businessVariables":{"所在区域":"株洲市"}}',
     )
 
-    assert result.topics == ["株洲装修公司推荐", "装修避坑"]
+    assert result.topics == ["株洲装修公司推荐", "装修避坑", "鸿扬家装"]
     assert all(not topic.startswith("#") for topic in result.topics)
 
 
@@ -831,7 +831,7 @@ async def test_plain_text_response_is_used_as_copy(monkeypatch):
 
     assert result.title == "阳台收纳做好了"
     assert "洗衣机" in result.body
-    assert result.topics == ["装修避坑"]
+    assert result.topics == ["装修避坑", "鸿扬家装"]
 
 
 def test_publish_tags_are_removed_from_the_body():
@@ -936,7 +936,7 @@ async def test_model_body_detail_tags_are_dropped_for_kb_topics(monkeypatch):
     )
 
     assert result.body == "我去工地看了水电。😭\n\n收藏这篇对照。"
-    assert result.topics == ["装修避坑"]
+    assert result.topics == ["装修避坑", "鸿扬家装"]
     assert "沙发背景墙木饰面" not in result.topics
     assert "水电改造" not in result.topics
 
@@ -955,7 +955,15 @@ def test_topics_are_filled_from_generic_tags_up_to_ten():
 
 def test_recent_image_topics_skip_pinned_tags():
     topics = generation.avoid_recent_image_topics(
-        ["长沙装修公司推荐", "装修避坑", "无主灯", "#客餐厅线性灯", "无主灯", "电视墙石材"]
+        [
+            "长沙装修公司推荐",
+            "装修避坑",
+            "鸿扬家装",
+            "无主灯",
+            "#客餐厅线性灯",
+            "无主灯",
+            "电视墙石材",
+        ]
     )
     assert topics == ["无主灯", "客餐厅线性灯", "电视墙石材"]
 
@@ -1107,6 +1115,10 @@ def test_craft_image_prompt_avoids_fine_grained_scene_detail():
     assert "看不到电视机，写沙发背景墙" not in prompt
     assert "正文末尾必须有引流收尾" in prompt
     assert "标题要顺口" in prompt
+    assert "爆款库与其它知识库都没有" in prompt
+    assert "禁止捏造" in prompt
+    assert "不要用行业常识补全" in prompt
+    assert "找不到的工艺细节删掉或改成笼统提醒" in prompt
 
 
 def test_awkward_craft_titles_need_rewrite():
@@ -1205,7 +1217,7 @@ def test_case_share_topics_skip_empty_style_and_region():
         '{"contentType":{"typeName":"装修案例分享","contentTypeCode":"CT01"},"businessVariables":{"设计风格":"","所在区域":""}}',
         image_attached=False,
     )
-    assert topics == ["装修", "装修案例"]
+    assert topics == ["装修", "装修案例", "鸿扬家装"]
 
 
 def test_case_share_topics_prefer_form_style_and_format_region():
@@ -1214,7 +1226,7 @@ def test_case_share_topics_prefer_form_style_and_format_region():
         '{"businessVariables":{"所在区域":"长沙市","设计风格":"原木"}}',
         image_attached=True,
     )
-    assert topics == ["原木风", "长沙装修", "装修", "装修案例"]
+    assert topics == ["原木风", "长沙装修", "装修", "装修案例", "鸿扬家装"]
 
 
 def test_case_share_topics_skip_detail_tags_and_fallback_to_form_style():
@@ -1223,7 +1235,7 @@ def test_case_share_topics_skip_detail_tags_and_fallback_to_form_style():
         '{"businessVariables":{"所在区域":"长沙市","设计风格":"原木"}}',
         image_attached=True,
     )
-    assert topics == ["原木风", "长沙装修", "装修", "装修案例"]
+    assert topics == ["原木风", "长沙装修", "装修", "装修案例", "鸿扬家装"]
 
 
 def test_case_share_topics_format_modern_and_city_tags():
@@ -1232,7 +1244,7 @@ def test_case_share_topics_format_modern_and_city_tags():
         '{"businessVariables":{"所在区域":"长沙","设计风格":""}}',
         image_attached=True,
     )
-    assert topics == ["现代风", "长沙装修", "装修", "装修案例"]
+    assert topics == ["现代风", "长沙装修", "装修", "装修案例", "鸿扬家装"]
 
 
 def test_case_share_topics_keep_existing_style_suffix():
@@ -1241,7 +1253,7 @@ def test_case_share_topics_keep_existing_style_suffix():
         '{"businessVariables":{"所在区域":"长沙市","设计风格":"江南印象"}}',
         image_attached=False,
     )
-    assert topics == ["江南印象", "长沙装修", "装修", "装修案例"]
+    assert topics == ["江南印象", "长沙装修", "装修", "装修案例", "鸿扬家装"]
 
 
 def test_case_share_topics_use_selected_style_without_image():
@@ -1250,7 +1262,7 @@ def test_case_share_topics_use_selected_style_without_image():
         '{"businessVariables":{"设计风格":"法式"}}',
         image_attached=False,
     )
-    assert topics == ["法式风", "装修", "装修案例"]
+    assert topics == ["法式风", "装修", "装修案例", "鸿扬家装"]
 
 
 @pytest.mark.unit
@@ -1436,4 +1448,4 @@ async def test_case_share_generation_keeps_only_style_region_and_fixed_tags(monk
     assert "不要逐件描写构件拼法、灯具数量、桌面触感" in prompt
     assert "图片只用来感受空间氛围和整体风格" in prompt
     assert "话题必须包含装修避坑" not in prompt
-    assert result.topics == ["现代风", "长沙装修", "装修", "装修案例"]
+    assert result.topics == ["现代风", "长沙装修", "装修", "装修案例", "鸿扬家装"]
