@@ -1173,4 +1173,3 @@ onMounted(load)
   object-fit: contain;
 }
 </style>
-</style>

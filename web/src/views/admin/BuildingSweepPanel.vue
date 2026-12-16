@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { Download, Plus } from 'lucide-vue-next'
+import { Download, Plus, Upload } from 'lucide-vue-next'
+import { buildSweepEntries, downloadSweepWorkbook, readSweepWorkbook } from '@/utils/buildingSweepImport'
 import {
   SWEEP_COMPETITOR_OPTIONS,
   SWEEP_DECOR_OPTIONS,
@@ -21,6 +22,9 @@ const rows = ref([])
 const filterLayout = ref()
 const filterDecor = ref()
 const formOpen = ref(false)
+const importing = ref(false)
+const exporting = ref(false)
+const fileInputRef = ref(null)
 
 const layoutOptions = SWEEP_LAYOUT_OPTIONS.map((v) => ({ label: v, value: v }))
 const decorOptions = SWEEP_DECOR_OPTIONS.map((v) => ({ label: v, value: v }))
@@ -120,8 +124,61 @@ async function onFormOk() {
   message.success('扫楼记录已添加')
 }
 
-function exportRows() {
-  message.success(`已导出 ${filtered.value.length} 条扫楼记录（演示）`)
+async function exportRows() {
+  if (!filtered.value.length) {
+    message.warning('当前没有可导出的扫楼记录')
+    return
+  }
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const fileName = await downloadSweepWorkbook(filtered.value, {
+      buildingName: props.building?.name
+    })
+    message.success(`已导出 ${filtered.value.length} 条记录：${fileName}`)
+  } catch (err) {
+    console.error('[sweep-export]', err)
+    message.error(err?.message || '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+function openImport() {
+  fileInputRef.value?.click()
+}
+
+async function onImportFile(event) {
+  const input = event.target
+  const file = input?.files?.[0]
+  if (input) input.value = ''
+  if (!file) return
+  if (importing.value) return
+  importing.value = true
+  try {
+    const buffer = await file.arrayBuffer()
+    const parsed = await readSweepWorkbook(buffer)
+    if (!parsed.length) {
+      message.warning('未识别到有效扫楼记录，请使用标准扫楼表模板（.xls/.xlsx）')
+      return
+    }
+    const filler = userStore.username || '当前用户'
+    const global = adminPlatformStore.loadBuildingSweeps()
+    const entries = buildSweepEntries(parsed, {
+      building: props.building,
+      filler,
+      existingRows: [...global, ...rows.value]
+    })
+    const next = [...entries, ...rows.value]
+    rows.value = next
+    persist(next)
+    message.success(`已导入 ${entries.length} 条扫楼记录`)
+  } catch (err) {
+    console.error('[sweep-import]', err)
+    message.error(err?.message || '导入失败，请检查文件格式')
+  } finally {
+    importing.value = false
+  }
 }
 
 function rememberDeleted(dataset, id) {
@@ -179,10 +236,21 @@ onMounted(load)
         <template #icon><Plus :size="16" /></template>
         新增
       </a-button>
-      <a-button @click="exportRows">
+      <a-button :loading="importing" @click="openImport">
+        <template #icon><Upload :size="16" /></template>
+        导入
+      </a-button>
+      <a-button :loading="exporting" @click="exportRows">
         <template #icon><Download :size="16" /></template>
         导出
       </a-button>
+      <input
+        ref="fileInputRef"
+        type="file"
+        accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        class="sr-only"
+        @change="onImportFile"
+      />
     </div>
 
     <a-table
@@ -292,6 +360,17 @@ onMounted(load)
   .toolbar-add {
     margin-left: auto;
   }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
 }
 
 .link-cell {
