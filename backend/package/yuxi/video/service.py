@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import random
 import uuid
-from typing import Any
+from typing import Any, Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, text
@@ -26,8 +27,8 @@ from yuxi.storage.postgres.models_video import (
     VideoTag,
 )
 from yuxi.utils.datetime_utils import utc_now_naive
-from yuxi.video.pricing import quote_video_points
-from yuxi.video.wan_client import build_image_media
+from yuxi.video.pricing import POINT_RATES, quote_video_points, resolve_point_rates
+from yuxi.video.wan_client import build_image_media, without_cover_only_reference
 
 COMPANY_OWNER = "company"
 SOURCE_VIDEO = "视频生产"
@@ -40,9 +41,60 @@ TAG_GROUPS = (
     ("mood", "氛围"),
     ("audio", "音频"),
 )
+VISUAL_TAG_GROUP_CODES = ("camera", "rhythm", "light", "mood")
 OPTION_GROUPS = ("duration", "aspect", "clarity", "count")
 MAX_IMAGES = 10
 AUDIO_BUCKET = "content-covers"
+
+
+def _tag_payload(tag: VideoTag) -> dict[str, Any]:
+    return {
+        "id": tag.id,
+        "group_code": tag.group_code,
+        "name": tag.name,
+        "prompt_text": tag.prompt_text or "",
+    }
+
+
+def complete_visual_tags(
+    enabled_tags: Sequence[VideoTag],
+    selected: list[dict[str, Any]],
+    *,
+    rng: random.Random | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """未选运镜/节奏/光影/氛围时，按组随机补一条，保证可正常生产。"""
+    picker = rng or random
+    by_group: dict[str, list[VideoTag]] = {}
+    for tag in enabled_tags:
+        if tag.group_code == "audio":
+            continue
+        by_group.setdefault(tag.group_code, []).append(tag)
+    present = {str(item.get("group_code") or "") for item in selected}
+    filled: list[dict[str, Any]] = []
+    for code in VISUAL_TAG_GROUP_CODES:
+        if code in present:
+            continue
+        candidates = by_group.get(code) or []
+        if not candidates:
+            continue
+        chosen = _tag_payload(picker.choice(candidates))
+        filled.append(chosen)
+    return [*selected, *filled], filled
+
+
+def append_auto_tag_prompts(prompt: str, auto_tags: list[dict[str, Any]]) -> str:
+    text_prompt = (prompt or "").strip()
+    extras: list[str] = []
+    for item in auto_tags:
+        sentence = str(item.get("prompt_text") or "").strip()
+        if not sentence or sentence in text_prompt:
+            continue
+        extras.append(sentence)
+    if not extras:
+        return text_prompt
+    if not text_prompt:
+        return "\n".join(extras)
+    return f"{text_prompt}\n" + "\n".join(extras)
 
 SEED_TAGS = [
     ("camera", "镜头缓慢推近", "镜头缓慢推近主体，保持画面稳定。"),
@@ -89,6 +141,8 @@ async def ensure_video_defaults(db: AsyncSession) -> None:
     await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_workspace_id VARCHAR(128) NOT NULL DEFAULT ''"))
     await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_api_key TEXT NOT NULL DEFAULT ''"))
     await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_region VARCHAR(32) NOT NULL DEFAULT 'cn-beijing'"))
+    await db.execute(text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS base_url VARCHAR(512) NOT NULL DEFAULT ''"))
+    await db.execute(text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS point_rates JSON NOT NULL DEFAULT '{}'"))
     setting = await db.get(VideoSetting, "default")
     if setting is None:
         db.add(
@@ -115,6 +169,8 @@ async def ensure_video_defaults(db: AsyncSession) -> None:
                 workspace_id="",
                 api_key="",
                 region="cn-beijing",
+                base_url="",
+                point_rates={},
                 enabled=True,
                 sort_order=1,
             )
@@ -285,23 +341,111 @@ def cover_error_message(exc: Exception) -> str:
     return (text or "封面任务启动失败")[:500]
 
 
-def build_qwen_cover_prompt(*, prompt_body: str, title: str, subtitle: str) -> str:
-    body = (prompt_body or "").strip()
+def bind_video_cover_copy(prompt: str, *, title: str, subtitle: str) -> str:
+    """把视频封面提示词里的示例文案和占位符换成用户填写的标题、副标题。"""
+    import re
+
+    body = (prompt or "").replace("\r\n", "\n").replace("\r", "\n")
     title_text = (title or "").strip()
     subtitle_text = (subtitle or "").strip()
-    parts = []
-    if body:
-        parts.append(body)
-    parts.append(
-        "请基于参考底图生成竖版视频封面，准确、完整绘制以下文案，不得改写或遗漏；标题可按换行显示。"
+    title_lines = [line.strip() for line in title_text.splitlines() if line.strip()]
+    first_title_line = title_lines[0] if title_lines else title_text
+    second_title_line = title_lines[1] if len(title_lines) > 1 else ""
+    for token, value in (
+        ("{标题第一行}", first_title_line),
+        ("{标题第二行}", second_title_line),
+        ("{封面标题}", title_text),
+        ("{封面副标题}", subtitle_text),
+        ("{line1}", title_text),
+        ("{line2}", subtitle_text),
+        ("主标题示例", title_text),
+        ("副标题示例", subtitle_text),
+    ):
+        body = body.replace(token, value)
+
+    title_match = re.search(r"第一行主标题大字[:：]\s*(.+)", body)
+    subtitle_match = re.search(r"第二行副标题小字[:：]\s*(.+)", body)
+    samples = []
+    if title_match:
+        samples.append((title_match.group(1).strip(), title_text))
+    if subtitle_match:
+        samples.append((subtitle_match.group(1).strip(), subtitle_text))
+    for sample, value in sorted(samples, key=lambda item: len(item[0]), reverse=True):
+        if len(sample) >= 2 and sample != value:
+            body = body.replace(sample, value)
+    body = re.sub(
+        r"面积统一写为“[^”]+”[，。]?",
+        "面积、数字和单位按封面标题、副标题原文绘制，不得改写。",
+        body,
     )
-    parts.append(f"封面主标题：\n{title_text}")
-    parts.append(f"封面副标题：\n{subtitle_text}")
-    parts.append(
+    return body.strip()
+
+
+def video_cover_text_safe_zone(*, generated_size: str, output_size: str) -> str:
+    """按生图画布到成品尺寸的居中裁切，给出文字必须留在的区域。"""
+
+    def _parse(size: str) -> tuple[int, int]:
+        width, height = size.lower().replace("*", "x").split("x", 1)
+        return int(width), int(height)
+
+    generated_w, generated_h = _parse(generated_size)
+    output_w, output_h = _parse(output_size)
+    scale = max(output_w / generated_w, output_h / generated_h)
+    scaled_w = generated_w * scale
+    scaled_h = generated_h * scale
+    crop_x = max(0.0, (scaled_w - output_w) / (2 * scaled_w))
+    crop_y = max(0.0, (scaled_h - output_h) / (2 * scaled_h))
+    # 裁掉的部分之外，成品四边再留约 8% 的可见边距。
+    final_margin = 0.08
+    inset_x = min(0.22, crop_x + final_margin * (output_w / scaled_w))
+    inset_y = min(0.18, crop_y + final_margin * (output_h / scaled_h))
+    left = max(8, round(inset_x * 100))
+    top = max(8, round(inset_y * 100))
+    crops = []
+    if crop_x >= 0.005:
+        crops.append(f"左右各裁掉约 {round(crop_x * 100)}% 宽度")
+    if crop_y >= 0.005:
+        crops.append(f"上下各裁掉约 {round(crop_y * 100)}% 高度")
+    if crops:
+        canvas = (
+            f"生图画布是 {generated_w}×{generated_h}，保存为 {output_w}×{output_h} 时会居中裁切，"
+            + "，".join(crops)
+            + "。"
+        )
+    else:
+        canvas = f"封面成品尺寸是 {output_w}×{output_h}。"
+    return (
+        "【文字安全区】\n"
+        f"{canvas}\n"
+        f"所有文字、描边和阴影必须完整落在横向 {left}%–{100 - left}%、纵向 {top}%–{100 - top}% 以内。\n"
+        "即使上文要求靠左、靠上、靠右或靠近边缘，也不得进入安全区之外，不得贴边，不得被裁切。"
+    )
+
+
+def lock_video_cover_copy(style_prompt: str, *, title: str, subtitle: str) -> str:
+    """视频封面提示词保留字体和排版，文案改成用户填写的标题和副标题。"""
+    title_text = (title or "").strip()
+    subtitle_text = (subtitle or "").strip()
+    body = bind_video_cover_copy(style_prompt, title=title_text, subtitle=subtitle_text)
+    sections = [body] if body else []
+    sections.append(
+        "封面成品上唯一允许出现的文字如下，必须逐字绘制，不得改写、遗漏、调换或另写其他句子；标题可按换行显示。\n"
+        f"封面主标题：\n{title_text}\n"
+        f"封面副标题：\n{subtitle_text}"
+    )
+    return "\n\n".join(section for section in sections if section).strip()
+
+
+def build_qwen_cover_prompt(*, prompt_body: str, title: str, subtitle: str) -> str:
+    locked = lock_video_cover_copy(prompt_body, title=title, subtitle=subtitle)
+    safe_zone = video_cover_text_safe_zone(generated_size="1080x1920", output_size="1080x1920")
+    return (
+        "请基于参考底图生成竖版视频封面。\n\n"
+        f"{locked}\n\n"
         "不要在画面任何位置新增 Logo、品牌水印、角标或模糊字迹；"
-        "若底图右下角本来没有水印，成品也必须保持干净，不得出现 Qwen、模型名或其他半透明文字。"
-    )
-    return "\n\n".join(parts).strip()
+        "若底图右下角本来没有水印，成品也必须保持干净，不得出现 Qwen、模型名或其他半透明文字。\n\n"
+        f"{safe_zone}"
+    ).strip()
 
 
 async def get_catalog(db: AsyncSession, *, include_disabled: bool = False) -> dict[str, Any]:
@@ -332,6 +476,7 @@ async def get_catalog(db: AsyncSession, *, include_disabled: bool = False) -> di
         **cover_settings_public(setting),
         "image2_configured": image2_ready,
         "cover_backend_ready": cover_ready,
+        "point_rate_presets": {name: dict(rates) for name, rates in POINT_RATES.items()},
         "models": [item.to_dict(include_secret=include_disabled) for item in models],
         "tag_groups": list(grouped_tags.values()),
         "options": grouped_options,
@@ -368,12 +513,24 @@ async def save_model(db: AsyncSession, payload: dict[str, Any], model_id: str | 
     if row is None:
         row = VideoModel(id=model_id or _new_id("vmodel"), provider="wan", region="cn-beijing")
         db.add(row)
+    provider = str(payload.get("provider") or row.provider or "wan").strip() or "wan"
+    if provider not in {"wan", "keenlight"}:
+        raise HTTPException(status_code=400, detail="视频接入方式只支持阿里云万相或 KeenLight 网关")
+    row.provider = provider
     row.name = str(payload.get("name") or row.name or "万相")
     row.model_name = str(payload.get("model_name") or row.model_name or "wan3.0-video")
     row.workspace_id = str(payload.get("workspace_id") if "workspace_id" in payload else row.workspace_id or "")
     if payload.get("api_key"):
         row.api_key = str(payload["api_key"]).strip()
     row.region = str(payload.get("region") or row.region or "cn-beijing")
+    row.base_url = str(payload.get("base_url") if "base_url" in payload else getattr(row, "base_url", "") or "").strip().rstrip("/")
+    if isinstance(payload.get("point_rates"), dict):
+        stored = {}
+        for level in ("480P", "720P", "1080P"):
+            value = payload["point_rates"].get(level)
+            if value not in (None, ""):
+                stored[level] = float(value)
+        row.point_rates = stored or resolve_point_rates(row.model_name, None)
     row.enabled = bool(payload.get("enabled", True))
     row.updated_at = utc_now_naive()
     await db.flush()
@@ -591,12 +748,25 @@ async def quote_request(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     duration = _pick_option(list(options), "duration", payload.get("duration"))
     clarity = _pick_option(list(options), "clarity", payload.get("clarity"))
     _pick_option(list(options), "aspect", payload.get("aspect"))
+    try:
+        seconds = int(str(duration.value))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="时长选项必须是秒数") from exc
+    models = (await db.execute(select(VideoModel).where(VideoModel.enabled.is_(True)))).scalars().all()
+    model_id = str(payload.get("model_id") or "")
+    model = next((item for item in models if item.id == model_id), None) if model_id else (models[0] if models else None)
+    if model is None:
+        raise HTTPException(status_code=400, detail="请选择已启用的视频模型")
+    rates = model.resolved_point_rates
+    rate = rates.get(str(clarity.value))
+    if rate is None:
+        raise HTTPException(status_code=400, detail=f"{clarity.value} 没有每秒积分")
     count = 1
     with_audio = bool(payload.get("with_audio"))
     cover_points = float(getattr(setting, "cover_points", 8) or 0)
     points = quote_video_points(
-        duration_points=duration.points,
-        clarity_points=clarity.points,
+        seconds=seconds,
+        rate_per_second=rate,
         count=count,
         audio_points=setting.audio_points,
         with_audio=with_audio,
@@ -639,15 +809,16 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
     cover_image_id = str(payload.get("cover_image_id") or "").strip() or image_ids[0]
     if cover_image_id not in image_ids:
         raise HTTPException(status_code=400, detail="封面图片必须是已选参考图之一")
-    cover_prompt = await pick_random_video_cover_prompt(db)
 
     model_id = str(payload.get("model_id") or "")
     models = (await db.execute(select(VideoModel).where(VideoModel.enabled.is_(True)))).scalars().all()
     model = next((item for item in models if item.id == model_id), None) if model_id else (models[0] if models else None)
     if model is None:
         raise HTTPException(status_code=400, detail="请选择已启用的视频模型")
-    if not model.api_key.strip() or not model.workspace_id.strip():
-        raise HTTPException(status_code=400, detail="所选模型还没有配置密钥或业务空间，暂时不能生成")
+    if not model.connection_ready:
+        missing = "密钥或网关地址" if (model.provider or "") == "keenlight" else "密钥或业务空间"
+        raise HTTPException(status_code=400, detail=f"所选模型还没有配置{missing}，暂时不能生成")
+    cover_prompt = await pick_random_video_cover_prompt(db)
 
     options = (await db.execute(select(VideoOption))).scalars().all()
     duration = _pick_option(list(options), "duration", payload.get("duration"))
@@ -655,12 +826,14 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
     clarity = _pick_option(list(options), "clarity", payload.get("clarity"))
     tags = (await db.execute(select(VideoTag).where(VideoTag.enabled.is_(True)))).scalars().all()
     tag_map = {tag.id: tag for tag in tags}
-    selected_tags = []
+    selected_tags: list[dict[str, Any]] = []
     for tag_id in payload.get("tag_ids") or []:
         tag = tag_map.get(str(tag_id))
         if tag is None or tag.group_code == "audio":
             raise HTTPException(status_code=400, detail="画面标签不存在或未启用")
-        selected_tags.append({"id": tag.id, "group_code": tag.group_code, "name": tag.name, "prompt_text": tag.prompt_text})
+        selected_tags.append(_tag_payload(tag))
+    selected_tags, auto_tags = complete_visual_tags(tags, selected_tags)
+    prompt = append_auto_tag_prompts(prompt, auto_tags)
 
     audio = None
     if payload.get("with_audio"):
@@ -674,11 +847,17 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
         role = str(requested_roles.get(image_id) or "reference")
         roles.append(role if role in {"reference", "first", "last"} else "reference")
     try:
-        build_image_media([(role, "https://example.invalid/frame") for role in roles])
+        build_image_media(
+            without_cover_only_reference(
+                [(role, "https://example.invalid/frame") for role in roles],
+                cover_index=image_ids.index(cover_image_id),
+            )
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    repo = MaterialLibraryRepository(db)
+    # 与素材库/生图一致：允许选用企业库等对当前用户可见的共享素材
+    repo = MaterialLibraryRepository(db, include_shared=True)
     images = []
     for image_id, role in zip(image_ids, roles, strict=True):
         item = await repo.get_item_for_user(image_id, owner_uid)

@@ -28,9 +28,18 @@ from yuxi.video.service import (
     browser_playback_url,
     build_qwen_cover_prompt,
     charge_job_points,
+    ensure_video_defaults,
     merge_video_job_result,
 )
-from yuxi.video.wan_client import WanError, build_image_media, image_data_url, query_task, submit_reference_video, wan_can_fetch
+from yuxi.video.wan_client import (
+    WanError,
+    build_image_media,
+    image_data_url,
+    query_task,
+    submit_reference_video,
+    wan_can_fetch,
+    without_cover_only_reference,
+)
 
 GLOBAL_LIMIT = 2
 POLL_SECONDS = 15
@@ -51,6 +60,7 @@ def _is_orphan_running(job: VideoJob) -> bool:
 async def process_video_submit(ctx: dict, job_id: str) -> None:
     del ctx
     async with pg_manager.get_async_session_context() as db:
+        await ensure_video_defaults(db)
         job = await db.get(VideoJob, job_id)
         if job is None or job.provider_task_id:
             return
@@ -89,25 +99,36 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
                 "api_key": (model.api_key or "").strip(),
                 "workspace_id": (model.workspace_id or "").strip(),
                 "region": model.region or "cn-beijing",
+                "provider": model.provider or "wan",
+                "base_url": (model.base_url or "").strip(),
                 "model_name": model.model_name,
+                "ready": model.connection_ready,
             }
     if should_wait:
         await _defer("process_video_submit", job_id)
         return
-    if model_payload is None or not model_payload["api_key"] or not model_payload["workspace_id"]:
-        await _fail(job_id, "模型密钥或业务空间未配置")
+    if model_payload is None or not model_payload["ready"]:
+        missing = "网关地址" if (model_payload or {}).get("provider") == "keenlight" else "业务空间"
+        await _fail(job_id, f"模型密钥或{missing}未配置")
         return
     try:
         storage = get_minio_client()
         images = request.get("images") or []
         image_urls = await _reference_image_urls(storage, images)
-        media = build_image_media([
-            (image.get("role") or "reference", url) for image, url in zip(images, image_urls, strict=True)
-        ])
+        cover_id = str((request.get("cover") or {}).get("image_id") or "")
+        cover_index = next((index for index, image in enumerate(images) if image.get("id") == cover_id), None)
+        media = build_image_media(
+            without_cover_only_reference(
+                [(image.get("role") or "reference", url) for image, url in zip(images, image_urls, strict=True)],
+                cover_index=cover_index,
+            )
+        )
         task_id = await submit_reference_video(
             api_key=model_payload["api_key"],
             workspace_id=model_payload["workspace_id"],
             region=model_payload["region"],
+            provider=model_payload["provider"],
+            base_url=model_payload["base_url"],
             model_name=request.get("model_name") or model_payload["model_name"],
             prompt=request.get("prompt") or "",
             media=media,
@@ -155,6 +176,7 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
 async def process_video_poll(ctx: dict, job_id: str) -> None:
     del ctx
     async with pg_manager.get_async_session_context() as db:
+        await ensure_video_defaults(db)
         job = await db.get(VideoJob, job_id)
         if job is None or job.status in {"succeeded", "failed", "cancelled"} or not job.provider_task_id:
             return
@@ -165,6 +187,8 @@ async def process_video_poll(ctx: dict, job_id: str) -> None:
             "api_key": (model.api_key or "").strip(),
             "workspace_id": (model.workspace_id or "").strip(),
             "region": model.region or "cn-beijing",
+            "provider": model.provider or "wan",
+            "base_url": (model.base_url or "").strip(),
         }
     if model_payload is None:
         await _fail(job_id, "视频模型已删除")
@@ -174,6 +198,8 @@ async def process_video_poll(ctx: dict, job_id: str) -> None:
             api_key=model_payload["api_key"],
             workspace_id=model_payload["workspace_id"],
             region=model_payload["region"],
+            provider=model_payload["provider"],
+            base_url=model_payload["base_url"],
             task_id=task_id,
         )
     except WanError as exc:
@@ -344,6 +370,17 @@ def _fit_cover_png(raw: bytes, size: tuple[int, int] = COVER_SIZE) -> tuple[byte
     return buffer.getvalue(), target_w, target_h
 
 
+async def _mark_cover_failed(video_job_id: str, cover_job_id: str, error_message: str) -> None:
+    async with pg_manager.get_async_session_context() as db:
+        await apply_cover_job_result(
+            db,
+            video_job_id=video_job_id,
+            cover_job_id=cover_job_id,
+            status="failed",
+            error_message=error_message[:500],
+        )
+
+
 async def process_video_qwen_cover(ctx: dict, video_job_id: str) -> None:
     """用视频配置中的 Qwen-Image 备用模型生成视频封面。"""
     del ctx
@@ -355,14 +392,17 @@ async def process_video_qwen_cover(ctx: dict, video_job_id: str) -> None:
         cover_job_id = str(cover.get("job_id") or f"vqcover_{uuid.uuid4().hex[:16]}")
         if cover.get("status") == "succeeded":
             return
+        request_cover = dict((job.request_json or {}).get("cover") or {})
+        # 先读配置和底图，再改任务行。视频提交会锁配置表，反过来会和封面互相死锁。
+        setting = await db.get(VideoSetting, "default")
+        asset_id = str(cover.get("source_asset_id") or request_cover.get("asset_id") or "").strip()
+        source = await db.get(ContentCoverAsset, asset_id) if asset_id else None
+        owner_uid = job.owner_uid
         cover["status"] = "running"
         cover["provider"] = "qwen-image"
         cover["error_message"] = None
+        cover["job_id"] = cover_job_id
         await merge_video_job_result(db, video_job_id, {"cover": cover})
-
-        request = dict(job.request_json or {})
-        request_cover = dict(request.get("cover") or {})
-        setting = await db.get(VideoSetting, "default")
         if setting is None or not str(setting.cover_api_key or "").strip():
             await apply_cover_job_result(
                 db,
@@ -372,99 +412,90 @@ async def process_video_qwen_cover(ctx: dict, video_job_id: str) -> None:
                 error_message="视频备用封面模型尚未配置",
             )
             return
-
-        asset_id = str(cover.get("source_asset_id") or request_cover.get("asset_id") or "").strip()
-        if not asset_id:
-            await apply_cover_job_result(
-                db,
-                video_job_id=video_job_id,
-                cover_job_id=cover_job_id,
-                status="failed",
-                error_message="封面底图不可用",
-            )
-            return
-        source = await db.get(ContentCoverAsset, asset_id)
         if source is None:
             await apply_cover_job_result(
                 db,
                 video_job_id=video_job_id,
                 cover_job_id=cover_job_id,
                 status="failed",
-                error_message="封面底图不存在",
+                error_message="封面底图不可用" if not asset_id else "封面底图不存在",
             )
             return
+        prepared = {
+            "api_key": str(setting.cover_api_key or ""),
+            "workspace_id": str(setting.cover_workspace_id or ""),
+            "region": str(setting.cover_region or "cn-beijing"),
+            "model_name": str(setting.cover_model_name or "qwen-image-3.0"),
+            "bucket_name": source.bucket_name,
+            "object_name": source.object_name or "cover.png",
+            "prompt_body": str(request_cover.get("prompt_body") or ""),
+            "title": str(request_cover.get("title") or ""),
+            "subtitle": str(request_cover.get("subtitle") or ""),
+        }
 
-        storage = get_minio_client()
-        try:
-            source_bytes = await storage.adownload_file(source.bucket_name, source.object_name)
-            prompt = build_qwen_cover_prompt(
-                prompt_body=str(request_cover.get("prompt_body") or ""),
-                title=str(request_cover.get("title") or ""),
-                subtitle=str(request_cover.get("subtitle") or ""),
-            )
-            raw = await edit_image(
-                api_key=str(setting.cover_api_key or ""),
-                workspace_id=str(setting.cover_workspace_id or ""),
-                region=str(setting.cover_region or "cn-beijing"),
-                model_name=str(setting.cover_model_name or "qwen-image-3.0"),
-                prompt=prompt,
-                image_bytes=source_bytes,
-                object_name=source.object_name or "cover.png",
-                size=f"{COVER_SIZE[0]}x{COVER_SIZE[1]}",
-            )
-            png_bytes, width, height = await asyncio.to_thread(_fit_cover_png, raw)
-            out_id = f"cca_{uuid.uuid4().hex}"
-            object_name = f"content-covers/{job.owner_uid}/video/{job.id}/{out_id}.png"
-            uploaded = await storage.aupload_file(
-                bucket_name=COVER_BUCKET,
-                object_name=object_name,
-                data=png_bytes,
-                content_type="image/png",
-            )
-            asset = await ContentCoverRepository(db).create_asset(
-                id=out_id,
-                owner_uid=job.owner_uid,
-                tenant_id=None,
-                content_task_id=None,
-                role="output",
-                original_file_name=f"video-cover-{job.id}.png",
-                content_type="image/png",
-                file_size=len(png_bytes),
-                image_width=width,
-                image_height=height,
-                sha256=hashlib.sha256(png_bytes).hexdigest(),
-                bucket_name=uploaded.bucket_name,
-                object_name=uploaded.object_name,
-                metadata_json={
-                    "source": "video_production",
-                    "provider": "qwen-image",
-                    "video_job_id": job.id,
-                    "cover_job_id": cover_job_id,
-                    "model": str(setting.cover_model_name or "qwen-image-3.0"),
-                },
-            )
-            await apply_cover_job_result(
-                db,
-                video_job_id=video_job_id,
-                cover_job_id=cover_job_id,
-                status="succeeded",
-                asset_ids=[asset.id],
-            )
-        except QwenImageError as exc:
-            logger.exception("video qwen cover failed: %s", video_job_id)
-            await apply_cover_job_result(
-                db,
-                video_job_id=video_job_id,
-                cover_job_id=cover_job_id,
-                status="failed",
-                error_message=str(exc)[:500],
-            )
-        except Exception as exc:
-            logger.exception("video qwen cover unexpected failure: %s", video_job_id)
-            await apply_cover_job_result(
-                db,
-                video_job_id=video_job_id,
-                cover_job_id=cover_job_id,
-                status="failed",
-                error_message=f"Qwen-Image 封面生成失败：{exc}"[:500],
-            )
+    storage = get_minio_client()
+    try:
+        source_bytes = await storage.adownload_file(prepared["bucket_name"], prepared["object_name"])
+        prompt = build_qwen_cover_prompt(
+            prompt_body=prepared["prompt_body"],
+            title=prepared["title"],
+            subtitle=prepared["subtitle"],
+        )
+        raw = await edit_image(
+            api_key=prepared["api_key"],
+            workspace_id=prepared["workspace_id"],
+            region=prepared["region"],
+            model_name=prepared["model_name"],
+            prompt=prompt,
+            image_bytes=source_bytes,
+            object_name=prepared["object_name"],
+            size=f"{COVER_SIZE[0]}x{COVER_SIZE[1]}",
+        )
+        png_bytes, width, height = await asyncio.to_thread(_fit_cover_png, raw)
+        out_id = f"cca_{uuid.uuid4().hex}"
+        object_name = f"content-covers/{owner_uid}/video/{video_job_id}/{out_id}.png"
+        uploaded = await storage.aupload_file(
+            bucket_name=COVER_BUCKET,
+            object_name=object_name,
+            data=png_bytes,
+            content_type="image/png",
+        )
+    except QwenImageError as exc:
+        logger.exception("video qwen cover failed: %s", video_job_id)
+        await _mark_cover_failed(video_job_id, cover_job_id, str(exc))
+        return
+    except Exception as exc:
+        logger.exception("video qwen cover unexpected failure: %s", video_job_id)
+        await _mark_cover_failed(video_job_id, cover_job_id, f"Qwen-Image 封面生成失败：{exc}")
+        return
+
+    async with pg_manager.get_async_session_context() as db:
+        asset = await ContentCoverRepository(db).create_asset(
+            id=out_id,
+            owner_uid=owner_uid,
+            tenant_id=None,
+            content_task_id=None,
+            role="output",
+            original_file_name=f"video-cover-{video_job_id}.png",
+            content_type="image/png",
+            file_size=len(png_bytes),
+            image_width=width,
+            image_height=height,
+            sha256=hashlib.sha256(png_bytes).hexdigest(),
+            bucket_name=uploaded.bucket_name,
+            object_name=uploaded.object_name,
+            metadata_json={
+                "source": "video_production",
+                "provider": "qwen-image",
+                "video_job_id": video_job_id,
+                "cover_job_id": cover_job_id,
+                "model": prepared["model_name"],
+            },
+        )
+        await apply_cover_job_result(
+            db,
+            video_job_id=video_job_id,
+            cover_job_id=cover_job_id,
+            status="succeeded",
+            asset_ids=[asset.id],
+        )

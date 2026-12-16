@@ -20,6 +20,16 @@ def _endpoint(workspace_id: str, region: str, path: str) -> str:
     return f"https://{host}{path}"
 
 
+def video_endpoint(*, provider: str, workspace_id: str, region: str, base_url: str, path: str) -> str:
+    """阿里云万相走业务空间域名；KeenLight 走配置的网关地址。"""
+    if (provider or "wan") == "keenlight":
+        base = (base_url or "").strip().rstrip("/")
+        if not base:
+            raise WanError("KeenLight 网关地址未配置")
+        return f"{base}{path}"
+    return _endpoint(workspace_id, region, path)
+
+
 def wan_can_fetch(url: str) -> bool:
     """万相服务器只能下载公网地址。容器内的 minio、本机和内网 IP 都不行。"""
     parsed = urlparse(url)
@@ -49,6 +59,18 @@ def image_data_url(data: bytes, object_name: str) -> str:
         mime = "image/webp"
     encoded = base64.b64encode(data).decode("ascii")
     return f"data:{mime};base64,{encoded}"
+
+
+def without_cover_only_reference(
+    items: list[tuple[str, str]], *, cover_index: int | None = None
+) -> list[tuple[str, str]]:
+    """首尾帧模式下，只做封面的图不发给万相。封面同时是首帧或尾帧时仍要发送。"""
+    if cover_index is None or not 0 <= cover_index < len(items):
+        return items
+    framed = any(role in {"first", "last"} for role, _url in items)
+    if framed and items[cover_index][0] == "reference":
+        return [item for index, item in enumerate(items) if index != cover_index]
+    return items
 
 
 def build_image_media(items: list[tuple[str, str]]) -> list[dict]:
@@ -96,8 +118,16 @@ async def submit_reference_video(
     duration: int,
     ratio: str,
     resolution: str,
+    provider: str = "wan",
+    base_url: str = "",
 ) -> str:
-    url = _endpoint(workspace_id, region, "/api/v1/services/aigc/video-generation/video-synthesis")
+    url = video_endpoint(
+        provider=provider,
+        workspace_id=workspace_id,
+        region=region,
+        base_url=base_url,
+        path="/api/v1/services/aigc/video-generation/video-synthesis",
+    )
     payload = build_reference_payload(
         model_name=model_name,
         prompt=prompt,
@@ -126,8 +156,22 @@ async def submit_reference_video(
     return str(task_id)
 
 
-async def query_task(*, api_key: str, workspace_id: str, region: str, task_id: str) -> dict:
-    url = _endpoint(workspace_id, region, f"/api/v1/tasks/{task_id}")
+async def query_task(
+    *,
+    api_key: str,
+    workspace_id: str,
+    region: str,
+    task_id: str,
+    provider: str = "wan",
+    base_url: str = "",
+) -> dict:
+    url = video_endpoint(
+        provider=provider,
+        workspace_id=workspace_id,
+        region=region,
+        base_url=base_url,
+        path=f"/api/v1/tasks/{task_id}",
+    )
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.get(url, headers={"Authorization": f"Bearer {api_key}"})
     data = response.json() if response.content else {}

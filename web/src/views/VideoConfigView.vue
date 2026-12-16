@@ -18,17 +18,45 @@
       <a-tab-pane key="model" tab="模型">
         <div v-for="item in models" :key="item.id" class="model-form">
           <label>
+            <span>接入方式</span>
+            <a-select v-model:value="item.provider" class="full" @change="onProviderChange(item)">
+              <a-select-option value="wan">阿里云万相</a-select-option>
+              <a-select-option value="keenlight">KeenLight 网关</a-select-option>
+            </a-select>
+          </label>
+          <p class="hint">
+            {{ item.provider === 'keenlight' ? '走网关地址，模型名填 wan3.0-video 或 wan3.0-video-prime。不使用业务空间。' : '走阿里云业务空间域名。现有北京万相保持这一套。' }}
+          </p>
+          <label>
             <span>显示名称</span>
             <a-input v-model:value="item.name" placeholder="显示名称" />
           </label>
           <label>
             <span>模型名</span>
-            <a-input v-model:value="item.model_name" placeholder="wan3.0-video" />
+            <a-input v-model:value="item.model_name" placeholder="wan3.0-video" @change="onModelNameChange(item)" />
           </label>
-          <label>
-            <span>业务空间 ID</span>
-            <a-input v-model:value="item.workspace_id" placeholder="业务空间 ID" />
+          <div class="rate-block">
+            <span>每秒积分</span>
+            <div v-for="level in rateLevels" :key="level" class="rate-row">
+              <span>{{ level }}</span>
+              <a-input-number v-model:value="item.point_rates[level]" :min="0" :step="0.001" />
+            </div>
+            <p class="hint">按秒计费。模型名是 wan3.0-video 或 wan3.0-video-prime 时，会带出平台对应售价。音乐和封面仍另加。</p>
+          </div>
+          <label v-if="item.provider === 'keenlight'">
+            <span>网关地址</span>
+            <a-input v-model:value="item.base_url" placeholder="http://8.136.134.29:18080/wan" />
           </label>
+          <template v-else>
+            <label>
+              <span>业务空间 ID</span>
+              <a-input v-model:value="item.workspace_id" placeholder="业务空间 ID" />
+            </label>
+            <label>
+              <span>区域</span>
+              <a-input v-model:value="item.region" placeholder="cn-beijing" />
+            </label>
+          </template>
           <label>
             <span>API Key</span>
             <a-input-password v-model:value="item.api_key" placeholder="留空则不修改密钥" />
@@ -38,6 +66,7 @@
             <a-button type="primary" @click="saveModel(item)">保存</a-button>
           </div>
         </div>
+        <a-button @click="addModel">新增模型</a-button>
 
         <div class="cover-model-form">
           <h3>备用封面模型</h3>
@@ -83,6 +112,7 @@
       </a-tab-pane>
 
       <a-tab-pane v-for="group in optionGroups" :key="group.code" :tab="group.name">
+        <p v-if="group.code === 'duration'" class="pane-hint">时长这里的积分不再计入价格。视频价格按模型的每秒积分乘以秒数。</p>
         <div v-for="item in optionsOf(group.code)" :key="item.id" class="block">
           <a-input v-model:value="item.value" placeholder="值" />
           <a-input v-model:value="item.label" placeholder="显示名" />
@@ -170,6 +200,7 @@ const optionGroups = [
   { code: 'aspect', name: '画幅' },
   { code: 'clarity', name: '清晰度' }
 ]
+const rateLevels = ['480P', '720P', '1080P']
 const models = computed(() => catalog.value.models || [])
 const audios = computed(() => catalog.value.audios || [])
 const audioTagOptions = computed(() =>
@@ -203,6 +234,9 @@ function stopPreview() {
 async function load() {
   stopPreview()
   catalog.value = await videoApi.config()
+  for (const item of catalog.value.models || []) {
+    item.point_rates = { '480P': 3.024, '720P': 6.552, '1080P': 14.112, ...(item.point_rates || {}) }
+  }
   settings.default_prompt = catalog.value.default_prompt || ''
   settings.audio_points = catalog.value.audio_points || 0
   settings.cover_points = catalog.value.cover_points ?? 8
@@ -234,6 +268,31 @@ async function saveCoverModel() {
   settings.cover_api_key = ''
   message.success('备用封面模型已保存')
 }
+function onModelNameChange(item) {
+  const preset = catalog.value.point_rate_presets?.[item.model_name]
+  if (!preset) return
+  item.point_rates = { ...preset }
+}
+function onProviderChange(item) {
+  if (item.provider === 'keenlight' && !String(item.base_url || '').trim()) {
+    item.base_url = 'http://8.136.134.29:18080/wan'
+  }
+}
+function addModel() {
+  catalog.value.models = catalog.value.models || []
+  catalog.value.models.push({
+    id: `new-${Date.now()}`,
+    name: '国际万相',
+    provider: 'keenlight',
+    model_name: 'wan3.0-video',
+    workspace_id: '',
+    region: 'cn-beijing',
+    base_url: 'http://8.136.134.29:18080/wan',
+    point_rates: { ...(catalog.value.point_rate_presets?.['wan3.0-video'] || { '480P': 3.024, '720P': 6.552, '1080P': 14.112 }) },
+    api_key: '',
+    enabled: true
+  })
+}
 function reuseVideoModelCredentials() {
   const item = models.value.find((row) => row.enabled) || models.value[0]
   if (!item) {
@@ -246,7 +305,21 @@ function reuseVideoModelCredentials() {
   else message.info('已填入业务空间；API Key 需重新输入（列表不回显密钥）')
 }
 async function saveModel(item) {
-  await videoApi.saveModel(item, item.id)
+  const creating = String(item.id).startsWith('new-')
+  await videoApi.saveModel(
+    {
+      name: item.name,
+      provider: item.provider || 'wan',
+      model_name: item.model_name,
+      workspace_id: item.workspace_id || '',
+      region: item.region || 'cn-beijing',
+      base_url: item.base_url || '',
+      point_rates: item.point_rates || {},
+      api_key: item.api_key || '',
+      enabled: item.enabled !== false
+    },
+    creating ? null : item.id
+  )
   message.success('模型已保存')
   await load()
 }
@@ -393,6 +466,41 @@ h2 {
   flex-direction: column;
   gap: 12px;
   max-width: 420px;
+}
+.model-form {
+  margin-bottom: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--gray-200);
+}
+.model-form .hint {
+  margin: 0;
+  color: var(--gray-600);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.model-form :deep(.ant-select) {
+  width: 100%;
+}
+.rate-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--gray-700);
+  font-size: 13px;
+}
+.rate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rate-row span {
+  width: 52px;
+}
+.pane-hint {
+  margin: 0 0 12px;
+  color: var(--gray-600);
+  font-size: 13px;
+  line-height: 1.5;
 }
 .cover-model-form {
   margin-top: 24px;
