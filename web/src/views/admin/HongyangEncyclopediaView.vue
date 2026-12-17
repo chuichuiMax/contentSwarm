@@ -62,10 +62,16 @@ const galleryChoices = computed(() =>
 const selectedImageBytes = computed(() => selectedImages.value.reduce((sum, file) => sum + file.size, 0))
 const openedFile = computed(() => wikiFiles.value.find((row) => row.id === openedFileId.value) || null)
 
+function normalizeEncyclopediaFile(file) {
+  if (!file || typeof file !== 'object') return file
+  const type = file.type || file.file_type || 'word'
+  return { ...file, type }
+}
+
 async function loadFiles() {
   try {
     const data = await encyclopediaApi.listFiles()
-    wikiFiles.value = Array.isArray(data?.files) ? data.files : []
+    wikiFiles.value = (Array.isArray(data?.files) ? data.files : []).map(normalizeEncyclopediaFile)
   } catch (err) {
     message.error(err?.message || '加载百科文件失败')
     wikiFiles.value = []
@@ -73,7 +79,7 @@ async function loadFiles() {
 }
 
 function fileTypeLabel(type) {
-  return FILE_TYPE_OPTIONS.find((o) => o.value === type)?.label || type
+  return FILE_TYPE_OPTIONS.find((o) => o.value === type)?.label || type || '文件'
 }
 
 function galleryImageList(file) {
@@ -104,9 +110,10 @@ function galleryCardMeta(file) {
 }
 
 function replaceFile(file) {
-  const index = wikiFiles.value.findIndex((item) => item.id === file.id)
-  if (index >= 0) wikiFiles.value.splice(index, 1, file)
-  else wikiFiles.value.unshift(file)
+  const normalized = normalizeEncyclopediaFile(file)
+  const index = wikiFiles.value.findIndex((item) => item.id === normalized.id)
+  if (index >= 0) wikiFiles.value.splice(index, 1, normalized)
+  else wikiFiles.value.unshift(normalized)
 }
 
 function openCreateGallery() {
