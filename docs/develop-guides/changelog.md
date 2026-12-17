@@ -1,5 +1,6 @@
 # 未发布
 
+- 鸿扬百科去掉「资料文件 / 百科首页 / 词条库 / AI 问答 / 我的收藏」页签及对应演示版块；页头仅保留「新建图库」，图标与文字对齐；列表改为素材库同款图库卡片样式。
 - 测试环境 HTTPS 域名 `testai.hi-run.net`：证书与 Nginx 在 **103.15**（`scripts/hotfix/_setup_testai_hi_run_net.py`）；公网 DNS 指 **124.232.148.28**，`:8080` 已通，`:443` 需在 `.28` 入口转发至 103.15（说明 `docs/develop-guides/testai-hi-run-net-ingress.md`）。
 - 鸿扬百科图库内图片支持删除（卡片「删除」、左上角图标、勾选后「删除所选」；同步移除 OSS/MinIO 对象）；户型图库文件夹内图片/视频支持删除（写入 bundle tombstone，与小程序同步）。
 - 户型图库上传：`STORAGE_BACKEND=oss` 时双写阿里云 OSS（公开读）并镜像 MinIO `public` 桶，接口统一返回 `/public/images|videos/estate-unit-gallery/...`；修复 PC 上传曾把完整 URL 错误写入 bundle 导致裂图的问题。
