@@ -33,9 +33,22 @@ const uploadingImages = ref(false)
 const uploadDragging = ref(false)
 const imageInputRef = ref(null)
 const previewImage = ref(null)
+const previewScale = ref(1)
+const previewOffset = ref({ x: 0, y: 0 })
+const previewDragging = ref(false)
+const previewDragOrigin = ref(null)
 const selectedImageUrls = ref([])
 const sharingImages = ref(false)
 const openedFileId = ref(null)
+const PREVIEW_SCALE_MIN = 0.5
+const PREVIEW_SCALE_MAX = 4
+const PREVIEW_SCALE_STEP = 0.12
+
+const previewTransformStyle = computed(() => ({
+  transform: `translate(${previewOffset.value.x}px, ${previewOffset.value.y}px) scale(${previewScale.value})`,
+  transition: previewDragging.value ? 'none' : 'transform 0.08s linear',
+  cursor: previewDragging.value ? 'grabbing' : 'grab'
+}))
 
 const filteredFiles = computed(() => {
   const q = fileKeyword.value.trim().toLowerCase()
@@ -291,7 +304,7 @@ async function deleteGalleryImageRecord(image) {
   if (saved?.file) replaceFile(saved.file)
   else await loadFiles()
   selectedImageUrls.value = selectedImageUrls.value.filter((url) => url !== image.url)
-  if (previewImage.value?.url === image.url) previewImage.value = null
+  if (previewImage.value?.url === image.url) closePreview()
 }
 
 function removeGalleryImage(image) {
@@ -361,6 +374,58 @@ function openFile(row) {
 watch(openedFileId, () => {
   selectedImageUrls.value = []
 })
+
+function resetPreviewView() {
+  previewScale.value = 1
+  previewOffset.value = { x: 0, y: 0 }
+  previewDragging.value = false
+  previewDragOrigin.value = null
+}
+
+watch(previewImage, () => {
+  resetPreviewView()
+})
+
+function closePreview() {
+  previewImage.value = null
+  resetPreviewView()
+}
+
+function onPreviewWheel(event) {
+  event.preventDefault()
+  const delta = event.deltaY > 0 ? -PREVIEW_SCALE_STEP : PREVIEW_SCALE_STEP
+  previewScale.value = Math.min(
+    PREVIEW_SCALE_MAX,
+    Math.max(PREVIEW_SCALE_MIN, Number((previewScale.value + delta).toFixed(2)))
+  )
+}
+
+function onPreviewPointerDown(event) {
+  if (event.button !== 0) return
+  previewDragging.value = true
+  previewDragOrigin.value = {
+    x: event.clientX,
+    y: event.clientY,
+    ox: previewOffset.value.x,
+    oy: previewOffset.value.y
+  }
+  event.currentTarget.setPointerCapture?.(event.pointerId)
+}
+
+function onPreviewPointerMove(event) {
+  if (!previewDragging.value || !previewDragOrigin.value) return
+  previewOffset.value = {
+    x: previewDragOrigin.value.ox + (event.clientX - previewDragOrigin.value.x),
+    y: previewDragOrigin.value.oy + (event.clientY - previewDragOrigin.value.y)
+  }
+}
+
+function onPreviewPointerUp(event) {
+  if (!previewDragging.value) return
+  previewDragging.value = false
+  previewDragOrigin.value = null
+  event.currentTarget.releasePointerCapture?.(event.pointerId)
+}
 
 function removeFile(row) {
   Modal.confirm({
@@ -566,8 +631,34 @@ onMounted(loadFiles)
       </label>
     </div>
   </a-modal>
-  <a-modal :open="Boolean(previewImage)" :title="previewImage?.name" :footer="null" width="min(900px, 92vw)" @cancel="previewImage = null">
-    <img v-if="previewImage" class="large-preview" :src="assetUrl(previewImage.url)" :alt="previewImage.name">
+  <a-modal
+    :open="Boolean(previewImage)"
+    :title="previewImage?.name"
+    :footer="null"
+    width="min(960px, 94vw)"
+    destroy-on-close
+    @cancel="closePreview"
+  >
+    <div class="preview-stage" @wheel.prevent="onPreviewWheel">
+      <div
+        class="preview-viewport"
+        :class="{ dragging: previewDragging }"
+        @pointerdown="onPreviewPointerDown"
+        @pointermove="onPreviewPointerMove"
+        @pointerup="onPreviewPointerUp"
+        @pointercancel="onPreviewPointerUp"
+      >
+        <img
+          v-if="previewImage"
+          class="large-preview"
+          :src="assetUrl(previewImage.url)"
+          :alt="previewImage.name"
+          draggable="false"
+          :style="previewTransformStyle"
+        >
+      </div>
+      <p class="preview-hint">滚轮缩放 · 拖动平移 · 当前 {{ Math.round(previewScale * 100) }}%</p>
+    </div>
   </a-modal>
   </div>
 </template>
@@ -988,12 +1079,44 @@ onMounted(loadFiles)
   }
 }
 
+.preview-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  user-select: none;
+}
+
+.preview-viewport {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: min(68vh, 720px);
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--gray-25);
+  touch-action: none;
+  cursor: grab;
+
+  &.dragging {
+    cursor: grabbing;
+  }
+}
+
 .large-preview {
   display: block;
   max-width: 100%;
-  max-height: 72vh;
-  margin: 0 auto;
+  max-height: min(68vh, 720px);
   object-fit: contain;
+  transform-origin: center center;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.preview-hint {
+  margin: 0;
+  color: var(--gray-500);
+  font-size: 12px;
 }
 
 @media (max-width: 720px) {
