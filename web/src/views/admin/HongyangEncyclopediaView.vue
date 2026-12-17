@@ -1,10 +1,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { Check, FileText, FolderPlus, Images, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-vue-next'
+import { Check, FileText, Folder, FolderPlus, Search, Trash2, Upload, X } from 'lucide-vue-next'
 import PageHeader from '@/components/shared/PageHeader.vue'
-import { WIKI_CATEGORIES, WIKI_HOT_QUESTIONS } from '@/data/adminPlatformSeed'
-import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { encyclopediaApi } from '@/apis/encyclopedia_api'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { assetUrl } from '@/utils/assetUrl'
@@ -22,16 +20,6 @@ const IMAGE_NAME = /\.(png|jpe?g|webp)$/i
 const MAX_IMAGE_BYTES = 100 * 1024 * 1024
 const MAX_GALLERY_IMAGES = 50
 
-const tabs = ['资料文件', '百科首页', '词条库', 'AI 问答', '我的收藏']
-const activeTab = ref('资料文件')
-const keyword = ref('')
-const category = ref()
-const stateFilter = ref()
-const wiki = ref([])
-const favorites = ref(new Set())
-const question = ref('')
-const answer = ref('')
-const detailId = ref(null)
 const fileKeyword = ref('')
 const wikiFiles = ref([])
 const galleryOpen = ref(false)
@@ -45,15 +33,35 @@ const uploadingImages = ref(false)
 const uploadDragging = ref(false)
 const imageInputRef = ref(null)
 const previewImage = ref(null)
+const previewScale = ref(1)
+const previewOffset = ref({ x: 0, y: 0 })
+const previewDragging = ref(false)
+const previewDragOrigin = ref(null)
 const selectedImageUrls = ref([])
 const sharingImages = ref(false)
 const openedFileId = ref(null)
+const PREVIEW_SCALE_MIN = 0.5
+const PREVIEW_SCALE_MAX = 4
+const PREVIEW_SCALE_STEP = 0.12
+
+const previewTransformStyle = computed(() => ({
+  transform: `translate(${previewOffset.value.x}px, ${previewOffset.value.y}px) scale(${previewScale.value})`,
+  transition: previewDragging.value ? 'none' : 'transform 0.08s linear',
+  cursor: previewDragging.value ? 'grabbing' : 'grab'
+}))
 
 const filteredFiles = computed(() => {
   const q = fileKeyword.value.trim().toLowerCase()
   if (!q) return wikiFiles.value
   return wikiFiles.value.filter((f) => f.name.toLowerCase().includes(q))
 })
+
+const galleryCards = computed(() =>
+  filteredFiles.value.map((file) => ({
+    file,
+    ...galleryCardMeta(file)
+  }))
+)
 
 const galleryImages = computed(() => galleryImageList(openedFile.value))
 const galleryChoices = computed(() =>
@@ -65,49 +73,26 @@ const galleryChoices = computed(() =>
     }))
 )
 const selectedImageBytes = computed(() => selectedImages.value.reduce((sum, file) => sum + file.size, 0))
-
-const filtered = computed(() => {
-  let list = [...wiki.value]
-  if (category.value) list = list.filter((row) => row.category === category.value)
-  if (stateFilter.value) list = list.filter((row) => row.state === stateFilter.value)
-  const q = keyword.value.trim().toLowerCase()
-  if (q) {
-    list = list.filter((row) =>
-      [row.title, row.summary, row.tags.join(' '), row.author].join(' ').toLowerCase().includes(q)
-    )
-  }
-  if (activeTab.value === '我的收藏') {
-    list = list.filter((row) => favorites.value.has(row.id))
-  }
-  return list
-})
-
-const detail = computed(() => wiki.value.find((row) => row.id === detailId.value) || null)
 const openedFile = computed(() => wikiFiles.value.find((row) => row.id === openedFileId.value) || null)
-const hotList = computed(() => [...wiki.value].sort((a, b) => b.views - a.views).slice(0, 5))
+
+function normalizeEncyclopediaFile(file) {
+  if (!file || typeof file !== 'object') return file
+  const type = file.type || file.file_type || 'word'
+  return { ...file, type }
+}
 
 async function loadFiles() {
   try {
     const data = await encyclopediaApi.listFiles()
-    wikiFiles.value = Array.isArray(data?.files) ? data.files : []
+    wikiFiles.value = (Array.isArray(data?.files) ? data.files : []).map(normalizeEncyclopediaFile)
   } catch (err) {
     message.error(err?.message || '加载百科文件失败')
     wikiFiles.value = []
   }
 }
 
-function load() {
-  wiki.value = adminPlatformStore.loadWiki()
-  favorites.value = adminPlatformStore.loadWikiFavorites()
-  loadFiles()
-}
-
 function fileTypeLabel(type) {
-  return FILE_TYPE_OPTIONS.find((o) => o.value === type)?.label || type
-}
-
-function fileTypeClass(type) {
-  return `file-icon--${type}`
+  return FILE_TYPE_OPTIONS.find((o) => o.value === type)?.label || type || '文件'
 }
 
 function galleryImageList(file) {
@@ -115,10 +100,33 @@ function galleryImageList(file) {
   return Array.isArray(images) ? images : []
 }
 
+function galleryCoverUrl(file) {
+  const images = galleryImageList(file)
+  const first = images.find((image) => image?.url)
+  return first?.url ? assetUrl(first.url) : ''
+}
+
+function galleryCardMeta(file) {
+  if (file.type === 'gallery') {
+    const count = galleryImageList(file).length
+    return {
+      cover: galleryCoverUrl(file),
+      badge: `${count} 张`,
+      description: file.outline?.description || '暂未填写图库说明'
+    }
+  }
+  return {
+    cover: '',
+    badge: file.outline ? '已识别' : fileTypeLabel(file.type),
+    description: `${fileTypeLabel(file.type)} · ${file.uploader || '未知上传者'}`
+  }
+}
+
 function replaceFile(file) {
-  const index = wikiFiles.value.findIndex((item) => item.id === file.id)
-  if (index >= 0) wikiFiles.value.splice(index, 1, file)
-  else wikiFiles.value.unshift(file)
+  const normalized = normalizeEncyclopediaFile(file)
+  const index = wikiFiles.value.findIndex((item) => item.id === normalized.id)
+  if (index >= 0) wikiFiles.value.splice(index, 1, normalized)
+  else wikiFiles.value.unshift(normalized)
 }
 
 function openCreateGallery() {
@@ -296,7 +304,7 @@ async function deleteGalleryImageRecord(image) {
   if (saved?.file) replaceFile(saved.file)
   else await loadFiles()
   selectedImageUrls.value = selectedImageUrls.value.filter((url) => url !== image.url)
-  if (previewImage.value?.url === image.url) previewImage.value = null
+  if (previewImage.value?.url === image.url) closePreview()
 }
 
 function removeGalleryImage(image) {
@@ -367,6 +375,58 @@ watch(openedFileId, () => {
   selectedImageUrls.value = []
 })
 
+function resetPreviewView() {
+  previewScale.value = 1
+  previewOffset.value = { x: 0, y: 0 }
+  previewDragging.value = false
+  previewDragOrigin.value = null
+}
+
+watch(previewImage, () => {
+  resetPreviewView()
+})
+
+function closePreview() {
+  previewImage.value = null
+  resetPreviewView()
+}
+
+function onPreviewWheel(event) {
+  event.preventDefault()
+  const delta = event.deltaY > 0 ? -PREVIEW_SCALE_STEP : PREVIEW_SCALE_STEP
+  previewScale.value = Math.min(
+    PREVIEW_SCALE_MAX,
+    Math.max(PREVIEW_SCALE_MIN, Number((previewScale.value + delta).toFixed(2)))
+  )
+}
+
+function onPreviewPointerDown(event) {
+  if (event.button !== 0) return
+  previewDragging.value = true
+  previewDragOrigin.value = {
+    x: event.clientX,
+    y: event.clientY,
+    ox: previewOffset.value.x,
+    oy: previewOffset.value.y
+  }
+  event.currentTarget.setPointerCapture?.(event.pointerId)
+}
+
+function onPreviewPointerMove(event) {
+  if (!previewDragging.value || !previewDragOrigin.value) return
+  previewOffset.value = {
+    x: previewDragOrigin.value.ox + (event.clientX - previewDragOrigin.value.x),
+    y: previewDragOrigin.value.oy + (event.clientY - previewDragOrigin.value.y)
+  }
+}
+
+function onPreviewPointerUp(event) {
+  if (!previewDragging.value) return
+  previewDragging.value = false
+  previewDragOrigin.value = null
+  event.currentTarget.releasePointerCapture?.(event.pointerId)
+}
+
 function removeFile(row) {
   Modal.confirm({
     title: row.type === 'gallery' ? '删除图库' : '删除文件',
@@ -381,39 +441,7 @@ function removeFile(row) {
   })
 }
 
-function toggleFavorite(id) {
-  if (favorites.value.has(id)) favorites.value.delete(id)
-  else favorites.value.add(id)
-  adminPlatformStore.saveWikiFavorites(favorites.value)
-  const row = wiki.value.find((item) => item.id === id)
-  if (row) row.favorite = favorites.value.has(id)
-  adminPlatformStore.saveWiki(wiki.value)
-}
-
-function openDetail(id) {
-  detailId.value = id
-  activeTab.value = '词条库'
-}
-
-function askAi() {
-  const q = question.value.trim()
-  if (!q) {
-    message.warning('请输入要咨询的问题')
-    return
-  }
-  const hit = wiki.value.find((row) =>
-    [row.title, row.summary, ...row.tags].some((text) => text.includes(q) || q.includes(text.slice(0, 4)))
-  )
-  if (hit) {
-    answer.value = `结合鸿扬百科词条《${hit.title}》：${hit.summary}`
-  } else {
-    answer.value =
-      '我已检索鸿扬百科知识库，暂未找到完全匹配的条目。你可以换个说法，或从「词条库」新增词条，把一线经验沉淀进企业知识库。'
-  }
-  message.success('已生成演示答案（未调用大模型）')
-}
-
-onMounted(load)
+onMounted(loadFiles)
 </script>
 
 <template>
@@ -423,9 +451,8 @@ onMounted(load)
     <PageHeader :title="openedFile.name" show-border>
       <template #actions>
         <a-button @click="openedFileId = null">返回</a-button>
-        <a-button @click="openImageUpload">
-          <template #icon><Upload :size="16" /></template>
-          上传图片
+        <a-button class="lucide-icon-btn" @click="openImageUpload">
+          <Upload :size="15" />上传图片
         </a-button>
         <a-button
           v-if="selectedImageUrls.length"
@@ -475,177 +502,64 @@ onMounted(load)
         </div>
       </div>
       <a-empty v-else description="图库还没有图片">
-        <a-button type="primary" @click="openImageUpload">上传图片</a-button>
+        <a-button type="primary" class="lucide-icon-btn" @click="openImageUpload">
+          <Upload :size="15" />上传图片
+        </a-button>
       </a-empty>
     </div>
   </div>
   <div v-else class="admin-platform-page">
     <PageHeader title="鸿扬百科" show-border>
       <template #actions>
-        <a-button v-if="activeTab === '资料文件'" type="primary" @click="openCreateGallery">
-          <template #icon><FolderPlus :size="16" /></template>
-          新建图库
-        </a-button>
-        <a-button
-          v-else-if="activeTab !== 'AI 问答'"
-          type="primary"
-          @click="message.info('词条表单将对接知识库 API')"
-        >
-          <template #icon><Plus :size="16" /></template>
-          新增词条
+        <a-button type="primary" class="lucide-icon-btn" @click="openCreateGallery">
+          <FolderPlus :size="15" />新建图库
         </a-button>
       </template>
     </PageHeader>
 
     <div class="page-body">
-      <div class="mod-tabs">
-        <button
-          v-for="tab in tabs"
-          :key="tab"
-          type="button"
-          class="mod-tab"
-          :class="{ active: activeTab === tab }"
-          @click="activeTab = tab; detailId = null"
-        >
-          {{ tab }}
-        </button>
-        <span class="stat">
-          <template v-if="activeTab === '资料文件'">共 {{ filteredFiles.length }} 项</template>
-          <template v-else>共 {{ wiki.length }} 篇 · {{ favorites.size }} 收藏</template>
-        </span>
-      </div>
-
-      <div v-if="activeTab === '资料文件'" class="wiki-files">
+      <div class="wiki-files">
         <div class="wiki-files-toolbar">
-          <a-input v-model:value="fileKeyword" allow-clear placeholder="输入搜索关键词" class="search">
+          <a-input v-model:value="fileKeyword" allow-clear placeholder="搜索图库名称" class="search">
             <template #prefix><Search :size="16" /></template>
           </a-input>
+          <span class="stat">共 {{ galleryCards.length }} 项</span>
         </div>
-        <div v-if="filteredFiles.length" class="file-grid">
-          <div v-for="file in filteredFiles" :key="file.id" class="file-card" @click="openFile(file)">
-            <div class="file-icon" :class="fileTypeClass(file.type)">
-              <Images v-if="file.type === 'gallery'" :size="28" />
-              <FileText v-else :size="28" />
-            </div>
-            <div class="file-name" :title="file.name">{{ file.name }}</div>
-            <div class="file-meta">{{ fileTypeLabel(file.type) }} · {{ file.uploader }}</div>
-            <div v-if="file.type === 'gallery'" class="file-ready">{{ galleryImageList(file).length }} 张图片</div>
-            <div v-else-if="file.outline" class="file-ready">已识别</div>
-            <a-button type="link" size="small" danger class="file-del" @click.stop="removeFile(file)">删除</a-button>
-          </div>
-        </div>
-        <a-empty v-else :description="wikiFiles.length ? '没有匹配的文件' : '还没有图库'" />
-      </div>
-
-      <div v-else-if="activeTab === '百科首页'" class="wiki-home">
-        <div class="wiki-hero">
-          <h2>鸿扬百科 · 企业知识中枢</h2>
-          <p>把行业知识、施工标准与一线话术沉淀为可检索、可复用的企业资产</p>
-          <div class="wiki-ask">
-            <a-input v-model:value="question" placeholder="向 AI 提问，例如：毛坯房怎么验房？" @press-enter="askAi" />
-            <a-button type="primary" @click="askAi"><Sparkles :size="15" /> AI 问问</a-button>
-          </div>
-          <div class="chips">
-            <span class="lb">大家都在搜</span>
-            <button
-              v-for="chip in WIKI_HOT_QUESTIONS"
-              :key="chip"
-              type="button"
-              class="chip"
-              @click="question = chip; askAi()"
-            >
-              {{ chip }}
+        <div v-if="galleryCards.length" class="gallery-grid">
+          <article v-for="card in galleryCards" :key="card.file.id" class="gallery-card">
+            <button type="button" class="gallery-open" @click="openFile(card.file)">
+              <span class="gallery-cover">
+                <img v-if="card.cover" :src="card.cover" alt="">
+                <span v-else class="folder-art">
+                  <Folder v-if="card.file.type === 'gallery'" :size="44" />
+                  <FileText v-else :size="44" />
+                  <i></i>
+                </span>
+                <em>{{ card.badge }}</em>
+              </span>
+              <span class="gallery-copy">
+                <strong :title="card.file.name">{{ card.file.name }}</strong>
+                <small>{{ card.description }}</small>
+              </span>
             </button>
-          </div>
+            <div class="gallery-actions">
+              <button
+                type="button"
+                class="danger"
+                :aria-label="`删除 ${card.file.name}`"
+                title="删除"
+                @click="removeFile(card.file)"
+              >
+                <Trash2 :size="15" />
+              </button>
+            </div>
+          </article>
         </div>
-        <div v-if="answer" class="wiki-answer">{{ answer }}</div>
-        <div class="wiki-cats">
-          <button
-            v-for="cat in WIKI_CATEGORIES"
-            :key="cat.name"
-            type="button"
-            class="wiki-cat"
-            @click="category = cat.name; activeTab = '词条库'"
-          >
-            <span class="ic" :style="{ background: cat.color }">{{ cat.icon }}</span>
-            <span class="t">{{ cat.name }}</span>
-            <span class="n">{{ wiki.filter((w) => w.category === cat.name).length }} 篇</span>
-          </button>
-        </div>
-        <div class="wiki-panel">
-          <h3>热门词条 TOP 5</h3>
-          <button
-            v-for="(row, index) in hotList"
-            :key="row.id"
-            type="button"
-            class="rank"
-            @click="openDetail(row.id)"
-          >
-            <span class="i" :class="{ top: index < 3 }">{{ index + 1 }}</span>
-            {{ row.title }}
-            <span class="v">{{ row.views }} 阅读</span>
-          </button>
-        </div>
-      </div>
-
-      <div v-else-if="activeTab === 'AI 问答'" class="wiki-chat">
-        <p class="chat-placeholder">
-          输入问题后将在百科首页展示答案；完整对话流与引用词条可在后端对接 Agent 后启用。
-        </p>
-        <div class="wiki-ask wiki-ask--inline">
-          <a-input v-model:value="question" placeholder="毛坯房验房要注意什么？" @press-enter="askAi" />
-          <a-button type="primary" @click="askAi">发送</a-button>
-        </div>
-        <div v-if="answer" class="wiki-answer">{{ answer }}</div>
-      </div>
-
-      <div v-else class="wiki-list">
-        <div class="toolbar">
-          <a-input v-model:value="keyword" allow-clear placeholder="搜索词条名称 / 标签 / 摘要" class="search">
-            <template #prefix><Search :size="16" /></template>
-          </a-input>
-          <a-select v-model:value="category" allow-clear placeholder="全部分类" :options="WIKI_CATEGORIES.map((c) => ({ label: c.name, value: c.name }))" />
-          <a-select v-model:value="stateFilter" allow-clear placeholder="全部状态" :options="[{ label: '已发布', value: '已发布' }, { label: '草稿', value: '草稿' }]" />
-        </div>
-
-        <div v-if="detail" class="wiki-detail">
-          <a-button type="link" class="back" @click="detailId = null">← 返回列表</a-button>
-          <h2>{{ detail.title }}</h2>
-          <p class="meta">{{ detail.category }} · {{ detail.author }} · {{ detail.updatedAt }} · {{ detail.views }} 次阅读</p>
-          <p class="sum">{{ detail.summary }}</p>
-          <div class="tags">
-            <span v-for="tag in detail.tags" :key="tag" class="tag">{{ tag }}</span>
-          </div>
-        </div>
-
-        <a-table
-          v-else
-          :data-source="filtered"
-          row-key="id"
-          :pagination="{ pageSize: 8 }"
-        >
-          <a-table-column title="词条名称" key="title">
-            <template #default="{ record }">
-              <a-button type="link" @click="openDetail(record.id)">{{ record.title }}</a-button>
-            </template>
-          </a-table-column>
-          <a-table-column title="分类" data-index="category" key="category" :width="100" />
-          <a-table-column title="标签" key="tags" :width="140">
-            <template #default="{ record }">
-              <span v-for="tag in record.tags.slice(0, 2)" :key="tag" class="tag">{{ tag }}</span>
-            </template>
-          </a-table-column>
-          <a-table-column title="浏览量" data-index="views" key="views" :width="90" />
-          <a-table-column title="状态" data-index="state" key="state" :width="88" />
-          <a-table-column title="操作" key="ops" :width="160">
-            <template #default="{ record }">
-              <a-button type="link" size="small" @click="toggleFavorite(record.id)">
-                {{ favorites.has(record.id) ? '取消收藏' : '收藏' }}
-              </a-button>
-              <a-button type="link" size="small" @click="openDetail(record.id)">查看</a-button>
-            </template>
-          </a-table-column>
-        </a-table>
+        <a-empty v-else :description="wikiFiles.length ? '没有匹配的图库' : '还没有图库'">
+          <a-button v-if="!wikiFiles.length" type="primary" class="lucide-icon-btn" @click="openCreateGallery">
+            <FolderPlus :size="15" />新建第一个图库
+          </a-button>
+        </a-empty>
       </div>
     </div>
 
@@ -717,8 +631,34 @@ onMounted(load)
       </label>
     </div>
   </a-modal>
-  <a-modal :open="Boolean(previewImage)" :title="previewImage?.name" :footer="null" width="min(900px, 92vw)" @cancel="previewImage = null">
-    <img v-if="previewImage" class="large-preview" :src="assetUrl(previewImage.url)" :alt="previewImage.name">
+  <a-modal
+    :open="Boolean(previewImage)"
+    :title="previewImage?.name"
+    :footer="null"
+    width="min(960px, 94vw)"
+    destroy-on-close
+    @cancel="closePreview"
+  >
+    <div class="preview-stage" @wheel.prevent="onPreviewWheel">
+      <div
+        class="preview-viewport"
+        :class="{ dragging: previewDragging }"
+        @pointerdown="onPreviewPointerDown"
+        @pointermove="onPreviewPointerMove"
+        @pointerup="onPreviewPointerUp"
+        @pointercancel="onPreviewPointerUp"
+      >
+        <img
+          v-if="previewImage"
+          class="large-preview"
+          :src="assetUrl(previewImage.url)"
+          :alt="previewImage.name"
+          draggable="false"
+          :style="previewTransformStyle"
+        >
+      </div>
+      <p class="preview-hint">滚轮缩放 · 拖动平移 · 当前 {{ Math.round(previewScale * 100) }}%</p>
+    </div>
   </a-modal>
   </div>
 </template>
@@ -743,27 +683,15 @@ onMounted(load)
   padding: 16px var(--page-padding) 40px;
 }
 
-.mod-tabs {
+.wiki-files-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   margin-bottom: 16px;
-}
 
-.mod-tab {
-  padding: 6px 14px;
-  border: 1px solid var(--gray-150);
-  border-radius: 8px;
-  background: var(--gray-0);
-  color: var(--gray-700);
-  cursor: pointer;
-
-  &.active {
-    border-color: color-mix(in srgb, var(--main-color) 35%, var(--gray-150));
-    color: var(--main-700);
-    background: color-mix(in srgb, var(--main-color) 6%, var(--main-1));
-    font-weight: 600;
+  .search {
+    width: min(320px, 100%);
   }
 }
 
@@ -773,303 +701,153 @@ onMounted(load)
   font-size: 13px;
 }
 
-.wiki-hero {
-  padding: 20px;
-  border: 1px solid var(--gray-100);
-  border-radius: 12px;
-  background: linear-gradient(135deg, var(--main-10), var(--gray-0));
-
-  h2 {
-    margin: 0 0 8px;
-    font-size: 20px;
-  }
-
-  p {
-    margin: 0 0 16px;
-    color: var(--gray-600);
-  }
-}
-
-.wiki-ask {
-  display: flex;
-  gap: 8px;
-  max-width: 560px;
-
-  &--inline {
-    margin-top: 12px;
-  }
-}
-
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 14px;
-
-  .lb {
-    color: var(--gray-500);
-    font-size: 13px;
-  }
-}
-
-.chip {
-  padding: 4px 10px;
-  border: 1px solid var(--gray-150);
-  border-radius: 999px;
-  background: var(--gray-0);
-  color: var(--gray-700);
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.wiki-answer {
-  margin: 16px 0;
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--main-10);
-  color: var(--gray-900);
-  line-height: 1.6;
-}
-
-.wiki-cats {
+.gallery-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
-  margin: 16px 0;
-}
-
-.wiki-cat {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 14px;
-  border: 1px solid var(--gray-100);
-  border-radius: 10px;
-  background: var(--gray-0);
-  text-align: left;
-  cursor: pointer;
-
-  .ic {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    font-weight: 600;
-  }
-
-  .t {
-    font-weight: 600;
-    color: var(--gray-1000);
-  }
-
-  .n {
-    color: var(--gray-500);
-    font-size: 12px;
-  }
-}
-
-.wiki-panel {
-  padding: 16px;
-  border: 1px solid var(--gray-100);
-  border-radius: 10px;
-
-  h3 {
-    margin: 0 0 12px;
-    font-size: 15px;
-  }
-}
-
-.rank {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 0;
-  border: 0;
-  border-bottom: 1px solid var(--gray-50);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-
-  .i {
-    width: 22px;
-    color: var(--gray-500);
-    font-weight: 600;
-
-    &.top {
-      color: var(--main-700);
-    }
-  }
-
-  .v {
-    margin-left: auto;
-    color: var(--gray-500);
-    font-size: 12px;
-  }
-}
-
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 16px;
-
-  .search {
-    width: min(320px, 100%);
-  }
-}
-
-.tag {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--gray-50);
-  color: var(--gray-700);
-  font-size: 12px;
-}
-
-.wiki-detail {
-  padding: 8px 0 20px;
-
-  .back {
-    padding-left: 0;
-  }
-
-  h2 {
-    margin: 8px 0;
-  }
-
-  .meta {
-    color: var(--gray-500);
-    font-size: 13px;
-  }
-
-  .sum {
-    line-height: 1.7;
-  }
-}
-
-.chat-placeholder {
-  color: var(--gray-500);
-  font-size: 13px;
-}
-
-.wiki-files-toolbar {
-  margin-bottom: 16px;
-
-  .search {
-    width: 100%;
-  }
-}
-
-.file-grid {
-  display: grid;
-  width: 100%;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 20px 16px;
-}
-
-.file-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  cursor: pointer;
-  gap: 8px;
-  text-align: center;
-}
-
-.file-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 72px;
-  height: 88px;
-  border-radius: 8px;
-  color: var(--gray-0);
-
-  &--word {
-    background: linear-gradient(160deg, var(--main-500), var(--main-700));
-  }
-
-  &--pdf {
-    background: linear-gradient(160deg, var(--color-error-500), var(--color-error-700));
-  }
-
-  &--ppt {
-    background: linear-gradient(160deg, var(--color-warning-500), #d48806);
-  }
-
-  &--image {
-    background: linear-gradient(160deg, var(--color-success-500), #389e0d);
-  }
-
-  &--video {
-    background: linear-gradient(160deg, #722ed1, #531dab);
-  }
-
-  &--gallery {
-    background: linear-gradient(160deg, var(--main-500), var(--main-700));
-  }
-}
-
-.file-name {
-  width: 100%;
-  overflow: hidden;
-  font-size: 13px;
-  color: var(--gray-900);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.file-meta {
-  font-size: 12px;
-  color: var(--gray-500);
-}
-
-.file-ready {
-  color: var(--main-700);
-  font-size: 12px;
-}
-
-.file-del {
-  height: auto;
-  padding: 0;
-}
-
-.upload-form {
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 18px;
 }
 
-.upload-field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
+.gallery-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--gray-150);
+  border-radius: 14px;
+  background: var(--gray-0);
+  transition: transform .18s, box-shadow .18s, border-color .18s;
 
-.upload-label {
-  font-size: 14px;
-  color: var(--gray-900);
-
-  &.required::before {
-    margin-right: 2px;
-    color: var(--color-error-600);
-    content: '*';
+  &:hover {
+    transform: translateY(-2px);
+    border-color: var(--color-primary);
+    box-shadow: 0 8px 24px rgb(20 35 70 / 10%);
   }
 }
 
-.full-width {
+.gallery-open {
+  display: block;
   width: 100%;
+  padding: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
-.hidden-input {
-  display: none;
+.gallery-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: radial-gradient(circle at 25% 20%, var(--main-20), transparent 48%), linear-gradient(145deg, var(--gray-25), var(--gray-100));
+  color: var(--color-primary);
+
+  &::after {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, transparent 60%, rgb(15 25 45 / 10%));
+    content: '';
+    pointer-events: none;
+  }
+
+  img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform .25s;
+  }
+
+  em {
+    position: absolute;
+    z-index: 1;
+    right: 12px;
+    bottom: 12px;
+    padding: 4px 9px;
+    border-radius: 14px;
+    background: rgb(15 25 45 / 66%);
+    color: white;
+    font-size: 12px;
+    font-style: normal;
+    backdrop-filter: blur(4px);
+  }
+}
+
+.gallery-card:hover .gallery-cover img {
+  transform: scale(1.035);
+}
+
+.folder-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 72px;
+  border-radius: 20px;
+  background: var(--gray-0);
+  box-shadow: 0 12px 28px rgb(30 55 95 / 12%);
+
+  i {
+    position: absolute;
+    right: 13px;
+    bottom: 12px;
+    width: 22px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--main-100);
+  }
+}
+
+.gallery-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 78px;
+  padding: 11px 76px 11px 14px;
+
+  strong {
+    overflow: hidden;
+    font-size: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-text);
+  }
+
+  small {
+    overflow: hidden;
+    color: var(--color-text-secondary);
+    line-height: 1.45;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.gallery-actions {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 3px;
+
+  button {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--gray-25);
+    color: var(--color-text-secondary);
+    cursor: pointer;
+
+    &:hover {
+      background: var(--main-20);
+      color: var(--color-primary);
+    }
+
+    &.danger:hover {
+      color: var(--color-error-700);
+    }
+  }
 }
 
 .gallery-desc {
@@ -1108,7 +886,6 @@ onMounted(load)
     object-fit: cover;
     background: var(--gray-50);
   }
-
 }
 
 .image-card-meta {
@@ -1183,6 +960,37 @@ onMounted(load)
     border-color: var(--main-color);
     background: var(--main-color);
   }
+}
+
+.upload-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.upload-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.upload-label {
+  font-size: 14px;
+  color: var(--gray-900);
+
+  &.required::before {
+    margin-right: 2px;
+    color: var(--color-error-600);
+    content: '*';
+  }
+}
+
+.full-width {
+  width: 100%;
+}
+
+.hidden-input {
+  display: none;
 }
 
 .upload-drop {
@@ -1271,11 +1079,49 @@ onMounted(load)
   }
 }
 
+.preview-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  user-select: none;
+}
+
+.preview-viewport {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: min(68vh, 720px);
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--gray-25);
+  touch-action: none;
+  cursor: grab;
+
+  &.dragging {
+    cursor: grabbing;
+  }
+}
+
 .large-preview {
   display: block;
   max-width: 100%;
-  max-height: 72vh;
-  margin: 0 auto;
+  max-height: min(68vh, 720px);
   object-fit: contain;
+  transform-origin: center center;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.preview-hint {
+  margin: 0;
+  color: var(--gray-500);
+  font-size: 12px;
+}
+
+@media (max-width: 720px) {
+  .gallery-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>
