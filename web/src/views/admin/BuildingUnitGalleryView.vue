@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { message } from 'ant-design-vue'
+import { message, Modal } from 'ant-design-vue'
 import { ArrowLeft } from 'lucide-vue-next'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
@@ -15,6 +15,7 @@ const building = ref(null)
 const folders = ref([])
 const keyword = ref('')
 const createOpen = ref(false)
+const editingFolderId = ref('')
 const form = reactive({
   buildingNo: '',
   roomNo: '',
@@ -94,6 +95,11 @@ function resetForm() {
   form.remark = ''
 }
 
+function closeFolderModal() {
+  createOpen.value = false
+  editingFolderId.value = ''
+}
+
 function openFolder(folder) {
   router.push(galleryLocation({ folder: folder.id }))
 }
@@ -107,15 +113,82 @@ function openCreate() {
     message.warning('请从具体户型进入后再新建图库')
     return
   }
+  editingFolderId.value = ''
   resetForm()
   createOpen.value = true
+}
+
+function openEdit(folder) {
+  if (!folder) return
+  editingFolderId.value = String(folder.id)
+  form.buildingNo = String(folder.buildingNo || '').trim()
+  form.roomNo = String(folder.roomNo || '').trim()
+  form.area = String(folder.area || '').trim()
+  form.remark = String(folder.remark || '').trim()
+  createOpen.value = true
+}
+
+function rememberDeleted(dataset, id) {
+  if (id == null || id === '') return
+  const current = adminPlatformStore.loadDeletedRowIds()
+  const list = Array.isArray(current[dataset]) ? current[dataset].map(String) : []
+  const key = String(id)
+  if (!list.includes(key)) list.push(key)
+  current[dataset] = list
+  adminPlatformStore.saveDeletedRowIds(current)
+}
+
+function removeFolder(folder) {
+  if (!folder) return
+  Modal.confirm({
+    title: '删除户型图库',
+    content: `确认删除「${folder.name}」？文件夹内的图片与链接将从列表移除。`,
+    okType: 'danger',
+    onOk: () => {
+      const fid = String(folder.id)
+      const galleries = adminPlatformStore.loadUnitGalleries().filter((row) => String(row.id) !== fid)
+      if (!adminPlatformStore.saveUnitGalleries(galleries)) {
+        message.error('删除失败')
+        return
+      }
+      rememberDeleted('unitGalleries', fid)
+
+      const tombstones = adminPlatformStore.loadDeletedRowIds()
+      const images = adminPlatformStore.loadUnitGalleryImages()
+      const removedImageIds = images
+        .filter((row) => String(row.folderId) === fid)
+        .map((row) => String(row.id))
+      adminPlatformStore.saveUnitGalleryImages(images.filter((row) => String(row.folderId) !== fid))
+
+      const links = adminPlatformStore.loadUnitGalleryLinks()
+      const removedLinkIds = links
+        .filter((row) => String(row.folderId) === fid)
+        .map((row) => String(row.id))
+      adminPlatformStore.saveUnitGalleryLinks(links.filter((row) => String(row.folderId) !== fid))
+
+      const blockedImages = new Set([...(tombstones.unitGalleryImages || []), ...removedImageIds])
+      const blockedLinks = new Set([...(tombstones.unitGalleryLinks || []), ...removedLinkIds])
+      adminPlatformStore.saveDeletedRowIds({
+        ...tombstones,
+        unitGalleries: [...new Set([...(tombstones.unitGalleries || []), fid])],
+        unitGalleryImages: [...blockedImages],
+        unitGalleryLinks: [...blockedLinks]
+      })
+
+      if (String(route.query.folder || '') === fid) {
+        router.replace(galleryLocation())
+      }
+      loadFolders()
+      message.success('已删除')
+    }
+  })
 }
 
 function folderName(buildingNo, roomNo, area) {
   return `${buildingNo}栋${roomNo}室-${area}㎡`
 }
 
-function submitCreate() {
+function submitSave() {
   const buildingNo = form.buildingNo.trim()
   const roomNo = form.roomNo.trim()
   const areaText = form.area.trim().replace(/㎡$/, '')
@@ -131,14 +204,45 @@ function submitCreate() {
   const area = String(areaValue)
   const name = folderName(buildingNo, roomNo, area)
   const all = adminPlatformStore.loadUnitGalleries()
+  const editId = editingFolderId.value
   const duplicated = all.some(
     (row) =>
+      String(row.id) !== editId &&
       String(row.buildingId) === buildingId.value &&
       String(row.unitId || '') === unitId.value &&
       row.name === name
   )
   if (duplicated) {
     message.warning('该户型图库已存在')
+    return
+  }
+  if (editId) {
+    const index = all.findIndex((row) => String(row.id) === editId)
+    if (index < 0) {
+      message.error('未找到该户型图库')
+      return
+    }
+    const prev = all[index]
+    all[index] = {
+      ...prev,
+      buildingNo,
+      roomNo,
+      area,
+      name,
+      remark: form.remark.trim()
+    }
+    if (!adminPlatformStore.saveUnitGalleries(all)) {
+      message.error('保存失败，请稍后重试')
+      return
+    }
+    createOpen.value = false
+    editingFolderId.value = ''
+    loadFolders()
+    message.success('户型图库已更新')
+    return
+  }
+  if (!unitId.value) {
+    message.warning('请从具体户型进入后再新建图库')
     return
   }
   all.unshift({
@@ -198,16 +302,26 @@ onMounted(loadBuilding)
         class="search"
       />
       <div v-if="filteredFolders.length" class="folder-grid">
-        <button
-          v-for="folder in filteredFolders"
-          :key="folder.id"
-          type="button"
-          class="folder-card"
-          @click="openFolder(folder)"
-        >
-          <span class="folder-icon" aria-hidden="true" />
-          <strong :title="folder.remark || folder.name">{{ folder.name }}</strong>
-        </button>
+        <div v-for="folder in filteredFolders" :key="folder.id" class="folder-card-wrap">
+          <button type="button" class="folder-card" @click="openFolder(folder)">
+            <span class="folder-icon" aria-hidden="true" />
+            <strong :title="folder.remark || folder.name">{{ folder.name }}</strong>
+          </button>
+          <div class="folder-actions">
+            <a-button type="link" size="small" class="folder-action" @click.stop="openEdit(folder)">
+              编辑
+            </a-button>
+            <a-button
+              type="link"
+              size="small"
+              danger
+              class="folder-action"
+              @click.stop="removeFolder(folder)"
+            >
+              删除
+            </a-button>
+          </div>
+        </div>
       </div>
       <a-empty
         v-else
@@ -217,14 +331,14 @@ onMounted(loadBuilding)
 
     <a-modal
       v-model:open="createOpen"
-      title="新建户型图库"
+      :title="editingFolderId ? '编辑户型图库' : '新建户型图库'"
       width="720px"
       destroy-on-close
-      @cancel="createOpen = false"
+      @cancel="closeFolderModal"
     >
       <template #footer>
-        <a-button type="primary" @click="createOpen = false">取消</a-button>
-        <a-button type="primary" @click="submitCreate">确定</a-button>
+        <a-button @click="closeFolderModal">取消</a-button>
+        <a-button type="primary" @click="submitSave">确定</a-button>
       </template>
       <div class="gallery-form">
         <div class="form-row">
@@ -315,11 +429,19 @@ onMounted(loadBuilding)
   gap: 28px 24px;
 }
 
+.folder-card-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
 .folder-card {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
+  width: 100%;
   padding: 0;
   border: none;
   background: none;
@@ -333,6 +455,19 @@ onMounted(loadBuilding)
     text-align: center;
     word-break: break-all;
   }
+}
+
+.folder-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.folder-action {
+  height: auto;
+  padding: 0 4px;
+  font-size: 13px;
 }
 
 .folder-icon {

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +9,7 @@ from yuxi.services.encyclopedia_recognize_service import (
     create_encyclopedia_gallery,
     create_encyclopedia_share,
     delete_encyclopedia_file,
+    delete_encyclopedia_gallery_image,
     get_encyclopedia_share,
     list_encyclopedia_files,
     render_encyclopedia_missing_page,
@@ -134,6 +135,20 @@ async def read_share(
         return await get_encyclopedia_share(db, share_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@encyclopedia.delete("/files/{item_id}/images")
+async def remove_gallery_image(
+    item_id: str,
+    url: str = Query(..., min_length=1),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    try:
+        return await delete_encyclopedia_gallery_image(db, item_id, url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @encyclopedia.delete("/files/{item_id}")

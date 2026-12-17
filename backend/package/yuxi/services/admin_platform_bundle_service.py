@@ -123,13 +123,21 @@ async def get_admin_platform_bundle(db: AsyncSession) -> dict[str, Any]:
 
 async def list_unit_gallery_images_from_bundle(db: AsyncSession, folder_id: str) -> list[dict[str, Any]]:
     """户型图库图片：与 PC localStorage / 小程序 uni.storage 同源（admin_platform_bundles）。"""
+    from yuxi.storage.minio.utils import public_storage_site_path
+
     data = await get_admin_platform_bundle(db)
     bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
     rows = bundle.get("unitGalleryImages") if isinstance(bundle.get("unitGalleryImages"), list) else []
     fid = str(folder_id or "").strip()
     if not fid:
         return []
-    return [row for row in rows if isinstance(row, dict) and str(row.get("folderId") or "") == fid]
+    out = []
+    for row in rows:
+        if not isinstance(row, dict) or str(row.get("folderId") or "") != fid:
+            continue
+        url = public_storage_site_path(str(row.get("url") or ""))
+        out.append({**row, "url": url} if url else dict(row))
+    return out
 
 
 async def list_unit_galleries_from_bundle(

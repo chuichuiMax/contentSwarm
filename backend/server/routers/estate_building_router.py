@@ -21,6 +21,7 @@ from yuxi.services.estate_building_service import (
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
+from yuxi.storage.minio import public_storage_site_path, upload_unit_gallery_media_to_minio
 from yuxi.storage.minio.client import get_minio_client
 from yuxi.storage.postgres.models_business import User
 from yuxi.utils.upload_utils import read_upload_with_limit
@@ -110,6 +111,26 @@ async def upload_plan_file(
         raise HTTPException(status_code=422, detail="文件是空的")
     await get_minio_client().aupload_file("public", object_name, data, content_type=content_type)
     return {"name": name, "url": f"/public/{object_name}"}
+
+
+@estate_buildings.post("/admin-platform/unit-gallery-media/upload")
+async def upload_unit_gallery_media_route(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_required_user),
+):
+    """户型图库上传图片或视频，与小程序 unit-gallery-images/upload 同源存储。"""
+    del current_user
+    try:
+        media_url, media_type = await upload_unit_gallery_media_to_minio(file)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    public_path = public_storage_site_path(media_url)
+    return {
+        "success": True,
+        "image_url": public_path,
+        "url": public_path,
+        "mediaType": media_type,
+    }
 
 
 @estate_buildings.get("/designer-info")

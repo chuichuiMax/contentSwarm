@@ -1,5 +1,11 @@
 # 未发布
 
+- 测试环境 HTTPS 域名 `testai.hi-run.net`：证书与 Nginx 在 **103.15**（`scripts/hotfix/_setup_testai_hi_run_net.py`）；公网 DNS 指 **124.232.148.28**，`:8080` 已通，`:443` 需在 `.28` 入口转发至 103.15（说明 `docs/develop-guides/testai-hi-run-net-ingress.md`）。
+- 鸿扬百科图库内图片支持删除（卡片「删除」、左上角图标、勾选后「删除所选」；同步移除 OSS/MinIO 对象）；户型图库文件夹内图片/视频支持删除（写入 bundle tombstone，与小程序同步）。
+- 户型图库上传：`STORAGE_BACKEND=oss` 时双写阿里云 OSS（公开读）并镜像 MinIO `public` 桶，接口统一返回 `/public/images|videos/estate-unit-gallery/...`；修复 PC 上传曾把完整 URL 错误写入 bundle 导致裂图的问题。
+- 户型图库文件夹上传支持多张图片或视频（单次最多 9 个；图片≤5MB、视频≤80MB）；PC 与小程序上传弹窗、列表预览与后端上传接口同步。
+- 扫楼「新增」时仅当装修方式为「X (已装修)」显示并必填「竞品公司」（默认不预选），其它装修方式隐藏该字段且保存为空（PC 与小程序新增页一致）。
+- PC 楼盘户型图库文件夹列表支持编辑栋/室/面积/备注与删除（同步 tombstone，并移除该文件夹下图片与链接记录）。
 - 楼盘详情「扫楼」Tab 支持导入标准扫楼表 Excel（.xls/.xlsx，左右双栏模板），识别户型/门牌/姓名/面积/装修方式并写入扫楼列表（与 bundle 同步）。
 - 扫楼列表「导出」下载 `.xlsx`（与导入模板同结构的左右双栏表，可按当前筛选结果导出）。
 - 内容生产工艺类：具体做法、材料、参数只能来自已命中知识库（含爆款库）、用户提示词或业务数据；爆款库与其它库都没有的工艺细节禁止捏造，也不要用行业常识补全。
@@ -54,6 +60,7 @@
 - 小程序 `GET /api/mp/employees/{id}/pm-qualification` 免登录返回项目经理资质证书图（公开 `/public/` 证书地址）。
 - 小程序 `GET /api/mp/estate-buildings/designer-info` 免登录代理鸿扬设计师资料（服务端持 `HI_RUN_DESIGNER_API_KEY`）。
 - 小程序 `GET /api/mp/estate-buildings/{id}/projects?phase=` 与 PC 同源返回设计/在建/竣工项目（ERP `project_informations`）。
+- 扫楼 Excel 导入/导出依赖 `xlsx`，补全 `web/package.json` 与 `pnpm-lock.yaml`（测试机 web-dev 需 `pnpm add xlsx` 或重装依赖）。
 - 户型图库：`GET /api/estate-buildings/admin-platform/unit-gallery-images?folderId=`（PC）、`GET /api/mp/admin-platform/unit-gallery-images`（小程序）从 `admin_platform_bundles` 读图；小程序 `POST /api/mp/estate-buildings/unit-gallery-images/upload` 上传至 MinIO `/public/images/estate-unit-gallery/`。
 - 小程序楼盘「户型」图库文件夹：`GET /api/mp/estate-buildings/{buildingId}/unit-galleries?unitId=` 卡片列表与 PC 同源；`POST /api/mp/admin-platform/unit-gallery-links` 写外链。`ai-acquireCustomers` 已接双列卡片、下拉刷新与文件夹「链接」Tab。
 - 侧栏「楼盘列表 / 鸿扬百科 / 产品整体方案」与「视频生产 / 图片设计 / 工作区」同级展示，去掉「楼盘与资料」折叠分组。

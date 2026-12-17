@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { Check, FileText, FolderPlus, Images, Plus, Search, Sparkles, Upload, X } from 'lucide-vue-next'
+import { Check, FileText, FolderPlus, Images, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-vue-next'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import { WIKI_CATEGORIES, WIKI_HOT_QUESTIONS } from '@/data/adminPlatformSeed'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
@@ -290,6 +290,46 @@ async function copyShareUrl(url) {
   }
 }
 
+async function deleteGalleryImageRecord(image) {
+  if (!openedFile.value?.id || !image?.url) return
+  const saved = await encyclopediaApi.deleteGalleryImage(openedFile.value.id, image.url)
+  if (saved?.file) replaceFile(saved.file)
+  else await loadFiles()
+  selectedImageUrls.value = selectedImageUrls.value.filter((url) => url !== image.url)
+  if (previewImage.value?.url === image.url) previewImage.value = null
+}
+
+function removeGalleryImage(image) {
+  Modal.confirm({
+    title: '删除图片',
+    content: `确认删除「${image.name || '图片'}」？`,
+    okType: 'danger',
+    onOk: async () => {
+      await deleteGalleryImageRecord(image)
+      message.success('已删除')
+    }
+  })
+}
+
+function removeSelectedGalleryImages() {
+  const picked = galleryImages.value.filter((img) => imageSelected(img.url))
+  if (!picked.length) {
+    message.warning('请先勾选要删除的图片')
+    return
+  }
+  Modal.confirm({
+    title: '删除所选图片',
+    content: `确认删除选中的 ${picked.length} 张图片？`,
+    okType: 'danger',
+    onOk: async () => {
+      for (const image of picked) {
+        await deleteGalleryImageRecord(image)
+      }
+      message.success(`已删除 ${picked.length} 张图片`)
+    }
+  })
+}
+
 async function shareGalleryImages() {
   const sheets = galleryImages.value
     .filter((image) => image.url && imageSelected(image.url))
@@ -387,6 +427,13 @@ onMounted(load)
           <template #icon><Upload :size="16" /></template>
           上传图片
         </a-button>
+        <a-button
+          v-if="selectedImageUrls.length"
+          danger
+          @click="removeSelectedGalleryImages"
+        >
+          删除所选
+        </a-button>
         <a-button type="primary" :loading="sharingImages" @click="shareGalleryImages">分享</a-button>
       </template>
     </PageHeader>
@@ -401,7 +448,12 @@ onMounted(load)
           @click="previewImage = image"
         >
           <img :src="assetUrl(image.url)" :alt="image.name">
-          <span>{{ image.name }}</span>
+          <div class="image-card-meta">
+            <span class="image-name" :title="image.name">{{ image.name }}</span>
+            <button type="button" class="image-del-link" @click.stop="removeGalleryImage(image)">
+              删除
+            </button>
+          </div>
           <button
             type="button"
             class="image-check"
@@ -410,6 +462,15 @@ onMounted(load)
             @click.stop="toggleImageSelect(image.url)"
           >
             <Check v-if="imageSelected(image.url)" :size="12" />
+          </button>
+          <button
+            type="button"
+            class="image-delete"
+            aria-label="删除图片"
+            title="删除"
+            @click.stop="removeGalleryImage(image)"
+          >
+            <Trash2 :size="12" />
           </button>
         </div>
       </div>
@@ -1048,13 +1109,58 @@ onMounted(load)
     background: var(--gray-50);
   }
 
-  span {
-    padding: 0 10px 10px;
-    overflow: hidden;
-    color: var(--gray-900);
-    font-size: 13px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+}
+
+.image-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 10px;
+}
+
+.image-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--gray-900);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-del-link {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-error-600);
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--color-error-700);
+    text-decoration: underline;
+  }
+}
+
+.image-delete {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--gray-1000) 45%, transparent);
+  color: var(--gray-0);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-error-600);
   }
 }
 

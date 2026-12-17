@@ -16,6 +16,8 @@ export const encyclopediaApi = {
     return apiPost('/api/encyclopedia/files', formData)
   },
   deleteFile: (itemId) => apiDelete(`/api/encyclopedia/files/${itemId}`),
+  deleteGalleryImage: (itemId, url) =>
+    apiDelete(`/api/encyclopedia/files/${encodeURIComponent(itemId)}/images?url=${encodeURIComponent(url)}`),
   createShare: (payload) => apiPost('/api/encyclopedia/shares', payload),
   getShare: (shareId) => apiGet(`/api/encyclopedia/shares/${shareId}`, {}, false)
 }

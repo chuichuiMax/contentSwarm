@@ -32,5 +32,10 @@ export const estateBuildingApi = {
     const form = new FormData()
     form.append('file', file)
     return apiPost('/api/estate-buildings/admin-platform/plan-files', form)
+  },
+  uploadUnitGalleryMedia: (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiPost('/api/estate-buildings/admin-platform/unit-gallery-media/upload', form)
   }
 }

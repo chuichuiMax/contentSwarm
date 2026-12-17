@@ -33,7 +33,7 @@ from yuxi.services.admin_platform_bundle_service import (
 from yuxi.services.estate_building_service import get_estate_building, list_estate_buildings
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
-from yuxi.storage.minio import upload_image_to_minio
+from yuxi.storage.minio import public_storage_site_path, upload_unit_gallery_media_to_minio
 from yuxi.services.requirement_list_service import (
     MpSharedSubmissionCreate,
     RequirementVisitorSessionCreate,
@@ -802,41 +802,19 @@ async def mp_put_admin_platform_bundle(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-_UNIT_GALLERY_IMAGE_MAX_BYTES = 5 * 1024 * 1024
-
-
-def _public_gallery_image_path(image_url: str) -> str:
-    raw = str(image_url or "").strip().split("?")[0].split("#")[0]
-    if raw.startswith("/public/"):
-        return raw
-    if raw.startswith("http"):
-        try:
-            path = urlparse(raw).path or ""
-            if path.startswith("/public/"):
-                return path
-        except ValueError:
-            return raw
-    return raw
-
-
 @mp.post("/estate-buildings/unit-gallery-images/upload")
 async def mp_upload_unit_gallery_image(
     file: UploadFile = File(...),
     ctx: MpContext = Depends(get_mp_context),
 ):
-    """户型图库上传：写入 MinIO public 桶，返回 /public/... 路径（与 PC user/upload-image 一致）。"""
+    """户型图库上传图片或视频：写入 MinIO public 桶，返回 /public/... 路径。"""
     del ctx
     try:
-        image_url = await upload_image_to_minio(
-            file,
-            object_prefix="images/estate-unit-gallery",
-            max_size_bytes=_UNIT_GALLERY_IMAGE_MAX_BYTES,
-            too_large_message="图片大小不能超过 5MB",
-        )
+        media_url, media_type = await upload_unit_gallery_media_to_minio(file)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    public_path = _public_gallery_image_path(image_url)
-    return {"success": True, "image_url": public_path, "url": public_path}
+    public_path = public_storage_site_path(media_url)
+    return {"success": True, "image_url": public_path, "url": public_path, "mediaType": media_type}
 
 
 @mp.get("/estate-buildings")

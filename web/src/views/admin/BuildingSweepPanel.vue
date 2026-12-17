@@ -40,12 +40,16 @@ const form = reactive({
   competitor: undefined
 })
 
+const SWEEP_DECOR_DECORATED = 'X (已装修)'
+
 const filtered = computed(() => {
   let list = [...rows.value]
   if (filterLayout.value) list = list.filter((row) => row.layout === filterLayout.value)
   if (filterDecor.value) list = list.filter((row) => row.decorStatus === filterDecor.value)
   return list
 })
+
+const showCompetitorField = computed(() => form.decorStatus === SWEEP_DECOR_DECORATED)
 
 async function load() {
   await ensureAdminPlatformBundle()
@@ -79,8 +83,8 @@ function openCreate() {
 function onDecorChange(value) {
   form.decorStatus = value
   form.situation = SWEEP_DEFAULT_SITUATION[value] || ''
-  if (value === 'X (已装修)' && !form.competitor) {
-    form.competitor = '点石'
+  if (value !== SWEEP_DECOR_DECORATED) {
+    form.competitor = undefined
   }
 }
 
@@ -97,8 +101,12 @@ async function onFormOk() {
     message.warning('请完整填写户型、门牌号、面积')
     return Promise.reject(new Error('validation'))
   }
-  if (!form.decorStatus || !form.competitor) {
-    message.warning('请选择装修方式与竞品公司')
+  if (!form.decorStatus) {
+    message.warning('请选择装修方式')
+    return Promise.reject(new Error('validation'))
+  }
+  if (form.decorStatus === SWEEP_DECOR_DECORATED && !form.competitor) {
+    message.warning('请选择竞品公司')
     return Promise.reject(new Error('validation'))
   }
   const id = rows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
@@ -113,7 +121,7 @@ async function onFormOk() {
     area: form.area.trim(),
     decorStatus: form.decorStatus,
     situation: form.situation || SWEEP_DEFAULT_SITUATION[form.decorStatus] || '',
-    competitor: form.competitor,
+    competitor: form.decorStatus === SWEEP_DECOR_DECORATED ? form.competitor : '',
     filler,
     filledAt: new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
   }
@@ -330,7 +338,7 @@ onMounted(load)
             maxlength="40"
           />
         </a-form-item>
-        <a-form-item label="竞品公司" required>
+        <a-form-item v-if="showCompetitorField" label="竞品公司" required>
           <a-select
             v-model:value="form.competitor"
             placeholder="请选择竞品公司"

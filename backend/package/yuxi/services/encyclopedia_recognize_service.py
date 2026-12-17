@@ -164,6 +164,55 @@ async def delete_encyclopedia_prefix(item_id: str) -> None:
         await get_minio_client().adelete_objects_by_prefix("public", prefix)
 
 
+def _gallery_image_url_key(url: str) -> str:
+    return str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
+
+
+async def _delete_public_storage_key(key: str) -> None:
+    normalized = str(key or "").strip().lstrip("/")
+    if not normalized or normalized.startswith("http"):
+        return
+    minio = get_minio_client()
+    if minio.file_exists("public", normalized):
+        await minio.adelete_file("public", normalized)
+    if is_oss_storage_enabled():
+        oss = OssStorageClient()
+        if oss.file_exists("public", normalized):
+            await oss.adelete_file("public", normalized)
+
+
+async def delete_encyclopedia_gallery_image(db: AsyncSession, item_id: str, image_url: str) -> dict:
+    repo = EncyclopediaFileRepository(db)
+    item = await repo.get(item_id)
+    if item is None or item.file_type != "gallery":
+        raise ValueError("图库不存在")
+    target = _gallery_image_url_key(image_url)
+    if not target:
+        raise ValueError("请指定要删除的图片")
+    images = [row for row in (item.outline or {}).get("images") or [] if isinstance(row, dict)]
+    kept = []
+    removed: dict | None = None
+    for row in images:
+        row_url = _gallery_image_url_key(row.get("url"))
+        if removed is None and row_url == target:
+            removed = row
+            continue
+        kept.append(row)
+    if removed is None:
+        raise ValueError("图片不存在或已删除")
+    storage_key = encyclopedia_storage_key(removed.get("url") or target)
+    if storage_key:
+        await _delete_public_storage_key(storage_key)
+    outline = dict(item.outline or {})
+    outline["images"] = kept
+    item.outline = outline
+    flag_modified(item, "outline")
+    await db.flush()
+    payload = item.to_dict()
+    payload["outline"] = await _resolve_outline_urls(payload.get("outline") or {})
+    return {"file": payload}
+
+
 def extract_document_text(filename: str, data: bytes) -> str:
     name = (filename or "").lower()
     if name.endswith(".docx"):

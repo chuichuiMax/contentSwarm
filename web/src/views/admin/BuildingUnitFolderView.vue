@@ -3,13 +3,14 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { ArrowLeft, Check, Plus, X } from 'lucide-vue-next'
 import { encyclopediaApi } from '@/apis/encyclopedia_api'
-import { userApi } from '@/apis/user_api'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
 import { assetUrl } from '@/utils/assetUrl'
 import {
+  isUnitGalleryVideoFile,
+  isUnitGalleryVideoItem,
   mergeUnitGalleryImagesFromServer,
   mergeUnitGalleryLinksFromServer,
   normalizeUnitGalleryLinkUrl,
@@ -20,6 +21,9 @@ import { useUserStore } from '@/stores/user'
 const IMAGE_MATERIAL_TYPES = ['毛坯图', '效果图', '平面图']
 const FOLDER_TABS = [...IMAGE_MATERIAL_TYPES, '链接']
 const LINK_MATERIAL_TYPES = ['毛坯图', '效果图', '平面图']
+const MAX_UPLOAD_FILES = 9
+const MEDIA_ACCEPT = 'image/*,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v'
+
 const SPACES = [
   '客厅', '餐厅', '客餐厅',
   '厨房', '主卧', '次卧/儿童房',
@@ -48,10 +52,8 @@ const uploading = ref(false)
 const sharing = ref(false)
 const materialType = ref('毛坯图')
 const space = ref('客厅')
-const slots = ref([null, null])
-const fileInput0 = ref(null)
-const fileInput1 = ref(null)
-const fileInputs = [fileInput0, fileInput1]
+const slots = ref([])
+const fileInputRef = ref(null)
 
 const isLinkTab = computed(() => activeTab.value === '链接')
 const addressText = computed(() => {
@@ -110,9 +112,10 @@ watch(activeTab, () => {
   selectedIds.value = []
 })
 
-function displayName(fileName, room) {
-  const base = String(fileName || '图片').replace(/\.[^.]+$/, '') || '图片'
-  return `${base}-${room}`
+function displayName(fileName, room, kind = 'image') {
+  const fallback = kind === 'video' ? '视频' : '图片'
+  const base = String(fileName || fallback).replace(/\.[^.]+$/, '') || fallback
+  return room ? `${base}-${room}` : base
 }
 
 function todayText() {
@@ -133,7 +136,7 @@ function revokeSlot(slot) {
 
 function resetSlots() {
   for (const slot of slots.value) revokeSlot(slot)
-  slots.value = [null, null]
+  slots.value = []
 }
 
 function openUpload() {
@@ -163,9 +166,13 @@ function closeUpload() {
   resetSlots()
 }
 
-function pickFile(index) {
-  if (slots.value[index] || uploading.value) return
-  fileInputs[index].value?.click()
+const canPickMoreFiles = computed(
+  () => !uploading.value && slots.value.length < MAX_UPLOAD_FILES
+)
+
+function pickFiles() {
+  if (!canPickMoreFiles.value) return
+  fileInputRef.value?.click()
 }
 
 function compressImage(file) {
@@ -208,25 +215,48 @@ async function prepareUploadFile(file) {
   return compressImage(file)
 }
 
-function onFileChange(event, index) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (!file) return
-  if (!file.type.startsWith('image/')) {
-    message.warning('请上传图片')
+function slotFromFile(file) {
+  const video = isUnitGalleryVideoFile(file)
+  const image =
+    !video &&
+    (String(file.type || '').startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || ''))
+  if (!video && !image) return null
+  const kind = video ? 'video' : 'image'
+  return {
+    file,
+    name: file.name,
+    kind,
+    objectUrl: URL.createObjectURL(file)
+  }
+}
+
+function onFilesChange(event) {
+  const input = event.target
+  const files = [...(input.files || [])]
+  input.value = ''
+  if (!files.length) return
+  const next = [...slots.value]
+  let skipped = 0
+  for (const file of files) {
+    if (next.length >= MAX_UPLOAD_FILES) break
+    const slot = slotFromFile(file)
+    if (!slot) {
+      skipped += 1
+      continue
+    }
+    next.push(slot)
+  }
+  if (skipped) message.warning('仅支持图片或视频（mp4/mov/webm）')
+  if (!next.length && files.length) {
+    message.warning('请上传图片或视频')
     return
   }
-  revokeSlot(slots.value[index])
-  const next = [...slots.value]
-  next[index] = { file, name: file.name, objectUrl: URL.createObjectURL(file) }
   slots.value = next
 }
 
 function clearSlot(index) {
   revokeSlot(slots.value[index])
-  const next = [...slots.value]
-  next[index] = null
-  slots.value = next
+  slots.value = slots.value.filter((_, i) => i !== index)
 }
 
 function toggleSelect(id) {
@@ -330,6 +360,35 @@ async function shareSelectedLinks() {
   }
 }
 
+function rememberDeleted(dataset, id) {
+  if (id == null || id === '') return
+  const current = adminPlatformStore.loadDeletedRowIds()
+  const list = Array.isArray(current[dataset]) ? current[dataset].map(String) : []
+  const key = String(id)
+  if (!list.includes(key)) list.push(key)
+  current[dataset] = list
+  adminPlatformStore.saveDeletedRowIds(current)
+}
+
+function removeMedia(row) {
+  Modal.confirm({
+    title: '删除素材',
+    content: `确认删除「${row.name || '该文件'}」？`,
+    okType: 'danger',
+    onOk: () => {
+      const next = adminPlatformStore.loadUnitGalleryImages().filter((item) => item.id !== row.id)
+      if (!adminPlatformStore.saveUnitGalleryImages(next)) {
+        message.error('删除失败')
+        return
+      }
+      rememberDeleted('unitGalleryImages', row.id)
+      selectedIds.value = selectedIds.value.filter((id) => id !== row.id)
+      loadImages()
+      message.success('已删除')
+    }
+  })
+}
+
 function removeLink(row) {
   Modal.confirm({
     title: '删除链接',
@@ -378,28 +437,31 @@ function submitLinkUpload() {
 }
 
 async function submitUpload() {
-  const picked = slots.value.filter(Boolean)
+  const picked = slots.value
   if (!picked.length) {
-    message.warning('请上传图片')
+    message.warning('请上传图片或视频')
     return
   }
   uploading.value = true
   try {
     const created = []
     for (const slot of picked) {
-      const file = await prepareUploadFile(slot.file)
-      const data = await userApi.uploadImage(file)
+      const file =
+        slot.kind === 'video' ? slot.file : await prepareUploadFile(slot.file)
+      const data = await estateBuildingApi.uploadUnitGalleryMedia(file)
       const rawUrl = data?.image_url || data?.url
       if (!rawUrl) throw new Error('上传失败')
       const url = normalizeUnitGalleryStoredUrl(rawUrl)
+      const mediaType = data?.mediaType || (isUnitGalleryVideoFile(slot.file) ? 'video' : 'image')
       created.push({
         id: `ugi-${Date.now()}-${created.length}`,
         folderId: props.folder.id,
         buildingId: props.building.id,
         materialType: materialType.value,
         space: space.value,
-        name: displayName(slot.name, space.value),
+        name: displayName(slot.name, space.value, mediaType),
         url,
+        mediaType,
         uploadedAt: todayText(),
         uploader: userStore.username || '当前用户'
       })
@@ -453,7 +515,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div class="folder-actions">
-          <a-button type="primary" @click="openUpload">{{ isLinkTab ? '上传链接' : '上传图片' }}</a-button>
+          <a-button type="primary" @click="openUpload">{{ isLinkTab ? '上传链接' : '上传' }}</a-button>
           <a-button :loading="sharing" @click="shareSelected">分享</a-button>
         </div>
       </div>
@@ -490,7 +552,15 @@ onBeforeUnmount(() => {
       <div v-else-if="visibleImages.length" class="photo-grid">
         <article v-for="item in visibleImages" :key="item.id" class="photo-card">
           <div class="photo-frame">
-            <img :src="assetUrl(item.url)" :alt="item.name">
+            <video
+              v-if="isUnitGalleryVideoItem(item)"
+              :src="assetUrl(item.url)"
+              muted
+              playsinline
+              preload="metadata"
+              controls
+            />
+            <img v-else :src="assetUrl(item.url)" :alt="item.name">
             <button
               type="button"
               class="photo-check"
@@ -506,9 +576,12 @@ onBeforeUnmount(() => {
             <span>上传时间：{{ item.uploadedAt }}</span>
             <span>上传人：{{ item.uploader }}</span>
           </p>
+          <a-button type="link" size="small" danger class="photo-del" @click.stop="removeMedia(item)">
+            删除
+          </a-button>
         </article>
       </div>
-      <a-empty v-else description="当前分类还没有图片" />
+      <a-empty v-else description="当前分类还没有图片或视频" />
     </div>
 
     <a-modal
@@ -542,7 +615,7 @@ onBeforeUnmount(() => {
 
     <a-modal
       v-model:open="uploadOpen"
-      title="上传图片"
+      title="上传图片/视频"
       width="720px"
       :mask-closable="!uploading"
       :closable="!uploading"
@@ -573,34 +646,38 @@ onBeforeUnmount(() => {
           <span class="form-label required">上传<br><small>(图片/视频)</small></span>
           <div class="upload-slots">
             <button
-              v-for="index in 2"
-              :key="index"
+              v-for="(slot, index) in slots"
+              :key="`slot-${index}-${slot.name}`"
+              type="button"
+              class="upload-slot filled"
+            >
+              <video
+                v-if="slot.kind === 'video'"
+                :src="slot.objectUrl"
+                muted
+                playsinline
+                preload="metadata"
+              />
+              <img v-else :src="slot.objectUrl" alt="">
+              <span class="slot-remove" @click.stop="clearSlot(index)">
+                <X :size="14" />
+              </span>
+            </button>
+            <button
+              v-if="canPickMoreFiles"
               type="button"
               class="upload-slot"
-              :class="{ filled: slots[index - 1] }"
-              @click="pickFile(index - 1)"
+              @click="pickFiles"
             >
-              <template v-if="slots[index - 1]">
-                <img :src="slots[index - 1].objectUrl" alt="">
-                <span class="slot-remove" @click.stop="clearSlot(index - 1)">
-                  <X :size="14" />
-                </span>
-              </template>
-              <Plus v-else :size="22" class="slot-plus" />
+              <Plus :size="22" class="slot-plus" />
             </button>
             <input
-              ref="fileInput0"
+              ref="fileInputRef"
               type="file"
-              accept="image/*"
+              :accept="MEDIA_ACCEPT"
+              multiple
               class="hidden-input"
-              @change="onFileChange($event, 0)"
-            >
-            <input
-              ref="fileInput1"
-              type="file"
-              accept="image/*"
-              class="hidden-input"
-              @change="onFileChange($event, 1)"
+              @change="onFilesChange"
             >
           </div>
         </div>
@@ -700,6 +777,12 @@ onBeforeUnmount(() => {
     color: var(--gray-500);
     font-size: 12px;
   }
+
+  .photo-del {
+    margin-top: 4px;
+    padding: 0;
+    height: auto;
+  }
 }
 
 .photo-frame {
@@ -709,7 +792,8 @@ onBeforeUnmount(() => {
   border-radius: 2px;
   background: var(--gray-50);
 
-  img {
+  img,
+  video {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -777,6 +861,7 @@ onBeforeUnmount(() => {
 
 .upload-slots {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
 }
 
@@ -794,7 +879,8 @@ onBeforeUnmount(() => {
   background: var(--gray-0);
   cursor: pointer;
 
-  img {
+  img,
+  video {
     width: 100%;
     height: 100%;
     object-fit: cover;
