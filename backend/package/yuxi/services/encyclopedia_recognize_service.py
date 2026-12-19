@@ -1024,16 +1024,26 @@ async def get_encyclopedia_share(db: AsyncSession, share_id: str) -> dict:
     item = await EncyclopediaShareRepository(db).get(share_id)
     if item is None:
         raise ValueError("分享不存在或已失效")
-    data = item.to_public_dict()
+    # 始终以 DB outline 为准；测试机旧版 to_public_dict 只返回嵌套 outline，顶层 sheets 为空会导致 H5 白屏。
+    outline = item.outline if isinstance(item.outline, dict) else {}
+    sharer = outline.get("sharer") if isinstance(outline.get("sharer"), dict) else {}
+    data = {
+        "id": item.id,
+        "title": str(outline.get("title") or item.title or "鸿扬百科")[:80],
+        "parts": outline.get("parts") if isinstance(outline.get("parts"), list) else [],
+        "sheets": outline.get("sheets") if isinstance(outline.get("sheets"), list) else [],
+        "sharer": {
+            "name": str(sharer.get("name") or "")[:80],
+            "role": str(sharer.get("role") or "")[:64],
+            "branch": str(sharer.get("branch") or "")[:80],
+            "phone": str(sharer.get("phone") or "")[:32],
+        },
+    }
     resolved = await _resolve_outline_urls(
-        {
-            "title": data.get("title"),
-            "parts": data.get("parts"),
-            "sheets": data.get("sheets"),
-        }
+        {"title": data["title"], "parts": data["parts"], "sheets": data["sheets"]}
     )
-    data["parts"] = resolved.get("parts") or data.get("parts") or []
-    data["sheets"] = resolved.get("sheets") if isinstance(resolved.get("sheets"), list) else data.get("sheets") or []
+    data["parts"] = resolved.get("parts") or data["parts"] or []
+    data["sheets"] = resolved.get("sheets") if isinstance(resolved.get("sheets"), list) else data["sheets"] or []
     return data
 
 

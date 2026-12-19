@@ -33,10 +33,13 @@ function toggleItem(partIndex, groupIndex, itemIndex) {
 onMounted(async () => {
   try {
     const data = await encyclopediaApi.getShare(String(route.params.shareId || ''))
-    title.value = data.title || '鸿扬百科'
-    parts.value = data.parts || []
-    sheets.value = Array.isArray(data.sheets) ? data.sheets : []
-    sharer.value = data.sharer || { name: '', role: '', phone: '' }
+    const outline = data.outline && typeof data.outline === 'object' ? data.outline : {}
+    title.value = data.title || outline.title || '鸿扬百科'
+    parts.value = data.parts?.length ? data.parts : outline.parts || []
+    sheets.value = Array.isArray(data.sheets) && data.sheets.length
+      ? data.sheets
+      : (Array.isArray(outline.sheets) ? outline.sheets : [])
+    sharer.value = data.sharer || outline.sharer || { name: '', role: '', phone: '' }
     document.title = title.value
   } catch (err) {
     error.value = err?.message || '分享不存在或已失效'
