@@ -63,6 +63,7 @@ def test_row_payload_keeps_explicit_units_and_code():
 def test_floor_plan_rooms_reads_layout_not_type_code():
     assert floor_plan_rooms("A3户型") == (0, "户型")
     assert floor_plan_rooms("三室两厅") == (3, "三居")
+    assert floor_plan_rooms("三房两厅两卫") == (3, "三居")
     assert floor_plan_rooms("4居") == (4, "四居")
     unit = floor_plan_unit(index=1, title="A3户型", image="/public/estate-huxing/b1/01.jpg")
     assert unit["id"] == "fp-1"
@@ -78,5 +79,9 @@ def test_plan_upload_accepts_office_files_and_rejects_images():
     assert object_name.endswith(".pdf")
     assert content_type == "application/pdf"
 
-    with pytest.raises(ValueError, match="Word、Excel、PDF"):
+    name_cad, _, ctype_cad = plan_upload_target("立面.dwg")
+    assert name_cad == "立面.dwg"
+    assert ctype_cad == "application/acad"
+
+    with pytest.raises(ValueError, match="Word、Excel、PDF、CAD"):
         plan_upload_target("cover.png")

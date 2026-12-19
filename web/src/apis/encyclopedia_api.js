@@ -8,6 +8,8 @@ export const encyclopediaApi = {
     files.forEach((file) => formData.append('files', file))
     return apiPost(`/api/encyclopedia/files/${itemId}/images`, formData)
   },
+  addGalleryLink: (itemId, { url, name }) =>
+    apiPost(`/api/encyclopedia/files/${encodeURIComponent(itemId)}/links`, { url, name: name || '' }),
   saveFile: (file, name, fileType) => {
     const formData = new FormData()
     formData.append('file', file)

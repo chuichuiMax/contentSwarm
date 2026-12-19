@@ -10,23 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.repositories.estate_building_repository import EstateBuildingRepository
 from yuxi.services.estate_building_service import _error
+from yuxi.services.estate_erp_units import erp_estate_codes
 from yuxi.services.hi_run_designer_service import normalize_designer_store, looks_like_employee_code
 from yuxi.services.pm_qualification_match import branch_matches
 
 PHASE_STATUS_ID = {"设计": 1, "在建": 2, "竣工": 3}
 _SHOW_MANAGER_PHASES = frozenset({"在建", "竣工"})
-
-
-def erp_estate_codes(building_code: str, detail_profile: dict[str, Any] | None) -> list[str]:
-    profile = detail_profile if isinstance(detail_profile, dict) else {}
-    codes: list[str] = []
-    raw_codes = profile.get("erpEstateCodes")
-    if isinstance(raw_codes, list):
-        codes.extend(str(item).strip().upper() for item in raw_codes if str(item).strip())
-    code = (building_code or "").strip().upper()
-    if code.startswith("L") and code not in codes:
-        codes.insert(0, code)
-    return codes
 
 
 async def _resolve_person(

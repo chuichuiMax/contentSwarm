@@ -1,5 +1,6 @@
 import { apiGet, apiPut } from '@/apis/base'
 import { DATASET_NAMES, exportAdminPlatformBundle } from '@/utils/adminPlatformBundle'
+import { mergeListRows } from '@/utils/adminPlatformListMerge'
 
 const BUNDLE_URL = '/api/estate-buildings/admin-platform/bundle'
 
@@ -40,15 +41,7 @@ function dropBlankIdDuplicates(rows) {
 }
 
 function mergeLists(local, remote) {
-  const merged = []
-  const seen = new Set()
-  for (const row of [...(local || []), ...(remote || [])]) {
-    const key = rowKey(row)
-    if (!key || seen.has(key)) continue
-    seen.add(key)
-    merged.push(row)
-  }
-  return dropBlankIdDuplicates(merged)
+  return dropBlankIdDuplicates(mergeListRows(local, remote, { rowKey }))
 }
 
 function unionIds(left, right) {
@@ -107,6 +100,15 @@ export function scheduleAdminPlatformBundleSync() {
     pendingTimer = null
     pushBundle(exportAdminPlatformBundle())
   }, 600)
+}
+
+/** 立即推送 bundle（链接编辑等需要服务端马上读到最新行） */
+export async function flushAdminPlatformBundleSync() {
+  if (pendingTimer) {
+    clearTimeout(pendingTimer)
+    pendingTimer = null
+  }
+  await pushBundle(exportAdminPlatformBundle())
 }
 
 /**

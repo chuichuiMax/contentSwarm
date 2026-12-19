@@ -186,7 +186,11 @@ export const adminPlatformStore = {
     })
   },
   persistNewsMedia(entryId, previews) {
-    const stable = (previews || []).filter((src) => src && typeof src === 'string' && !src.startsWith('blob:'))
+    const stable = (previews || []).filter((src) => {
+      if (!src || typeof src !== 'string') return false
+      if (src.startsWith('blob:') || src.startsWith('data:')) return false
+      return true
+    })
     if (!stable.length) return false
     const map = this.loadBuildingNewsMedia()
     map[String(entryId)] = stable

@@ -18,6 +18,8 @@ const typeFilter = ref(undefined)
 const linkageFilter = ref('')
 const rows = ref([])
 const listTotal = ref(0)
+const listPage = ref(1)
+const pageSize = ref(10)
 
 const LINKAGE_FILTER_OPTIONS = [
   { label: '全部', value: '' },
@@ -103,7 +105,20 @@ function buildListParams() {
   if (cityFilter.value) params.city = cityFilter.value
   if (districtFilter.value) params.district = districtFilter.value
   if (typeFilter.value) params.type = typeFilter.value
+  params.page = listPage.value
+  params.page_size = pageSize.value
   return params
+}
+
+function onSearchOrRefresh() {
+  listPage.value = 1
+  load()
+}
+
+function onTablePageChange(page, size) {
+  listPage.value = page
+  pageSize.value = size
+  load()
 }
 
 async function load() {
@@ -122,6 +137,7 @@ async function load() {
 }
 
 watch([linkageFilter, cityFilter, districtFilter, typeFilter], () => {
+  listPage.value = 1
   load()
 })
 
@@ -339,7 +355,7 @@ onMounted(load)
           allow-clear
           placeholder="搜索楼盘名称 / 开发商 / 地址"
           class="search"
-          @press-enter="load"
+          @press-enter="onSearchOrRefresh"
         >
           <template #prefix><Search :size="16" /></template>
         </a-input>
@@ -369,7 +385,7 @@ onMounted(load)
           class="toolbar-filter"
           :options="BUILDING_TYPES.map((t) => ({ label: t, value: t }))"
         />
-        <a-button @click="load"><RefreshCw :size="15" /> 刷新</a-button>
+        <a-button @click="onSearchOrRefresh"><RefreshCw :size="15" /> 刷新</a-button>
         <span class="hint">共 {{ listTotal }} 条 · 数据已落库</span>
       </div>
 
@@ -377,7 +393,15 @@ onMounted(load)
         :data-source="rows"
         :loading="loading"
         row-key="id"
-        :pagination="{ pageSize: 10, showTotal: (t) => `共 ${t} 条` }"
+        :pagination="{
+          current: listPage,
+          pageSize,
+          total: listTotal,
+          showSizeChanger: true,
+          pageSizeOptions: ['10', '20', '50'],
+          showTotal: (t) => `共 ${t} 条`,
+          onChange: onTablePageChange
+        }"
         :scroll="{ x: 2800 }"
       >
         <a-table-column title="序号" key="seq" :width="64" fixed="left">

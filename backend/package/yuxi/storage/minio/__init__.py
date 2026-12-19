@@ -10,6 +10,7 @@ from .utils import (
     get_file_size,
     public_storage_site_path,
     upload_image_to_minio,
+    upload_building_news_media_to_minio,
     upload_unit_gallery_media_to_minio,
 )
 
@@ -27,6 +28,7 @@ __all__ = [
     "get_file_size",
     "generate_unique_filename",
     "upload_image_to_minio",
+    "upload_building_news_media_to_minio",
     "upload_unit_gallery_media_to_minio",
     "public_storage_site_path",
 ]

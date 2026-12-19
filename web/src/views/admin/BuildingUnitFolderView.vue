@@ -6,23 +6,40 @@ import { encyclopediaApi } from '@/apis/encyclopedia_api'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
-import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
+import {
+  ensureAdminPlatformBundle,
+  flushAdminPlatformBundleSync,
+  scheduleAdminPlatformBundleSync
+} from '@/utils/adminPlatformBundleSync'
 import { assetUrl } from '@/utils/assetUrl'
 import {
+  isUnitGalleryDocumentItem,
   isUnitGalleryVideoFile,
   isUnitGalleryVideoItem,
+  mediaKindFromUnitGalleryFile,
   mergeUnitGalleryImagesFromServer,
   mergeUnitGalleryLinksFromServer,
   normalizeUnitGalleryLinkUrl,
-  normalizeUnitGalleryStoredUrl
+  normalizeUnitGalleryStoredUrl,
+  unitGalleryDocumentIconUrl,
+  unitGalleryDocumentLabel,
+  unitGalleryItemMediaType
 } from '@/utils/unitGalleryAssets'
+import {
+  documentEmbedPreviewSrc,
+  publicFileAbsoluteUrl,
+  usesOfficeOnlinePreview
+} from '@/utils/officeDocumentPreview'
 import { useUserStore } from '@/stores/user'
+import { DECORATION_GALLERY_STYLES } from '@/data/decorationGalleryStyles'
 
 const IMAGE_MATERIAL_TYPES = ['毛坯图', '效果图', '平面图']
 const FOLDER_TABS = [...IMAGE_MATERIAL_TYPES, '链接']
 const LINK_MATERIAL_TYPES = ['毛坯图', '效果图', '平面图']
 const MAX_UPLOAD_FILES = 9
-const MEDIA_ACCEPT = 'image/*,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v'
+const MEDIA_ACCEPT =
+  'image/*,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,application/pdf,application/acad,application/x-dwg,application/dxf'
+const SHAREABLE_MEDIA = new Set(['image', 'video', 'pdf'])
 
 const SPACES = [
   '客厅', '餐厅', '客餐厅',
@@ -46,14 +63,20 @@ const links = ref([])
 const selectedIds = ref([])
 const uploadOpen = ref(false)
 const linkUploadOpen = ref(false)
+const linkEditingId = ref('')
 const linkUrl = ref('')
 const linkMaterialType = ref('毛坯图')
+const linkDesignStyle = ref(undefined)
+const linkRemark = ref('')
+const linkDesignStyleOptions = DECORATION_GALLERY_STYLES.map((label) => ({ value: label, label }))
 const uploading = ref(false)
 const sharing = ref(false)
 const materialType = ref('毛坯图')
 const space = ref('客厅')
 const slots = ref([])
 const fileInputRef = ref(null)
+const docPreviewOpen = ref(false)
+const docPreviewItem = ref(null)
 
 const isLinkTab = computed(() => activeTab.value === '链接')
 const addressText = computed(() => {
@@ -113,9 +136,52 @@ watch(activeTab, () => {
 })
 
 function displayName(fileName, room, kind = 'image') {
-  const fallback = kind === 'video' ? '视频' : '图片'
+  const fallback =
+    { video: '视频', pdf: 'PDF', word: 'Word', excel: 'Excel', ppt: 'PPT', cad: 'CAD' }[kind] || '图片'
   const base = String(fileName || fallback).replace(/\.[^.]+$/, '') || fallback
   return room ? `${base}-${room}` : base
+}
+
+function mediaKindLabel(kind) {
+  if (kind && kind !== 'image' && kind !== 'video') return unitGalleryDocumentLabel(kind)
+  return kind === 'video' ? '视频' : '图片'
+}
+
+const docPreviewKind = computed(() =>
+  docPreviewItem.value ? unitGalleryItemMediaType(docPreviewItem.value) : ''
+)
+
+const docPreviewSrc = computed(() => {
+  if (!docPreviewItem.value?.url) return ''
+  return documentEmbedPreviewSrc(docPreviewItem.value.url, docPreviewKind.value)
+})
+
+function openDocumentItem(item) {
+  if (!item?.url) {
+    message.warning('文件地址无效')
+    return
+  }
+  const kind = unitGalleryItemMediaType(item)
+  if (kind === 'cad') {
+    downloadDocumentItem(item)
+    return
+  }
+  docPreviewItem.value = item
+  docPreviewOpen.value = true
+}
+
+function closeDocumentPreview() {
+  docPreviewOpen.value = false
+  docPreviewItem.value = null
+}
+
+function downloadDocumentItem(item = docPreviewItem.value) {
+  const url = publicFileAbsoluteUrl(item?.url)
+  if (!url) {
+    message.warning('文件地址无效')
+    return
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 function todayText() {
@@ -151,14 +217,29 @@ function openUpload() {
 }
 
 function openLinkUpload() {
+  linkEditingId.value = ''
   linkMaterialType.value = '毛坯图'
+  linkDesignStyle.value = undefined
+  linkRemark.value = ''
   linkUrl.value = ''
+  linkUploadOpen.value = true
+}
+
+function openLinkEdit(row) {
+  linkEditingId.value = String(row?.id || '')
+  linkMaterialType.value = row?.materialType || '毛坯图'
+  linkDesignStyle.value = row?.designStyle || undefined
+  linkRemark.value = row?.remark || ''
+  linkUrl.value = row?.url || ''
   linkUploadOpen.value = true
 }
 
 function closeLinkUpload() {
   linkUploadOpen.value = false
+  linkEditingId.value = ''
   linkUrl.value = ''
+  linkDesignStyle.value = undefined
+  linkRemark.value = ''
 }
 
 function closeUpload() {
@@ -169,6 +250,13 @@ function closeUpload() {
 const canPickMoreFiles = computed(
   () => !uploading.value && slots.value.length < MAX_UPLOAD_FILES
 )
+
+const uploadAccept = computed(() => {
+  if (materialType.value === '平面图') {
+    return 'image/*,.png,.jpg,.jpeg,.webp,.dwg,.dxf,application/acad,application/x-dwg,application/dxf'
+  }
+  return MEDIA_ACCEPT
+})
 
 function pickFiles() {
   if (!canPickMoreFiles.value) return
@@ -216,17 +304,14 @@ async function prepareUploadFile(file) {
 }
 
 function slotFromFile(file) {
-  const video = isUnitGalleryVideoFile(file)
-  const image =
-    !video &&
-    (String(file.type || '').startsWith('image/') || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(file.name || ''))
-  if (!video && !image) return null
-  const kind = video ? 'video' : 'image'
+  const kind = mediaKindFromUnitGalleryFile(file)
+  if (!kind) return null
+  const objectUrl = kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : ''
   return {
     file,
     name: file.name,
     kind,
-    objectUrl: URL.createObjectURL(file)
+    objectUrl
   }
 }
 
@@ -246,9 +331,9 @@ function onFilesChange(event) {
     }
     next.push(slot)
   }
-  if (skipped) message.warning('仅支持图片或视频（mp4/mov/webm）')
+  if (skipped) message.warning('支持图片、视频、PDF、Excel、Word、PPT、CAD（dwg/dxf）')
   if (!next.length && files.length) {
-    message.warning('请上传图片或视频')
+    message.warning('请选择有效文件')
     return
   }
   slots.value = next
@@ -301,17 +386,21 @@ async function shareSelected() {
   }
   const picked = visibleImages.value.filter((item) => selectedIds.value.includes(item.id))
   if (!picked.length) {
-    message.warning('请选择要分享的图片')
+    message.warning('请选择要分享的素材')
     return
   }
   const sheets = picked
-    .map((item) => ({
-      title: item.name || '图片',
-      url: shareImagePath(item.url)
-    }))
-    .filter((sheet) => sheet.url.startsWith('/public/'))
+    .map((item) => {
+      const kind = unitGalleryItemMediaType(item)
+      return {
+        title: item.name || mediaKindLabel(kind),
+        url: shareImagePath(item.url),
+        kind: kind === 'video' || kind === 'pdf' ? kind : 'image'
+      }
+    })
+    .filter((sheet) => SHAREABLE_MEDIA.has(sheet.kind) && sheet.url.startsWith('/public/'))
   if (!sheets.length) {
-    message.error('所选图片地址无效，无法生成分享链接')
+    message.error('所选素材无法分享（仅支持图片、视频、PDF）')
     return
   }
   sharing.value = true
@@ -403,24 +492,71 @@ function removeLink(row) {
       const tombstones = adminPlatformStore.loadDeletedRowIds()
       const blocked = new Set([...(tombstones.unitGalleryLinks || []), String(row.id)])
       adminPlatformStore.saveDeletedRowIds({ ...tombstones, unitGalleryLinks: [...blocked] })
+      scheduleAdminPlatformBundleSync()
       loadLinks()
       message.success('已删除')
     }
   })
 }
 
-function submitLinkUpload() {
+async function submitLinkUpload() {
   const normalized = normalizeUnitGalleryLinkUrl(linkUrl.value)
   if (!normalized || !/^https?:\/\/.+/i.test(normalized)) {
     message.warning('请输入有效链接')
     return Promise.reject(new Error('link'))
   }
+  const patch = {
+    folderId: props.folder.id,
+    materialType: linkMaterialType.value,
+    designStyle: linkDesignStyle.value || '',
+    remark: (linkRemark.value || '').trim().slice(0, 200),
+    url: normalized
+  }
+  if (linkEditingId.value) {
+    const editId = linkEditingId.value
+    const stamp = uploadedAtText()
+    const applyEdit = (item) => ({ ...item, ...patch, updatedAt: stamp })
+    const all = adminPlatformStore.loadUnitGalleryLinks().map((item) =>
+      String(item.id) === editId ? applyEdit(item) : item
+    )
+    if (!adminPlatformStore.saveUnitGalleryLinks(all)) {
+      message.error('保存失败')
+      return Promise.reject(new Error('save'))
+    }
+    try {
+      const data = await estateBuildingApi.updateUnitGalleryLink(editId, patch)
+      const updated = data?.link
+      if (updated && typeof updated === 'object') {
+        const synced = adminPlatformStore.loadUnitGalleryLinks().map((item) =>
+          String(item.id) === editId ? { ...item, ...updated } : item
+        )
+        adminPlatformStore.saveUnitGalleryLinks(synced)
+      }
+    } catch (err) {
+      const status = err?.status ?? err?.response?.status
+      if (status !== 404) {
+        message.warning(err?.message || '服务端未更新，已保存本机并同步 bundle')
+      }
+    }
+    try {
+      await flushAdminPlatformBundleSync()
+    } catch {
+      scheduleAdminPlatformBundleSync()
+    }
+    activeTab.value = '链接'
+    links.value = adminPlatformStore.unitGalleryLinksForFolder(props.folder.id)
+    closeLinkUpload()
+    message.success('链接已更新')
+    return
+  }
   const entry = {
     id: `ugl-${Date.now()}`,
     folderId: props.folder.id,
     buildingId: props.building.id,
-    materialType: linkMaterialType.value,
-    url: normalized,
+    materialType: patch.materialType,
+    designStyle: patch.designStyle,
+    remark: patch.remark,
+    url: patch.url,
     uploadedAt: uploadedAtText(),
     uploader: userStore.username || '当前用户'
   }
@@ -430,6 +566,7 @@ function submitLinkUpload() {
     message.error('保存失败')
     return Promise.reject(new Error('save'))
   }
+  scheduleAdminPlatformBundleSync()
   activeTab.value = '链接'
   loadLinks()
   closeLinkUpload()
@@ -439,29 +576,31 @@ function submitLinkUpload() {
 async function submitUpload() {
   const picked = slots.value
   if (!picked.length) {
-    message.warning('请上传图片或视频')
+    message.warning('请选择文件')
     return
   }
   uploading.value = true
   try {
     const created = []
+    const itemSpace = materialType.value === '平面图' ? '' : space.value
     for (const slot of picked) {
       const file =
-        slot.kind === 'video' ? slot.file : await prepareUploadFile(slot.file)
+        slot.kind === 'image' ? await prepareUploadFile(slot.file) : slot.file
       const data = await estateBuildingApi.uploadUnitGalleryMedia(file)
       const rawUrl = data?.image_url || data?.url
       if (!rawUrl) throw new Error('上传失败')
       const url = normalizeUnitGalleryStoredUrl(rawUrl)
-      const mediaType = data?.mediaType || (isUnitGalleryVideoFile(slot.file) ? 'video' : 'image')
+      const kind =
+        data?.mediaType || mediaKindFromUnitGalleryFile(slot.file) || (isUnitGalleryVideoFile(slot.file) ? 'video' : 'image')
       created.push({
         id: `ugi-${Date.now()}-${created.length}`,
         folderId: props.folder.id,
         buildingId: props.building.id,
         materialType: materialType.value,
-        space: space.value,
-        name: displayName(slot.name, space.value, mediaType),
+        space: itemSpace,
+        name: displayName(slot.name, itemSpace, kind),
         url,
-        mediaType,
+        mediaType: kind,
         uploadedAt: todayText(),
         uploader: userStore.username || '当前用户'
       })
@@ -472,6 +611,8 @@ async function submitUpload() {
       message.error('图片已上传，但列表保存失败')
       return
     }
+    scheduleAdminPlatformBundleSync()
+    images.value = adminPlatformStore.unitGalleryImagesForFolder(props.folder.id)
     activeTab.value = materialType.value
     loadFolderData()
     closeUpload()
@@ -538,11 +679,18 @@ onBeforeUnmount(() => {
               <a :href="record.url" target="_blank" rel="noopener noreferrer" class="link-url">{{ record.url }}</a>
             </template>
           </a-table-column>
+          <a-table-column title="备注" data-index="remark" key="remark" :width="160">
+            <template #default="{ record }">{{ record.remark || '—' }}</template>
+          </a-table-column>
+          <a-table-column title="风格" data-index="designStyle" key="designStyle" :width="120">
+            <template #default="{ record }">{{ record.designStyle || '—' }}</template>
+          </a-table-column>
           <a-table-column title="素材类型" data-index="materialType" key="materialType" :width="120" />
           <a-table-column title="上传人" data-index="uploader" key="uploader" :width="100" />
           <a-table-column title="上传时间" data-index="uploadedAt" key="uploadedAt" :width="180" />
-          <a-table-column title="操作" key="action" :width="88">
+          <a-table-column title="操作" key="action" :width="128">
             <template #default="{ record }">
+              <a-button type="link" @click="openLinkEdit(record)">编辑</a-button>
               <a-button type="link" danger @click="removeLink(record)">删除</a-button>
             </template>
           </a-table-column>
@@ -560,12 +708,27 @@ onBeforeUnmount(() => {
               preload="metadata"
               controls
             />
-            <img v-else :src="assetUrl(item.url)" :alt="item.name">
+            <img v-else-if="!isUnitGalleryDocumentItem(item)" :src="assetUrl(item.url)" :alt="item.name">
+            <div
+              v-else
+              class="doc-thumb"
+              role="button"
+              tabindex="0"
+              @click="openDocumentItem(item)"
+              @keydown.enter="openDocumentItem(item)"
+            >
+              <img
+                class="doc-thumb-icon"
+                :src="unitGalleryDocumentIconUrl(unitGalleryItemMediaType(item))"
+                :alt="mediaKindLabel(unitGalleryItemMediaType(item))"
+              >
+              <span>{{ mediaKindLabel(unitGalleryItemMediaType(item)) }}</span>
+            </div>
             <button
               type="button"
               class="photo-check"
               :class="{ on: selectedIds.includes(item.id) }"
-              :aria-label="selectedIds.includes(item.id) ? '取消选择' : '选择图片'"
+              :aria-label="selectedIds.includes(item.id) ? '取消选择' : '选择素材'"
               @click="toggleSelect(item.id)"
             >
               <Check :size="14" />
@@ -576,17 +739,50 @@ onBeforeUnmount(() => {
             <span>上传时间：{{ item.uploadedAt }}</span>
             <span>上传人：{{ item.uploader }}</span>
           </p>
-          <a-button type="link" size="small" danger class="photo-del" @click.stop="removeMedia(item)">
-            删除
-          </a-button>
+          <div class="photo-actions">
+            <a-button
+              v-if="isUnitGalleryDocumentItem(item)"
+              type="link"
+              size="small"
+              @click.stop="openDocumentItem(item)"
+            >
+              打开
+            </a-button>
+            <a-button type="link" size="small" danger @click.stop="removeMedia(item)">
+              删除
+            </a-button>
+          </div>
         </article>
       </div>
-      <a-empty v-else description="当前分类还没有图片或视频" />
+      <a-empty v-else description="当前分类还没有素材" />
     </div>
 
     <a-modal
+      v-model:open="docPreviewOpen"
+      :title="docPreviewItem?.name || '文档预览'"
+      width="min(960px, 94vw)"
+      destroy-on-close
+      :footer="null"
+      @cancel="closeDocumentPreview"
+    >
+      <p v-if="usesOfficeOnlinePreview(docPreviewKind)" class="doc-preview-hint">
+        使用 Office 在线预览（文件须公网可访问）。体积很大的 PPT 可能无法加载，请点击下方「下载原文件」用 Office/WPS 打开。
+      </p>
+      <iframe
+        v-if="docPreviewSrc"
+        class="doc-preview-iframe"
+        :src="docPreviewSrc"
+        :title="docPreviewItem?.name || '文档预览'"
+      />
+      <div class="doc-preview-actions">
+        <a-button @click="downloadDocumentItem()">下载原文件</a-button>
+        <a-button type="primary" @click="closeDocumentPreview">关闭</a-button>
+      </div>
+    </a-modal>
+
+    <a-modal
       v-model:open="linkUploadOpen"
-      title="上传链接"
+      :title="linkEditingId ? '编辑链接' : '上传链接'"
       width="720px"
       :mask-closable="true"
       @cancel="closeLinkUpload"
@@ -607,6 +803,27 @@ onBeforeUnmount(() => {
           </a-radio-group>
         </div>
         <div class="form-row">
+          <span class="form-label">备注</span>
+          <a-input
+            v-model:value="linkRemark"
+            placeholder="选填"
+            allow-clear
+            :maxlength="200"
+            show-count
+          />
+        </div>
+        <div class="form-row">
+          <span class="form-label">风格</span>
+          <a-select
+            v-model:value="linkDesignStyle"
+            placeholder="选填，与案例图库风格一致"
+            show-search
+            allow-clear
+            :options="linkDesignStyleOptions"
+            class="link-style-select"
+          />
+        </div>
+        <div class="form-row">
           <span class="form-label required">上传链接</span>
           <a-input v-model:value="linkUrl" placeholder="https://example.com" allow-clear />
         </div>
@@ -615,7 +832,7 @@ onBeforeUnmount(() => {
 
     <a-modal
       v-model:open="uploadOpen"
-      title="上传图片/视频"
+      title="上传素材"
       width="720px"
       :mask-closable="!uploading"
       :closable="!uploading"
@@ -636,14 +853,17 @@ onBeforeUnmount(() => {
             <a-radio v-for="item in IMAGE_MATERIAL_TYPES" :key="item" :value="item">{{ item }}</a-radio>
           </a-radio-group>
         </div>
-        <div class="form-row">
+        <div v-if="materialType !== '平面图'" class="form-row">
           <span class="form-label required">空间</span>
           <a-radio-group v-model:value="space" class="space-grid">
             <a-radio v-for="item in SPACES" :key="item" :value="item">{{ item }}</a-radio>
           </a-radio-group>
         </div>
+        <p v-else class="form-hint">平面图支持上传 CAD 图纸（.dwg / .dxf）或图片，无需选择空间；点击 CAD 卡片将下载原文件。</p>
         <div class="form-row">
-          <span class="form-label required">上传<br><small>(图片/视频)</small></span>
+          <span class="form-label required">
+            上传<br><small>{{ materialType === '平面图' ? '(图/CAD)' : '(图/视频/文档)' }}</small>
+          </span>
           <div class="upload-slots">
             <button
               v-for="(slot, index) in slots"
@@ -658,7 +878,14 @@ onBeforeUnmount(() => {
                 playsinline
                 preload="metadata"
               />
-              <img v-else :src="slot.objectUrl" alt="">
+              <img v-else-if="slot.objectUrl" :src="slot.objectUrl" alt="">
+              <span v-else class="slot-doc">
+                <img
+                  class="slot-doc-icon"
+                  :src="unitGalleryDocumentIconUrl(slot.kind)"
+                  :alt="mediaKindLabel(slot.kind)"
+                >
+              </span>
               <span class="slot-remove" @click.stop="clearSlot(index)">
                 <X :size="14" />
               </span>
@@ -674,7 +901,7 @@ onBeforeUnmount(() => {
             <input
               ref="fileInputRef"
               type="file"
-              :accept="MEDIA_ACCEPT"
+              :accept="uploadAccept"
               multiple
               class="hidden-input"
               @change="onFilesChange"
@@ -798,6 +1025,32 @@ onBeforeUnmount(() => {
     height: 100%;
     object-fit: cover;
   }
+
+  .doc-thumb {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    height: 100%;
+    color: var(--gray-600);
+    font-size: 13px;
+    cursor: pointer;
+  }
+
+  .doc-thumb-icon {
+    width: 48px;
+    height: 48px;
+    object-fit: contain;
+  }
+}
+
+.photo-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .photo-check {
@@ -890,6 +1143,20 @@ onBeforeUnmount(() => {
     border-style: solid;
     cursor: default;
   }
+
+  .slot-doc {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 8px;
+  }
+
+  .slot-doc-icon {
+    width: 40px;
+    height: 40px;
+    object-fit: contain;
+  }
 }
 
 .slot-plus {
@@ -910,5 +1177,27 @@ onBeforeUnmount(() => {
 
 .hidden-input {
   display: none;
+}
+
+.doc-preview-hint {
+  margin: 0 0 12px;
+  color: var(--gray-600);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.doc-preview-iframe {
+  width: 100%;
+  min-height: min(72vh, 760px);
+  border: none;
+  border-radius: 8px;
+  background: var(--gray-50);
+}
+
+.doc-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
 }
 </style>

@@ -312,7 +312,7 @@ export const BUILDING_NEWS_SEED = [
     buildingId: 0,
     author: '张三 · 长沙芙蓉店 · 家装顾问',
     publishedAt: '2026-11-06 14:20:20',
-    content: '这里是一线更新动态时自定义录入的文案',
+    content: '',
     hasMedia: true
   },
   {

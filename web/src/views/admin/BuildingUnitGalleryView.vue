@@ -60,9 +60,8 @@ function galleryLocation(extra = {}) {
 async function loadBuilding() {
   await ensureAdminPlatformBundle()
   try {
-    const data = await estateBuildingApi.listBuildings()
-    const rows = Array.isArray(data?.buildings) ? data.buildings : []
-    building.value = rows.find((row) => String(row.id) === buildingId.value) || null
+    const data = await estateBuildingApi.getBuilding(buildingId.value)
+    building.value = data?.building ?? null
   } catch (err) {
     message.error(err?.message || '加载楼盘失败')
     building.value = null

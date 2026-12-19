@@ -32,9 +32,6 @@ REPO = Path(__file__).resolve().parents[2]
 
 FILES = [
     "backend/package/yuxi/services/admin_platform_bundle_service.py",
-    "backend/package/yuxi/storage/postgres/models_content.py",
-    "backend/server/routers/mp_router.py",
-    "backend/server/routers/estate_building_router.py",
 ]
 
 VERIFY_SCRIPT = r"""

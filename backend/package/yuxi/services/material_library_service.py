@@ -329,6 +329,13 @@ class MaterialCategoryCreate(BaseModel):
     design_style: str | None = Field(default=None, max_length=32)
     building_name: str | None = Field(default=None, max_length=80)
     area: str | None = Field(default=None, max_length=32)
+    owner_name: str | None = Field(default=None, max_length=80)
+    unit_layout: str | None = Field(default=None, max_length=32)
+    basic_decoration: str | None = Field(default=None, max_length=32)
+    wood_products: str | None = Field(default=None, max_length=32)
+    main_materials: str | None = Field(default=None, max_length=32)
+    designer_name: str | None = Field(default=None, max_length=80)
+    designer_phone: str | None = Field(default=None, max_length=20)
     audience_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("name")
@@ -360,6 +367,13 @@ class MaterialCategoryUpdate(BaseModel):
     design_style: str | None = Field(default=None, max_length=32)
     building_name: str | None = Field(default=None, max_length=80)
     area: str | None = Field(default=None, max_length=32)
+    owner_name: str | None = Field(default=None, max_length=80)
+    unit_layout: str | None = Field(default=None, max_length=32)
+    basic_decoration: str | None = Field(default=None, max_length=32)
+    wood_products: str | None = Field(default=None, max_length=32)
+    main_materials: str | None = Field(default=None, max_length=32)
+    designer_name: str | None = Field(default=None, max_length=80)
+    designer_phone: str | None = Field(default=None, max_length=20)
     audience_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("name")
@@ -447,6 +461,64 @@ def is_enterprise_case_root(category: ContentMaterialCategory | None) -> bool:
         and not category.parent_id
         and (category.image_design_role == "reference" or category.name == "案例图库")
     )
+
+
+CASE_GALLERY_PROFILE_FIELDS = (
+    "owner_name",
+    "unit_layout",
+    "basic_decoration",
+    "wood_products",
+    "main_materials",
+    "designer_name",
+    "designer_phone",
+)
+_CASE_GALLERY_PROFILE_LABELS = {
+    "owner_name": "业主姓名",
+    "unit_layout": "户型",
+    "basic_decoration": "基础装修",
+    "wood_products": "木制品",
+    "main_materials": "主材",
+    "designer_name": "设计师姓名",
+    "designer_phone": "设计师电话",
+}
+_CASE_GALLERY_PROFILE_MAX_LEN = {
+    "owner_name": 80,
+    "unit_layout": 32,
+    "basic_decoration": 32,
+    "wood_products": 32,
+    "main_materials": 32,
+    "designer_name": 80,
+    "designer_phone": 20,
+}
+
+
+def _case_gallery_profile_values(source: Any) -> dict[str, str]:
+    getter = source.get if isinstance(source, dict) else lambda key, default=None: getattr(source, key, default)
+    return {
+        field: str(getter(field, "") or "").strip()[: _CASE_GALLERY_PROFILE_MAX_LEN[field]]
+        for field in CASE_GALLERY_PROFILE_FIELDS
+    }
+
+
+def _has_any_case_gallery_profile_input(source: Any) -> bool:
+    return any(_case_gallery_profile_values(source).values())
+
+
+def parse_case_gallery_profile(source: Any, *, required: bool) -> dict[str, str]:
+    profile = _case_gallery_profile_values(source)
+    if not required and not any(profile.values()):
+        return {}
+    if required:
+        for field in CASE_GALLERY_PROFILE_FIELDS:
+            if not profile[field]:
+                raise _error(
+                    422,
+                    "MATERIAL_CASE_PROFILE_REQUIRED",
+                    f"请输入{_CASE_GALLERY_PROFILE_LABELS[field]}",
+                )
+        if not re.fullmatch(r"1[3-9]\d{9}", profile["designer_phone"], flags=re.ASCII):
+            raise _error(422, "MATERIAL_DESIGNER_PHONE_INVALID", "请输入正确的设计师电话")
+    return profile
 
 
 def is_enterprise_generated_root(category: ContentMaterialCategory | None) -> bool:
@@ -2219,12 +2291,24 @@ async def create_material_category(
                 "MATERIAL_GALLERY_DETAILS_PARENT_INVALID",
                 "设计风格、楼盘名称和面积仅适用于装修与家居二级图库",
             )
+        if _has_any_case_gallery_profile_input(payload) and not is_enterprise_case_root(parent):
+            raise _error(
+                422,
+                "MATERIAL_CASE_PROFILE_PARENT_INVALID",
+                "案例扩展信息仅适用于案例图库二级图库",
+            )
     elif payload.material_type == "image":
         if payload.design_style or payload.building_name or payload.area:
             raise _error(
                 422,
                 "MATERIAL_GALLERY_DETAILS_PARENT_INVALID",
                 "设计风格、楼盘名称和面积仅适用于装修与家居二级图库",
+            )
+        if _has_any_case_gallery_profile_input(payload):
+            raise _error(
+                422,
+                "MATERIAL_CASE_PROFILE_PARENT_INVALID",
+                "案例扩展信息仅适用于案例图库二级图库",
             )
         industry_slug = await _validate_industry_slug(db, payload.industry_slug) or "uncategorized"
     if visibility == "enterprise" and (payload.material_type != "image" or not _is_admin(user)):
@@ -2241,6 +2325,9 @@ async def create_material_category(
         formatted = format_enterprise_case_gallery_display_name(building_name, design_style, area)
         if formatted:
             category_name = formatted
+    case_gallery_profile: dict[str, str] = {}
+    if payload.material_type == "image" and parent and is_enterprise_case_root(parent):
+        case_gallery_profile = parse_case_gallery_profile(payload, required=True)
     try:
         category = await repo.create_category(
             owner_uid=parent.owner_uid if parent else _owner_uid(user),
@@ -2257,6 +2344,7 @@ async def create_material_category(
             design_style=design_style or None,
             building_name=building_name or None,
             area=area or None,
+            case_gallery_profile=case_gallery_profile,
             audience_id=audience_id,
             name=category_name,
             description=payload.description.strip(),
@@ -2435,6 +2523,26 @@ async def update_material_category(
                     category.design_style = design_style
                     category.building_name = building_name
                     category.area = area
+    if any(field in changes for field in CASE_GALLERY_PROFILE_FIELDS):
+        if material_type != "image" or not category.parent_id:
+            raise _error(
+                422,
+                "MATERIAL_CASE_PROFILE_PARENT_INVALID",
+                "案例扩展信息仅适用于案例图库二级图库",
+            )
+        parent = await repo.get_category(_owner_uid(user), material_type, category.parent_id)
+        if parent is None or not is_enterprise_case_root(parent):
+            raise _error(
+                422,
+                "MATERIAL_CASE_PROFILE_PARENT_INVALID",
+                "案例扩展信息仅适用于案例图库二级图库",
+            )
+        existing = ContentMaterialCategory._case_gallery_profile_fields(category.case_gallery_profile)
+        merged = {
+            **existing,
+            **{field: str(changes[field] or "").strip() for field in CASE_GALLERY_PROFILE_FIELDS if field in changes},
+        }
+        category.case_gallery_profile = parse_case_gallery_profile(merged, required=True)
     category.updated_at = utc_now_naive()
     _audit_material(db, user, actor_user, "material.gallery.update", category_id=category.id, changes=changes)
     try:

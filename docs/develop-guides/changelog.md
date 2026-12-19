@@ -1,5 +1,27 @@
 # 未发布
 
+- 楼盘动态：PC 与小程序新增页取消配图数量上限，支持多次添加图片/视频；小程序「新增动态」与 PC 弹窗文案对齐；动态列表展示视频预览。
+- 企业「案例图库」新建/编辑二级图库：除楼盘、面积、风格外，必填业主姓名、户型、基础装修/木制品/主材金额、设计师姓名与电话；小程序进入案例文件夹后展示信息卡片，并支持拨打设计师电话。
+- 本地脚本 `import_fang_loupan_photos_prod.py` + 一键 `run_import_loupan_photos_prod_remote.ps1`（SCP 至生产 `api-dev` 导入）：`loupan_photos` 户型 → `floor_plans`，相册 → `detail_profile.photoAlbum`；断点 `_import_loupan_photos_checkpoint.json`。户型布局从房天下 `photo/list_900.htm` 按 `d_house/d_other` 图片 id 匹配 manifest `detail_url`（支持 `1厨` 文案解析为室厅卫）。批量户型仅处理本地含 `户型`/`户型图` 图片的楼盘；断点修复单元素 JSON 数组。
+- 户型图库「平面图」上传支持 CAD（`.dwg` / `.dxf`）与图片：PC 选平面图时不选空间、文件选择器含 CAD，列表展示 CAD 图标，点击下载原文件；后端 MinIO 分类与小程序平面图上传入口已对齐。
+- 修复户型图库链接**编辑后列表被旧数据覆盖**：本地先写入并打 `updatedAt`，立即同步 bundle；服务端 PUT 同步更新 `updatedAt`，合并时以较新版本为准。
+- 楼盘户型图库「链接」Tab：支持**编辑**链接（链接、备注、风格、素材类型）；PC 与小程序共用 `PUT .../unit-gallery-links/{linkId}` 更新 bundle。
+- 楼盘户型图库「链接」Tab：列表与上传弹窗增加**备注**字段（选填，≤200 字）；小程序链接卡片与上传同步展示/提交 `remark`。
+- 楼盘户型图库「链接」Tab：列表与上传弹窗增加**风格**字段（选填），选项与案例图库 `DECORATION_GALLERY_STYLES` 一致；小程序链接列表与上传同步。
+- 楼盘详情「基本信息」展示开盘时间、交房时间（取值 `detailProfile.openingTime` / `deliveryTime`，房天下同步已写入）；小程序楼盘详情同源展示，并合并 `detailProfile` 规划指标。
+- 楼盘动态保存：未填写文案时不再写入占位句「这里是一线更新动态时自定义录入的文案」，仅保存图片/视频与真实正文。
+- 整体产品方案：一次上传多个文件时列表按**每个文件一条记录**写入（列表页与楼盘详情 Tab 行为一致）；历史一条记录多附件的数据仍可查看。
+- 鸿扬百科图库文件夹支持上传 CAD（`.dwg` / `.dxf`，单文件≤300MB）；图库卡片展示 CAD 图标，预览为下载/新窗口打开；小程序图库列表同步 `cad` 类型与图标。
+- PC「整体产品方案」列表与楼盘详情 Tab 上传支持 CAD（`.dwg` / `.dxf`），与 Word/Excel/PDF 相同多文件上传与存储。
+- 户型图库 / 百科图库：点击 PPT、Word、Excel 在弹窗内用 Office 在线查看器预览（PDF 仍为页内 iframe）；超大文件可「下载原文件」。
+- 修复 `PUT /api/estate-buildings/admin-platform/bundle` 500：合并 bundle 时 `uploadedAt` 仅日期（无时分秒）导致 `_parse_loose_datetime` 抛错。
+- 修复户型图库上传成功但列表不展示：`mergeUnitGalleryImagesFromServer` 改为与 bundle 一致的按 id 合并本机与服务器记录，避免拉取列表时用旧 bundle 覆盖刚上传的 PPT/文档。
+- 户型图库文档（含 PPT）单文件上传上限由 300MB 调整为 **500MB**；Nginx 为 PC/小程序户型图库上传接口单独配置 **550MB** `client_max_body_size`，避免大 PPT 在网关层 413。
+- PC「整体产品方案」列表页与楼盘详情「整体产品方案」Tab：上传弹窗支持一次选择多个 Word/Excel/PDF/CAD（最多 20 个），每个文件生成列表一条记录；小程序楼盘详情展示并可分别打开各附件。
+- 楼盘户型图库文件夹支持上传图片、视频、PDF、Excel、Word、PPT（链接 Tab 不变）；列表展示彩色文档图标（与知识库文件类型图标同源）；分享支持勾选图片、视频、PDF（与鸿扬百科同源 H5）。
+- 鸿扬百科图库支持上传图片、视频、PDF、Excel、Word、PPT，并支持添加 http(s) 外链；图库内 PDF/Word/Excel/PPT 展示彩色文档图标（与户型图库同源）；分享页与 H5 支持展示已选图片、视频、PDF。
+- 楼盘列表 `GET /api/estate-buildings` 默认分页（`page=1`、`page_size=20`，最大 100），不再无参拉全量；新增 PC 同源 `GET /api/estate-buildings/{id}` 详情；楼盘管理页改为服务端分页。
+- 楼盘列表/详情/小程序同源接口：设计、在建、竣工户数仅统计已关联 ERP 的 `project_informations` 项目数；未关联 ERP 的房天下楼盘一律展示 0，与施工信息弹窗列表一致。房天下详情同步不再写入规划户数到 `design_units`/`building_units`。
 - 修复测试环境鸿扬百科图库分享 H5 无图：`get_encyclopedia_share` 从 DB `outline` 展开 `sheets`（兼容旧版 `to_public_dict`）；分享页前端回退读取 `outline.sheets`。
 - 鸿扬百科图库预览支持滚轮缩放（约 50%–400%）与拖动平移。
 - 鸿扬百科图库卡片兼容接口返回 `file_type`（无 `type`）的情况，避免副标题显示「undefined · 上传者」；图库项展示说明文案而非类型。
@@ -12,6 +34,8 @@
 - PC 楼盘户型图库文件夹列表支持编辑栋/室/面积/备注与删除（同步 tombstone，并移除该文件夹下图片与链接记录）。
 - 楼盘详情「扫楼」Tab 支持导入标准扫楼表 Excel（.xls/.xlsx，左右双栏模板），识别户型/门牌/姓名/面积/装修方式并写入扫楼列表（与 bundle 同步）。
 - 扫楼列表「导出」下载 `.xlsx`（与导入模板同结构的左右双栏表，可按当前筛选结果导出）。
+- 扫楼列表支持关键词筛选（姓名/门牌/户型/填写人等）；PC 操作列支持编辑；小程序列表/卡片视图支持编辑并跳转编辑页（与 bundle 同步）。
+- 扫楼编辑跨端同步：bundle 合并时同一条记录按 `filledAt` 取较新版本（PC localStorage、小程序 storage、服务端 PUT 三方一致）；PC 扫楼 Tab 在页面重新可见时会拉取服务端 bundle。
 - 内容生产工艺类：具体做法、材料、参数只能来自已命中知识库（含爆款库）、用户提示词或业务数据；爆款库与其它库都没有的工艺细节禁止捏造，也不要用行业常识补全。
 - 内容生产直生标题改为「请严格按照提示词标示生成文章标题」。
 - PC 内容生产生成模型可选豆包（`ark:doubao-seed-2-1-pro-260915`）；标签生成固定追加「鸿扬家装」。

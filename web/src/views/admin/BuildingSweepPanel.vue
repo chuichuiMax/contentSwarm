@@ -1,8 +1,13 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { Download, Plus, Upload } from 'lucide-vue-next'
-import { buildSweepEntries, downloadSweepWorkbook, readSweepWorkbook } from '@/utils/buildingSweepImport'
+import {
+  buildSweepEntries,
+  downloadSweepWorkbook,
+  filterSweepRows,
+  readSweepWorkbook
+} from '@/utils/buildingSweepImport'
 import {
   SWEEP_COMPETITOR_OPTIONS,
   SWEEP_DECOR_OPTIONS,
@@ -21,6 +26,8 @@ const userStore = useUserStore()
 const rows = ref([])
 const filterLayout = ref()
 const filterDecor = ref()
+const filterKeyword = ref('')
+const editingId = ref(null)
 const formOpen = ref(false)
 const importing = ref(false)
 const exporting = ref(false)
@@ -42,12 +49,15 @@ const form = reactive({
 
 const SWEEP_DECOR_DECORATED = 'X (已装修)'
 
-const filtered = computed(() => {
-  let list = [...rows.value]
-  if (filterLayout.value) list = list.filter((row) => row.layout === filterLayout.value)
-  if (filterDecor.value) list = list.filter((row) => row.decorStatus === filterDecor.value)
-  return list
-})
+const filtered = computed(() =>
+  filterSweepRows(rows.value, {
+    layout: filterLayout.value,
+    decor: filterDecor.value,
+    keyword: filterKeyword.value
+  })
+)
+
+const formModalTitle = computed(() => (editingId.value != null ? '编辑扫楼' : '新增扫楼'))
 
 const showCompetitorField = computed(() => form.decorStatus === SWEEP_DECOR_DECORATED)
 
@@ -68,6 +78,7 @@ function persist(next) {
 }
 
 function openCreate() {
+  editingId.value = null
   Object.assign(form, {
     customerName: '',
     layout: undefined,
@@ -76,6 +87,20 @@ function openCreate() {
     decorStatus: undefined,
     situation: '',
     competitor: undefined
+  })
+  formOpen.value = true
+}
+
+function openEdit(row) {
+  editingId.value = row.id
+  Object.assign(form, {
+    customerName: row.customerName || '',
+    layout: row.layout,
+    doorNo: row.doorNo || '',
+    area: row.area || '',
+    decorStatus: row.decorStatus,
+    situation: row.situation || SWEEP_DEFAULT_SITUATION[row.decorStatus] || '',
+    competitor: row.competitor || undefined
   })
   formOpen.value = true
 }
@@ -90,6 +115,7 @@ function onDecorChange(value) {
 
 function closeForm() {
   formOpen.value = false
+  editingId.value = null
 }
 
 async function onFormOk() {
@@ -109,10 +135,8 @@ async function onFormOk() {
     message.warning('请选择竞品公司')
     return Promise.reject(new Error('validation'))
   }
-  const id = rows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
-  const filler = userStore.username || '当前用户'
-  const entry = {
-    id,
+  const filledAt = new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
+  const patch = {
     buildingId: props.building.id,
     estate: props.building.name,
     layout: form.layout,
@@ -122,9 +146,22 @@ async function onFormOk() {
     decorStatus: form.decorStatus,
     situation: form.situation || SWEEP_DEFAULT_SITUATION[form.decorStatus] || '',
     competitor: form.decorStatus === SWEEP_DECOR_DECORATED ? form.competitor : '',
-    filler,
-    filledAt: new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
+    filledAt
   }
+  if (editingId.value != null) {
+    const next = rows.value.map((row) =>
+      String(row.id) === String(editingId.value) ? { ...row, ...patch, filler: row.filler } : row
+    )
+    rows.value = next
+    persist(next)
+    formOpen.value = false
+    editingId.value = null
+    message.success('扫楼记录已更新')
+    return
+  }
+  const filler = userStore.username || '当前用户'
+  const id = rows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
+  const entry = { id, filler, ...patch }
   const next = [entry, ...rows.value]
   rows.value = next
   persist(next)
@@ -220,7 +257,18 @@ watch(
   { immediate: true }
 )
 
-onMounted(load)
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible') load()
+}
+
+onMounted(() => {
+  load()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 </script>
 
 <template>
@@ -239,6 +287,12 @@ onMounted(load)
         placeholder="请选择装修状态"
         :options="decorOptions"
         class="filter-select"
+      />
+      <a-input
+        v-model:value="filterKeyword"
+        allow-clear
+        placeholder="关键词：姓名/门牌/户型/填写人等"
+        class="filter-keyword"
       />
       <a-button type="primary" class="toolbar-add" @click="openCreate">
         <template #icon><Plus :size="16" /></template>
@@ -283,8 +337,9 @@ onMounted(load)
       <a-table-column title="现状" data-index="situation" key="situation" :width="100" />
       <a-table-column title="填写人" data-index="filler" key="filler" :width="88" />
       <a-table-column title="填写时间" data-index="filledAt" key="filledAt" :width="168" />
-      <a-table-column title="操作" key="action" fixed="right" :width="88">
+      <a-table-column title="操作" key="action" fixed="right" :width="120">
         <template #default="{ record }">
+          <a-button type="link" size="small" @click="openEdit(record)">编辑</a-button>
           <a-button type="link" size="small" danger @click="remove(record)">删除</a-button>
         </template>
       </a-table-column>
@@ -292,7 +347,7 @@ onMounted(load)
 
     <a-modal
       v-model:open="formOpen"
-      title="新增扫楼"
+      :title="formModalTitle"
       width="560px"
       destroy-on-close
       ok-text="确定"
@@ -363,6 +418,10 @@ onMounted(load)
 .sweep-toolbar {
   .filter-select {
     width: min(200px, 100%);
+  }
+
+  .filter-keyword {
+    width: min(240px, 100%);
   }
 
   .toolbar-add {

@@ -1,12 +1,13 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { Plus, Search, Upload, X } from 'lucide-vue-next'
+import { Search, Upload } from 'lucide-vue-next'
 import PageHeader from '@/components/shared/PageHeader.vue'
+import PlanFileUploadPicker from '@/components/admin/PlanFileUploadPicker.vue'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
-import { PLAN_FILE_ACCEPT, openPlanFiles, planFileLabel, takePlanFile } from '@/utils/planFiles'
+import { openPlanFiles, planRecordsFromUploads } from '@/utils/planFiles'
 import { useUserStore } from '@/stores/user'
 
 const userStore = useUserStore()
@@ -15,11 +16,7 @@ const estate = ref()
 const rows = ref([])
 const uploadOpen = ref(false)
 const uploadEstate = ref(undefined)
-/** @type {import('vue').Ref<({ id: string, name: string, kind: 'image' | 'video' } | null)[]>} */
-const uploadSlots = ref([null, null])
-const fileInput0 = ref(null)
-const fileInput1 = ref(null)
-const fileInputRefs = [fileInput0, fileInput1]
+const uploadFiles = ref([])
 const buildings = ref([])
 const uploading = ref(false)
 
@@ -56,7 +53,7 @@ function load() {
 
 async function loadBuildings() {
   try {
-    const data = await estateBuildingApi.listBuildings()
+    const data = await estateBuildingApi.listBuildings({ page: 1, page_size: 100 })
     buildings.value = Array.isArray(data?.buildings) ? data.buildings : []
   } catch (err) {
     message.error(err?.message || '加载楼盘失败')
@@ -71,36 +68,14 @@ function persist() {
 function openUpload() {
   const selected = buildings.value.some((building) => building.name === estate.value) ? estate.value : undefined
   uploadEstate.value = selected
-  uploadSlots.value = [null, null]
+  uploadFiles.value = []
   uploadOpen.value = true
   loadBuildings()
 }
 
 function closeUpload() {
   uploadOpen.value = false
-  uploadSlots.value = [null, null]
-}
-
-function pickFile(slotIndex) {
-  if (uploadSlots.value[slotIndex]) return
-  fileInputRefs[slotIndex].value?.click()
-}
-
-function onFileSelected(event, slotIndex) {
-  const input = event.target
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  const entry = takePlanFile(file)
-  if (!entry) {
-    message.warning('仅支持 Word、Excel、PDF')
-    return
-  }
-  uploadSlots.value[slotIndex] = entry
-}
-
-function removeSlot(index) {
-  uploadSlots.value[index] = null
+  uploadFiles.value = []
 }
 
 async function submitUpload() {
@@ -109,9 +84,9 @@ async function submitUpload() {
     message.warning('请选择楼盘名称')
     return
   }
-  const pickedFiles = uploadSlots.value.filter(Boolean)
+  const pickedFiles = uploadFiles.value
   if (!pickedFiles.length) {
-    message.warning('请上传 Word、Excel 或 PDF')
+    message.warning('请上传 Word、Excel、PDF 或 CAD（dwg/dxf）')
     return
   }
   uploading.value = true
@@ -122,27 +97,23 @@ async function submitUpload() {
       uploaded.push({ name: saved.name || item.name, url: saved.url, kind: item.kind })
     }
     const meta = buildingMeta.value.get(uploadEstate.value)
-    const id = rows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
+    const startId = rows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
     const uploader = userStore.user?.name || userStore.user?.username || '当前用户'
-    rows.value.unshift({
-      id,
+    const uploadedAt = new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
+    const newRows = planRecordsFromUploads(uploaded, {
+      startId,
       estate: uploadEstate.value,
       buildingId: meta?.id || '',
       province: meta?.province || '湖南省',
       city: meta?.city || '长沙市',
       district: meta?.district || '—',
-      layout: '—',
-      fileName: planFileLabel(uploaded),
-      files: uploaded,
-      fileUrl: uploaded[0].url,
-      fileKinds: uploaded.map((item) => item.kind),
-      state: '上传成功',
       uploader,
-      uploadedAt: new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
+      uploadedAt
     })
+    rows.value.unshift(...newRows)
     persist()
     closeUpload()
-    message.success('上传成功')
+    message.success(newRows.length > 1 ? `已上传 ${newRows.length} 个文件` : '上传成功')
   } catch (err) {
     message.error(err?.message || '上传失败')
   } finally {
@@ -258,44 +229,7 @@ onMounted(async () => {
         </label>
         <div class="upload-field">
           <span class="upload-label required">上传 (Word / Excel / PDF)</span>
-          <div class="upload-slots">
-            <button
-              v-for="index in 2"
-              :key="index"
-              type="button"
-              class="upload-slot"
-              :class="{ filled: uploadSlots[index - 1] }"
-              @click="pickFile(index - 1)"
-            >
-              <template v-if="uploadSlots[index - 1]">
-                <span class="slot-name" :title="uploadSlots[index - 1].name">{{ uploadSlots[index - 1].name }}</span>
-                <span
-                  class="slot-remove"
-                  role="button"
-                  tabindex="0"
-                  @click.stop="removeSlot(index - 1)"
-                >
-                  <X :size="14" />
-                </span>
-              </template>
-              <Plus v-else :size="28" class="slot-plus" />
-            </button>
-          </div>
-          <input
-            ref="fileInput0"
-            type="file"
-            :accept="PLAN_FILE_ACCEPT"
-            class="hidden-input"
-            @change="onFileSelected($event, 0)"
-          >
-          <input
-            ref="fileInput1"
-            type="file"
-            :accept="PLAN_FILE_ACCEPT"
-            class="hidden-input"
-            @change="onFileSelected($event, 1)"
-          >
-          <p class="upload-hint">支持格式：Word (.doc/.docx) · Excel (.xls/.xlsx) · PDF (.pdf)</p>
+          <PlanFileUploadPicker v-model="uploadFiles" />
         </div>
       </div>
       <div class="upload-modal-footer">

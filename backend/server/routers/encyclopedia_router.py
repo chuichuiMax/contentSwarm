@@ -5,8 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.utils.auth_middleware import get_db, get_required_user
 from yuxi.services.encyclopedia_recognize_service import (
+    MAX_GALLERY_DOC_BYTES,
     add_encyclopedia_gallery_images,
+    add_encyclopedia_gallery_link,
     create_encyclopedia_gallery,
+    max_gallery_upload_bytes,
+    parse_gallery_upload,
     create_encyclopedia_share,
     delete_encyclopedia_file,
     delete_encyclopedia_gallery_image,
@@ -21,13 +25,17 @@ from yuxi.utils.upload_utils import read_upload_with_limit
 
 encyclopedia = APIRouter(prefix="/encyclopedia", tags=["encyclopedia"])
 encyclopedia_public_router = APIRouter(tags=["encyclopedia"])
-MAX_FILE_BYTES = 300 * 1024 * 1024
-MAX_GALLERY_IMAGE_BYTES = 100 * 1024 * 1024
+MAX_FILE_BYTES = MAX_GALLERY_DOC_BYTES
 
 
 class EncyclopediaGalleryBody(BaseModel):
     name: str = ""
     description: str = ""
+
+
+class EncyclopediaGalleryLinkBody(BaseModel):
+    url: str = Field(min_length=1)
+    name: str = ""
 
 
 class EncyclopediaShareBody(BaseModel):
@@ -68,13 +76,31 @@ async def upload_gallery_images(
     try:
         payloads = []
         for upload in files:
+            name = upload.filename or "file"
+            kind, _ctype, _suffix = parse_gallery_upload(name)
+            limit = max_gallery_upload_bytes(kind)
+            label = "视频" if kind == "video" else "图片" if kind == "image" else "文件"
             data = await read_upload_with_limit(
                 upload,
-                max_size_bytes=MAX_GALLERY_IMAGE_BYTES,
-                too_large_message="单张图片不能超过 100MB",
+                max_size_bytes=limit,
+                too_large_message=f"单个{label}不能超过 {limit // (1024 * 1024)}MB",
             )
-            payloads.append((upload.filename or "image", data))
+            payloads.append((name, data))
         return await add_encyclopedia_gallery_images(db, item_id, payloads)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@encyclopedia.post("/files/{item_id}/links")
+async def add_gallery_link(
+    item_id: str,
+    body: EncyclopediaGalleryLinkBody,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    try:
+        return await add_encyclopedia_gallery_link(db, item_id, url=body.url, name=body.name)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -1,4 +1,4 @@
-from yuxi.services.admin_platform_bundle_service import _merge_rows, merge_bundle_payload
+from yuxi.services.admin_platform_bundle_service import _merge_rows, _pick_newer_row, merge_bundle_payload
 
 
 def test_merge_rows_keeps_rows_added_on_either_side():
@@ -8,6 +8,35 @@ def test_merge_rows_keeps_rows_added_on_either_side():
     merged = _merge_rows(current, incoming)
 
     assert [row["id"] for row in merged] == [3, 2]
+
+
+def test_merge_rows_handles_date_only_uploaded_at_without_crashing():
+    left = {
+        "id": "ugi-1",
+        "folderId": "f1",
+        "uploadedAt": "2026.12.18",
+        "url": "/public/files/estate-unit-gallery/a.pptx",
+    }
+    right = {
+        "id": "ugi-1",
+        "folderId": "f1",
+        "uploadedAt": "2026.12.18 12:00:00",
+        "url": "/public/files/estate-unit-gallery/a.pptx",
+    }
+    picked = _pick_newer_row(left, right)
+    assert picked["uploadedAt"] == "2026.12.18 12:00:00"
+
+
+def test_merge_rows_prefers_newer_filled_at_for_same_id():
+    current = [{"id": 1, "buildingId": "b", "doorNo": "101", "customerName": "旧名", "filledAt": "2025.12.01 10:00:00"}]
+    incoming = [
+        {"id": 1, "buildingId": "b", "doorNo": "101", "customerName": "新名", "filledAt": "20251217 18:30"}
+    ]
+
+    merged = _merge_rows(current, incoming)
+
+    assert len(merged) == 1
+    assert merged[0]["customerName"] == "新名"
 
 
 def test_merge_rows_drops_blank_id_when_the_same_door_has_an_id():

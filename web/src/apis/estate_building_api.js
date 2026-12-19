@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost } from './base'
+import { apiDelete, apiGet, apiPost, apiPut } from './base'
 
 const encodeQuery = (params = {}) => {
   const query = new URLSearchParams()
@@ -18,11 +18,17 @@ export const estateBuildingApi = {
     apiGet(
       `/api/estate-buildings/admin-platform/unit-gallery-links?folderId=${encodeURIComponent(folderId)}`
     ),
+  updateUnitGalleryLink: (linkId, payload) =>
+    apiPut(
+      `/api/estate-buildings/admin-platform/unit-gallery-links/${encodeURIComponent(linkId)}`,
+      payload
+    ),
   listUnitGalleries: (buildingId, params) =>
     apiGet(
       `/api/estate-buildings/${encodeURIComponent(buildingId)}/unit-galleries${encodeQuery(params)}`
     ),
   listBuildings: (params) => apiGet(`/api/estate-buildings${encodeQuery(params)}`),
+  getBuilding: (itemId) => apiGet(`/api/estate-buildings/${encodeURIComponent(itemId)}`),
   listBuildingProjects: (buildingId, params) =>
     apiGet(`/api/estate-buildings/${buildingId}/projects${encodeQuery(params)}`),
   getDesignerInfo: (params) => apiGet(`/api/estate-buildings/designer-info${encodeQuery(params)}`),
@@ -37,5 +43,10 @@ export const estateBuildingApi = {
     const form = new FormData()
     form.append('file', file)
     return apiPost('/api/estate-buildings/admin-platform/unit-gallery-media/upload', form)
+  },
+  uploadBuildingNewsMedia: (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiPost('/api/estate-buildings/admin-platform/building-news-media/upload', form)
   }
 }

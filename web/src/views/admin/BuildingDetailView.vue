@@ -3,12 +3,13 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import { Plus, Search, Upload, X } from 'lucide-vue-next'
+import PlanFileUploadPicker from '@/components/admin/PlanFileUploadPicker.vue'
 import { BUILDING_MASTER_PLANS, BUILDING_PROFILE_DEFAULT } from '@/data/adminPlatformSeed'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { assetUrl } from '@/utils/assetUrl'
-import { PLAN_FILE_ACCEPT, openPlanFiles, planFileLabel, takePlanFile } from '@/utils/planFiles'
+import { openPlanFiles, planRecordsFromUploads } from '@/utils/planFiles'
 import { useUserStore } from '@/stores/user'
 import BuildingSweepPanel from '@/views/admin/BuildingSweepPanel.vue'
 
@@ -28,18 +29,13 @@ const newsList = ref([])
 const newsOpen = ref(false)
 const newsSubmitting = ref(false)
 const newsText = ref('')
-const newsSlots = ref([null, null])
-const newsFileInput0 = ref(null)
-const newsFileInput1 = ref(null)
-const newsFileRefs = [newsFileInput0, newsFileInput1]
+const newsSlots = ref([])
+const newsFileInput = ref(null)
 
 const planRows = ref([])
 const planUploadOpen = ref(false)
 const planUploading = ref(false)
-const uploadSlots = ref([null, null])
-const fileInput0 = ref(null)
-const fileInput1 = ref(null)
-const fileInputRefs = [fileInput0, fileInput1]
+const planUploadFiles = ref([])
 
 const buildingId = computed(() => String(route.params.id || ''))
 
@@ -58,7 +54,9 @@ const profile = computed(() => {
     plotRatio: extra.plotRatio || BUILDING_PROFILE_DEFAULT.plotRatio,
     buildingCount: extra.buildingCount || BUILDING_PROFILE_DEFAULT.buildingCount,
     propertyFee: extra.propertyFee || BUILDING_PROFILE_DEFAULT.propertyFee,
-    floorStatus: extra.floorStatus || BUILDING_PROFILE_DEFAULT.floorStatus
+    floorStatus: extra.floorStatus || BUILDING_PROFILE_DEFAULT.floorStatus,
+    openingTime: String(extra.openingTime || '').trim() || '暂无资料',
+    deliveryTime: String(extra.deliveryTime || '').trim() || '暂无资料'
   }
 })
 
@@ -67,7 +65,25 @@ const units = computed(() => {
   if (Array.isArray(plans) && plans.length) return plans
   return adminPlatformStore.unitsForBuilding(buildingId.value)
 })
-const masterPlan = computed(() => BUILDING_MASTER_PLANS[buildingId.value] || '')
+const photoAlbum = computed(() => {
+  const raw = building.value?.detailProfile?.photoAlbum
+  if (raw && typeof raw === 'object') return raw
+  return null
+})
+const masterPlan = computed(
+  () => photoAlbum.value?.masterPlan || BUILDING_MASTER_PLANS[buildingId.value] || ''
+)
+const albumTabs = computed(() => {
+  const cats = photoAlbum.value?.categories
+  if (Array.isArray(cats) && cats.length) {
+    return ['总平面', ...cats.map((c) => c.name)]
+  }
+  return ['总平面', '户型图']
+})
+const activeAlbumCategory = computed(() => {
+  if (albumSubTab.value === '总平面' || albumSubTab.value === '户型图') return null
+  return photoAlbum.value?.categories?.find((c) => c.name === albumSubTab.value) || null
+})
 
 const unitFilters = computed(() => {
   const counts = { 一居: 0, 二居: 0, 三居: 0, 四居: 0 }
@@ -96,9 +112,8 @@ const filteredPlans = computed(() => {
 
 async function loadBuilding() {
   try {
-    const data = await estateBuildingApi.listBuildings()
-    const rows = Array.isArray(data?.buildings) ? data.buildings : []
-    building.value = rows.find((row) => String(row.id) === String(buildingId.value)) || null
+    const data = await estateBuildingApi.getBuilding(buildingId.value)
+    building.value = data?.building ?? null
   } catch (err) {
     message.error(err?.message || '加载楼盘失败')
     building.value = null
@@ -129,13 +144,43 @@ function openUnitGallery(unit) {
   })
 }
 
+const AREA_ONLY_RE = /^\d+(\.\d+)?㎡/
+
+function isAreaOnlyText(text) {
+  const compact = String(text || '')
+    .trim()
+    .replace(/\s*\(建面\)\s*/g, '')
+    .replace(/\s*（建面）\s*/g, '')
+  return AREA_ONLY_RE.test(compact)
+}
+
+function unitLayoutTitle(unit) {
+  const layout = String(unit?.layout || '').trim()
+  if (layout && !isAreaOnlyText(layout)) return layout
+  const title = String(unit?.title || '').trim()
+  if (title && !isAreaOnlyText(title)) return title
+  return '户型'
+}
+
+function unitAreaLine(unit) {
+  const area = String(unit?.area || '').trim()
+  return area || '—'
+}
+
 function revokeNewsSlot(slot) {
   if (slot?.objectUrl) URL.revokeObjectURL(slot.objectUrl)
 }
 
 function resetNewsSlots() {
   for (const slot of newsSlots.value) revokeNewsSlot(slot)
-  newsSlots.value = [null, null]
+  newsSlots.value = []
+}
+
+function isNewsVideoSrc(src) {
+  const s = String(src || '')
+  if (!s) return false
+  if (s.includes('/videos/estate-building-news')) return true
+  return /\.(mp4|mov|m4v|webm)(\?|$)/i.test(s.split('?')[0])
 }
 
 function readFileAsDataUrl(file) {
@@ -185,6 +230,18 @@ function withTimeout(promise, ms, label) {
   ])
 }
 
+/** 上传至 OSS public，与小程序 building-news-images/upload 同源 */
+async function buildUploadedNewsMedia(slots) {
+  const previews = []
+  for (const slot of slots) {
+    if (!slot?.file) continue
+    const data = await estateBuildingApi.uploadBuildingNewsMedia(slot.file)
+    const url = String(data?.url || data?.image_url || '').trim()
+    if (url) previews.push(url)
+  }
+  return previews
+}
+
 /** 仅返回可持久化的 data URL，避免 blob 被 revoke 后列表破图 */
 async function buildStableMediaPreviews(slots) {
   const previews = []
@@ -209,6 +266,14 @@ async function buildStableMediaPreviews(slots) {
   return previews
 }
 
+const NEWS_PLACEHOLDER_TEXT = '这里是一线更新动态时自定义录入的文案'
+
+function newsBodyText(item) {
+  const text = String(item?.content || '').trim()
+  if (!text || text === NEWS_PLACEHOLDER_TEXT) return ''
+  return text
+}
+
 function openNewsModal() {
   newsText.value = ''
   resetNewsSlots()
@@ -220,12 +285,12 @@ function closeNewsModal() {
   resetNewsSlots()
 }
 
-function pickNewsFile(index) {
-  if (newsSlots.value[index]) return
-  newsFileRefs[index].value?.click()
+function pickNewsFile() {
+  if (newsSubmitting.value) return
+  newsFileInput.value?.click()
 }
 
-async function onNewsFile(event, index) {
+async function onNewsFile(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
   if (!file) return
@@ -233,7 +298,6 @@ async function onNewsFile(event, index) {
     message.warning('仅支持图片或视频')
     return
   }
-  revokeNewsSlot(newsSlots.value[index])
   const kind = file.type.startsWith('video/') ? 'video' : 'image'
   const objectUrl = URL.createObjectURL(file)
   let previewDataUrl = ''
@@ -248,21 +312,19 @@ async function onNewsFile(event, index) {
       }
     }
   }
-  const next = [...newsSlots.value]
-  next[index] = { name: file.name, kind, objectUrl, previewDataUrl, file }
-  newsSlots.value = next
+  newsSlots.value = [...newsSlots.value, { name: file.name, kind, objectUrl, previewDataUrl, file }]
 }
 
 function clearNewsSlot(index) {
   revokeNewsSlot(newsSlots.value[index])
   const next = [...newsSlots.value]
-  next[index] = null
+  next.splice(index, 1)
   newsSlots.value = next
 }
 
 /** Modal @ok：校验失败 reject 保持打开；成功则关闭弹窗 */
 async function onNewsModalOk() {
-  const picked = newsSlots.value.filter(Boolean)
+  const picked = [...newsSlots.value]
   const text = newsText.value.trim()
   if (!picked.length && !text) {
     message.warning('请上传图片/视频或填写楼盘信息')
@@ -276,13 +338,17 @@ async function onNewsModalOk() {
     const author = `${authorBase} · ${building.value?.company || '门店'} · 家装顾问`
     const stored = adminPlatformStore.loadBuildingNews()
     const id = stored.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
-    const mediaPreviews = picked.length ? await buildStableMediaPreviews(picked) : []
+    const mediaPreviews = picked.length ? await buildUploadedNewsMedia(picked) : []
+    if (picked.length && !mediaPreviews.length) {
+      message.error('图片上传失败，请检查网络或换较小的文件')
+      return Promise.reject(new Error('upload'))
+    }
     const entry = {
       id,
       buildingId: buildingId.value,
       author,
       publishedAt: new Date().toLocaleString('zh-CN', { hour12: false }),
-      content: text || '这里是一线更新动态时自定义录入的文案',
+      content: text,
       hasMedia: mediaPreviews.length > 0,
       mediaPreviews
     }
@@ -315,7 +381,7 @@ async function onNewsModalOk() {
 }
 
 function openPlanUpload() {
-  uploadSlots.value = [null, null]
+  planUploadFiles.value = []
   planUploadOpen.value = true
 }
 
@@ -323,32 +389,11 @@ function closePlanUpload() {
   planUploadOpen.value = false
 }
 
-function pickPlanFile(slotIndex) {
-  if (uploadSlots.value[slotIndex]) return
-  fileInputRefs[slotIndex].value?.click()
-}
-
-function onPlanFileSelected(event, slotIndex) {
-  const file = event.target.files?.[0]
-  event.target.value = ''
-  if (!file) return
-  const entry = takePlanFile(file)
-  if (!entry) {
-    message.warning('仅支持 Word、Excel、PDF')
-    return
-  }
-  uploadSlots.value[slotIndex] = entry
-}
-
-function removePlanSlot(index) {
-  uploadSlots.value[index] = null
-}
-
 async function submitPlanUpload() {
   if (planUploading.value) return
-  const picked = uploadSlots.value.filter(Boolean)
+  const picked = planUploadFiles.value
   if (!picked.length) {
-    message.warning('请上传 Word、Excel 或 PDF')
+    message.warning('请上传 Word、Excel、PDF 或 CAD（dwg/dxf）')
     return
   }
   const b = building.value
@@ -359,27 +404,23 @@ async function submitPlanUpload() {
       const saved = await estateBuildingApi.uploadPlanFile(item.file)
       uploaded.push({ name: saved.name || item.name, url: saved.url, kind: item.kind })
     }
-    const id = planRows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
+    const startId = planRows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
     const uploader = userStore.user?.name || userStore.user?.username || '当前用户'
-    planRows.value.unshift({
-      id,
+    const uploadedAt = new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
+    const newRows = planRecordsFromUploads(uploaded, {
+      startId,
       estate: b.name,
       buildingId: b.id,
       province: b.province,
       city: b.city,
       district: b.district,
-      layout: '—',
-      fileName: planFileLabel(uploaded),
-      files: uploaded,
-      fileUrl: uploaded[0].url,
-      fileKinds: uploaded.map((item) => item.kind),
-      state: '上传成功',
       uploader,
-      uploadedAt: new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
+      uploadedAt
     })
+    planRows.value.unshift(...newRows)
     adminPlatformStore.savePlansForBuilding(b.id, b.name, planRows.value)
     closePlanUpload()
-    message.success('上传成功')
+    message.success(newRows.length > 1 ? `已上传 ${newRows.length} 个文件` : '上传成功')
   } catch (err) {
     message.error(err?.message || '上传失败')
   } finally {
@@ -450,6 +491,8 @@ onMounted(loadBuilding)
             <li><span>建筑类别</span><b>{{ profile.buildingCategory }}</b></li>
             <li><span>产权年限</span><b>{{ profile.propertyYears }}</b></li>
             <li><span>环线位置</span><b>{{ profile.ringRoad }}</b></li>
+            <li><span>开盘时间</span><b>{{ profile.openingTime }}</b></li>
+            <li><span>交房时间</span><b>{{ profile.deliveryTime }}</b></li>
             <li><span>开发商</span><b>{{ profile.developer }}</b></li>
             <li><span>楼盘地址</span><b>{{ profile.address }}</b></li>
           </ul>
@@ -492,10 +535,10 @@ onMounted(loadBuilding)
               <div v-else class="plan-mock" aria-hidden="true" />
             </button>
             <div class="unit-banner">
-              <span>{{ unit.title }}</span>
               <em>{{ unit.label }}</em>
             </div>
-            <p class="unit-meta">{{ unit.layout }}<br>{{ unit.area }}</p>
+            <p class="unit-layout-line">{{ unitLayoutTitle(unit) }}</p>
+            <p class="unit-meta">{{ unitAreaLine(unit) }}</p>
           </article>
         </div>
       </section>
@@ -510,15 +553,24 @@ onMounted(loadBuilding)
               <b>{{ item.author }}</b>
               <time>{{ item.publishedAt }}</time>
             </header>
-            <p>{{ item.content }}</p>
+            <p v-if="newsBodyText(item)">{{ newsBodyText(item) }}</p>
             <div v-if="item.mediaPreviews?.length" class="news-media">
-              <img
-                v-for="(src, mediaIndex) in item.mediaPreviews"
-                :key="mediaIndex"
-                :src="src"
-                class="news-thumb"
-                alt=""
-              >
+              <template v-for="(src, mediaIndex) in item.mediaPreviews" :key="mediaIndex">
+                <video
+                  v-if="isNewsVideoSrc(src)"
+                  :src="assetUrl(src)"
+                  class="news-thumb"
+                  controls
+                  playsinline
+                  preload="metadata"
+                />
+                <img
+                  v-else
+                  :src="assetUrl(src)"
+                  class="news-thumb"
+                  alt=""
+                >
+              </template>
             </div>
           </article>
         </div>
@@ -527,20 +579,14 @@ onMounted(loadBuilding)
       <section v-else-if="activeTab === '楼盘相册'">
         <div class="album-subtabs">
           <button
+            v-for="tab in albumTabs"
+            :key="tab"
             type="button"
             class="album-subtab"
-            :class="{ active: albumSubTab === '总平面' }"
-            @click="albumSubTab = '总平面'"
+            :class="{ active: albumSubTab === tab }"
+            @click="albumSubTab = tab"
           >
-            总平面
-          </button>
-          <button
-            type="button"
-            class="album-subtab"
-            :class="{ active: albumSubTab === '户型图' }"
-            @click="albumSubTab = '户型图'"
-          >
-            户型图
+            {{ tab }}
           </button>
         </div>
         <div class="album-frame">
@@ -551,6 +597,17 @@ onMounted(loadBuilding)
             alt="总平面"
           />
           <div v-else-if="albumSubTab === '总平面'" class="master-plan" />
+          <div v-else-if="activeAlbumCategory" class="album-grid">
+            <figure
+              v-for="(item, idx) in activeAlbumCategory.images"
+              :key="`${activeAlbumCategory.name}-${idx}`"
+              class="album-shot"
+            >
+              <img v-if="item.image" :src="assetUrl(item.image)" class="unit-photo small" :alt="item.title" />
+              <div v-else class="plan-mock small" />
+              <figcaption>{{ item.title }}</figcaption>
+            </figure>
+          </div>
           <div v-else class="album-grid">
             <button
               v-for="unit in units"
@@ -636,47 +693,38 @@ onMounted(loadBuilding)
           <span class="upload-label required">上传 (图片/视频)</span>
           <div class="upload-slots">
             <button
-              v-for="index in 2"
-              :key="`news-${index}`"
+              v-for="(slot, index) in newsSlots"
+              :key="`news-${index}-${slot.name}`"
               type="button"
-              class="upload-slot"
-              :class="{ filled: newsSlots[index - 1] }"
-              @click="pickNewsFile(index - 1)"
+              class="upload-slot filled"
             >
-              <template v-if="newsSlots[index - 1]">
-                <img
-                  v-if="newsSlots[index - 1].kind === 'image'"
-                  :src="newsSlots[index - 1].objectUrl"
-                  class="slot-preview"
-                  alt=""
-                >
-                <video
-                  v-else
-                  :src="newsSlots[index - 1].objectUrl"
-                  class="slot-preview"
-                  muted
-                  playsinline
-                />
-                <span class="slot-remove" role="button" tabindex="0" @click.stop="clearNewsSlot(index - 1)">
-                  <X :size="14" />
-                </span>
-              </template>
-              <Plus v-else :size="28" class="slot-plus" />
+              <img
+                v-if="slot.kind === 'image'"
+                :src="slot.objectUrl"
+                class="slot-preview"
+                alt=""
+              >
+              <video
+                v-else
+                :src="slot.objectUrl"
+                class="slot-preview"
+                muted
+                playsinline
+              />
+              <span class="slot-remove" role="button" tabindex="0" @click.stop="clearNewsSlot(index)">
+                <X :size="14" />
+              </span>
+            </button>
+            <button type="button" class="upload-slot" @click="pickNewsFile">
+              <Plus :size="28" class="slot-plus" />
             </button>
           </div>
           <input
-            ref="newsFileInput0"
+            ref="newsFileInput"
             type="file"
             accept="image/*,video/*"
             class="hidden-input"
-            @change="onNewsFile($event, 0)"
-          >
-          <input
-            ref="newsFileInput1"
-            type="file"
-            accept="image/*,video/*"
-            class="hidden-input"
-            @change="onNewsFile($event, 1)"
+            @change="onNewsFile"
           >
         </div>
         <label class="upload-field">
@@ -700,39 +748,7 @@ onMounted(loadBuilding)
         </label>
         <div class="upload-field">
           <span class="upload-label required">上传 (Word / Excel / PDF)</span>
-          <div class="upload-slots">
-            <button
-              v-for="index in 2"
-              :key="index"
-              type="button"
-              class="upload-slot"
-              :class="{ filled: uploadSlots[index - 1] }"
-              @click="pickPlanFile(index - 1)"
-            >
-              <template v-if="uploadSlots[index - 1]">
-                <span class="slot-name" :title="uploadSlots[index - 1].name">{{ uploadSlots[index - 1].name }}</span>
-                <span class="slot-remove" role="button" tabindex="0" @click.stop="removePlanSlot(index - 1)">
-                  <X :size="14" />
-                </span>
-              </template>
-              <Plus v-else :size="28" class="slot-plus" />
-            </button>
-          </div>
-          <input
-            ref="fileInput0"
-            type="file"
-            :accept="PLAN_FILE_ACCEPT"
-            class="hidden-input"
-            @change="onPlanFileSelected($event, 0)"
-          >
-          <input
-            ref="fileInput1"
-            type="file"
-            :accept="PLAN_FILE_ACCEPT"
-            class="hidden-input"
-            @change="onPlanFileSelected($event, 1)"
-          >
-          <p class="upload-hint">支持格式：Word (.doc/.docx) · Excel (.xls/.xlsx) · PDF (.pdf)</p>
+          <PlanFileUploadPicker v-model="planUploadFiles" />
         </div>
       </div>
       <template #footer>
@@ -915,22 +931,30 @@ onMounted(loadBuilding)
 .unit-banner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
+  justify-content: flex-end;
+  padding: 6px 10px;
   background: color-mix(in srgb, var(--gray-1000) 55%, transparent);
   color: var(--gray-0);
-  font-size: 13px;
+  font-size: 12px;
 
   em {
     font-style: normal;
-    font-size: 12px;
     opacity: 0.95;
   }
 }
 
+.unit-layout-line {
+  margin: 0;
+  padding: 10px 10px 0;
+  color: var(--gray-900);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
 .unit-meta {
   margin: 0;
-  padding: 8px 10px 12px;
+  padding: 4px 10px 12px;
   color: var(--gray-700);
   font-size: 13px;
   line-height: 1.5;
@@ -1063,6 +1087,20 @@ onMounted(loadBuilding)
   gap: 12px;
 }
 
+.album-shot {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.album-shot figcaption {
+  font-size: 12px;
+  color: var(--gray-700);
+  line-height: 1.35;
+  word-break: break-all;
+}
+
 .album-unit {
   padding: 0;
   border: none;
@@ -1118,6 +1156,7 @@ onMounted(loadBuilding)
 
 .upload-slots {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
 }
 

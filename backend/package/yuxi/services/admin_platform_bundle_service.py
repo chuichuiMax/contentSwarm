@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from yuxi.services.material_library_service import DECORATION_GALLERY_DESIGN_STYLES
 from yuxi.storage.postgres.models_content import AdminPlatformBundle
 from yuxi.utils.datetime_utils import utc_now_naive
 
@@ -94,19 +97,73 @@ def merge_bundle_payload(current: dict | None, incoming: dict | None) -> dict:
     return merged
 
 
+_REVISION_KEYS = ("filledAt", "uploadedAt", "publishedAt", "updatedAt", "createdAt")
+_LOOSE_DT = re.compile(
+    r"^(\d{4})[./-]?(\d{1,2})[./-]?(\d{1,2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?"
+)
+
+
+def _parse_loose_datetime(value: Any) -> float:
+    s = str(value or "").strip()
+    if not s:
+        return 0.0
+    m = _LOOSE_DT.match(s)
+    if m:
+        year, month, day, hour, minute, second = m.groups()
+        hour = hour or "0"
+        minute = minute or "0"
+        second = second or "0"
+        try:
+            dt = datetime(
+                int(year),
+                int(month),
+                int(day),
+                int(hour),
+                int(minute),
+                int(second),
+            )
+            return dt.timestamp()
+        except ValueError:
+            return 0.0
+    return 0.0
+
+
+def _row_revision(row: dict) -> float:
+    best = 0.0
+    for key in _REVISION_KEYS:
+        best = max(best, _parse_loose_datetime(row.get(key)))
+    return best
+
+
+def _pick_newer_row(left: dict, right: dict) -> dict:
+    a = _row_revision(left)
+    b = _row_revision(right)
+    if a != b:
+        return left if a > b else right
+    return right
+
+
+def _row_merge_key(row: dict) -> str:
+    raw_id = row.get("id")
+    if raw_id in (None, ""):
+        return json.dumps(row, ensure_ascii=False, sort_keys=True)
+    return str(raw_id)
+
+
 def _merge_rows(current: list, incoming: list) -> list:
-    """保留两端各自新增的记录。同一 id 以本次提交为准。"""
-    merged: list = []
-    seen: set[str] = set()
+    """保留两端各自新增的记录；同一 id 取 filledAt 等时间戳较新的行（扫楼编辑跨端同步）。"""
+    by_key: dict[str, dict] = {}
+    order: list[str] = []
     for row in list(incoming or []) + list(current or []):
         if not isinstance(row, dict):
             continue
-        raw_id = row.get("id")
-        key = json.dumps(row, ensure_ascii=False, sort_keys=True) if raw_id in (None, "") else str(raw_id)
-        if key in seen:
+        key = _row_merge_key(row)
+        if key in by_key:
+            by_key[key] = _pick_newer_row(by_key[key], row)
             continue
-        seen.add(key)
-        merged.append(row)
+        by_key[key] = row
+        order.append(key)
+    merged = [by_key[key] for key in order]
     return _drop_blank_id_duplicates(merged)
 
 
@@ -181,6 +238,19 @@ def _normalize_gallery_link_url(url: str) -> str:
     return f"https://{raw.lstrip('/')}"
 
 
+def _validate_unit_gallery_design_style(style: str) -> str:
+    text = str(style or "").strip()
+    if not text:
+        return ""
+    if text not in DECORATION_GALLERY_DESIGN_STYLES:
+        raise ValueError("设计风格须与案例图库风格列表一致")
+    return text[:64]
+
+
+def _normalize_unit_gallery_link_remark(remark: str) -> str:
+    return str(remark or "").strip()[:200]
+
+
 async def append_unit_gallery_link_to_bundle(
     db: AsyncSession,
     *,
@@ -189,6 +259,8 @@ async def append_unit_gallery_link_to_bundle(
     material_type: str,
     url: str,
     uploader: str,
+    design_style: str = "",
+    remark: str = "",
     updated_by: str | None = None,
 ) -> dict[str, Any]:
     fid = str(folder_id or "").strip()
@@ -197,11 +269,15 @@ async def append_unit_gallery_link_to_bundle(
     if not fid or not bid or not link_url:
         raise ValueError("folderId、buildingId 与链接不能为空")
     material = str(material_type or "毛坯图").strip()[:32] or "毛坯图"
+    design = _validate_unit_gallery_design_style(design_style)
+    note = _normalize_unit_gallery_link_remark(remark)
     entry = {
         "id": f"ugl-{uuid.uuid4().hex}",
         "folderId": fid,
         "buildingId": bid,
         "materialType": material,
+        "designStyle": design,
+        "remark": note,
         "url": link_url[:500],
         "uploadedAt": _gallery_link_uploaded_at(),
         "uploader": (uploader or "当前用户")[:80],
@@ -213,6 +289,48 @@ async def append_unit_gallery_link_to_bundle(
     payload["unitGalleryLinks"] = links
     await put_admin_platform_bundle(db, payload, updated_by=updated_by or "")
     return {"link": entry}
+
+
+async def update_unit_gallery_link_in_bundle(
+    db: AsyncSession,
+    *,
+    link_id: str,
+    folder_id: str,
+    material_type: str,
+    url: str,
+    design_style: str = "",
+    remark: str = "",
+    updated_by: str | None = None,
+) -> dict[str, Any]:
+    lid = str(link_id or "").strip()
+    fid = str(folder_id or "").strip()
+    link_url = _normalize_gallery_link_url(url)
+    if not lid or not fid or not link_url:
+        raise ValueError("linkId、folderId 与链接不能为空")
+    material = str(material_type or "毛坯图").strip()[:32] or "毛坯图"
+    design = _validate_unit_gallery_design_style(design_style)
+    note = _normalize_unit_gallery_link_remark(remark)
+    row = await db.get(AdminPlatformBundle, BUNDLE_ROW_ID)
+    payload = dict(row.payload) if row and isinstance(row.payload, dict) else {}
+    links = [item for item in (payload.get("unitGalleryLinks") or []) if isinstance(item, dict)]
+    target_index = next(
+        (index for index, item in enumerate(links) if str(item.get("id") or "").strip() == lid),
+        None,
+    )
+    if target_index is None:
+        raise ValueError("链接不存在")
+    current = dict(links[target_index])
+    if str(current.get("folderId") or "").strip() != fid:
+        raise ValueError("链接不属于当前文件夹")
+    current["materialType"] = material
+    current["designStyle"] = design
+    current["remark"] = note
+    current["url"] = link_url[:500]
+    current["updatedAt"] = _gallery_link_uploaded_at()
+    links[target_index] = current
+    payload["unitGalleryLinks"] = links
+    await put_admin_platform_bundle(db, payload, updated_by=updated_by or "")
+    return {"link": current}
 
 
 async def list_unit_gallery_links_from_bundle(db: AsyncSession, folder_id: str) -> list[dict[str, Any]]:

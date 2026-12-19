@@ -12,7 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from yuxi.repositories.estate_building_repository import EstateBuildingRepository
 from yuxi.services.estate_building_link_tab import linkage_label, normalize_link_tab
+from yuxi.services.estate_erp_units import apply_erp_unit_counts_to_api_buildings
 from yuxi.storage.postgres.models_business import User
+
+DEFAULT_ESTATE_LIST_PAGE_SIZE = 20
+MAX_ESTATE_LIST_PAGE_SIZE = 100
 
 _CN_ROOM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6}
 _ROOM_LABEL = {1: "一居", 2: "二居", 3: "三居", 4: "四居", 5: "五居", 6: "六居"}
@@ -20,7 +24,7 @@ _ROOM_LABEL = {1: "一居", 2: "二居", 3: "三居", 4: "四居", 5: "五居", 
 
 def floor_plan_rooms(title: str) -> tuple[int, str]:
     """从户型标题里取居室数。A3户型这类编号不算居室。"""
-    match = re.search(r"(?:^|[^A-Za-z])([1-6一二两三四五六])\s*[居室]", title or "")
+    match = re.search(r"(?:^|[^A-Za-z])([1-6一二两三四五六])\s*[居室房]", title or "")
     if not match:
         return 0, "户型"
     raw = match.group(1)
@@ -28,16 +32,30 @@ def floor_plan_rooms(title: str) -> tuple[int, str]:
     return rooms, _ROOM_LABEL.get(rooms, "户型")
 
 
-def floor_plan_unit(*, index: int, title: str, image: str) -> dict[str, Any]:
+def floor_plan_unit(
+    *,
+    index: int,
+    title: str,
+    image: str,
+    layout: str = "",
+    area: str = "",
+) -> dict[str, Any]:
     name = (title or "").strip() or "户型图"
-    rooms, label = floor_plan_rooms(name)
+    layout_text = (layout or "").strip() or name
+    rooms, label = floor_plan_rooms(layout_text)
+    if rooms == 0 and layout_text != name:
+        rooms, label = floor_plan_rooms(name)
+    area_text = (area or "").strip()
+    if area_text and "建面" not in area_text:
+        area_text = area_text if "㎡" in area_text else f"{area_text}㎡"
+        area_text = f"{area_text} (建面)"
     return {
         "id": f"fp-{index}",
         "rooms": rooms,
         "label": label,
         "title": name,
-        "layout": name,
-        "area": "",
+        "layout": layout_text,
+        "area": area_text,
         "status": "户型图",
         "image": image,
     }
@@ -217,17 +235,14 @@ async def list_estate_buildings(
         link_tab=tab,
     )
 
-    if page is None and page_size is None:
-        items = await repo.list_items(**count_kw)
-        total = len(items)
-        return {"buildings": [_estate_building_api_dict(item) for item in items], "total": total}
-
     current_page = max(1, int(page or 1))
-    size = min(100, max(1, int(page_size or 10)))
+    size = min(MAX_ESTATE_LIST_PAGE_SIZE, max(1, int(page_size or DEFAULT_ESTATE_LIST_PAGE_SIZE)))
     total = await repo.count_items(**count_kw)
     items = await repo.list_items(**count_kw, offset=(current_page - 1) * size, limit=size)
+    buildings = [_estate_building_api_dict(item) for item in items]
+    await apply_erp_unit_counts_to_api_buildings(db, buildings)
     return {
-        "buildings": [_estate_building_api_dict(item) for item in items],
+        "buildings": buildings,
         "total": total,
         "page": current_page,
         "page_size": size,
@@ -240,7 +255,9 @@ async def get_estate_building(db: AsyncSession, item_id: str) -> dict[str, Any]:
     item = await EstateBuildingRepository(db).get(item_id)
     if item is None:
         raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
-    return {"building": _estate_building_api_dict(item)}
+    building = _estate_building_api_dict(item)
+    await apply_erp_unit_counts_to_api_buildings(db, [building])
+    return {"building": building}
 
 
 async def create_estate_building(db: AsyncSession, user: User, payload: EstateBuildingCreate) -> dict[str, Any]:
@@ -255,7 +272,9 @@ async def create_estate_building(db: AsyncSession, user: User, payload: EstateBu
         item = await repo.create(data)
     except IntegrityError as exc:
         raise _error(409, "ESTATE_BUILDING_EXISTS", "楼盘已存在") from exc
-    return {"building": _estate_building_api_dict(item)}
+    building = _estate_building_api_dict(item)
+    await apply_erp_unit_counts_to_api_buildings(db, [building])
+    return {"building": building}
 
 
 _PLAN_FILE_TYPES = {
@@ -264,15 +283,17 @@ _PLAN_FILE_TYPES = {
     ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pdf": "application/pdf",
+    ".dwg": "application/acad",
+    ".dxf": "application/dxf",
 }
 
 
 def plan_upload_target(filename: str) -> tuple[str, str, str]:
-    """整体产品方案只收 Word、Excel、PDF，对象名不带原始路径。"""
+    """整体产品方案收 Word、Excel、PDF、CAD（dwg/dxf），对象名不带原始路径。"""
     name = Path(str(filename or "")).name.strip()
     suffix = Path(name).suffix.lower()
     if not name or suffix not in _PLAN_FILE_TYPES:
-        raise ValueError("仅支持 Word、Excel、PDF")
+        raise ValueError("仅支持 Word、Excel、PDF、CAD（dwg/dxf）")
     return name, f"estate-plans/{uuid.uuid4().hex}{suffix}", _PLAN_FILE_TYPES[suffix]
 
 

@@ -1348,6 +1348,7 @@ class ContentMaterialCategory(Base):
     design_style = Column(String(32), nullable=True)
     building_name = Column(String(80), nullable=True)
     area = Column(String(32), nullable=True)
+    case_gallery_profile = Column(JSON, nullable=False, default=dict, server_default=text("'{}'"))
     audience_id = Column(String(64), nullable=True, index=True)
     name = Column(String(80), nullable=False)
     description = Column(String(255), nullable=False, default="")
@@ -1389,7 +1390,22 @@ class ContentMaterialCategory(Base):
         ),
     )
 
+    @staticmethod
+    def _case_gallery_profile_fields(profile: object) -> dict[str, str]:
+        raw = profile if isinstance(profile, dict) else {}
+        keys = (
+            "owner_name",
+            "unit_layout",
+            "basic_decoration",
+            "wood_products",
+            "main_materials",
+            "designer_name",
+            "designer_phone",
+        )
+        return {key: str(raw.get(key) or "").strip() for key in keys}
+
     def to_dict(self) -> dict[str, Any]:
+        case_fields = self._case_gallery_profile_fields(self.case_gallery_profile)
         return {
             "id": self.id,
             "code": self.id,
@@ -1404,6 +1420,7 @@ class ContentMaterialCategory(Base):
             "design_style": self.design_style,
             "building_name": self.building_name,
             "area": self.area,
+            **case_fields,
             "audience_id": self.audience_id,
             "name": self.name,
             "description": self.description or "",
@@ -2403,6 +2420,17 @@ class ContentCover(Base):
             "created_at": format_utc_datetime(self.created_at),
             "updated_at": format_utc_datetime(self.updated_at),
         }
+
+
+COVER_KIND_IMAGE_TEXT = "image_text"
+COVER_KIND_VIDEO = "video"
+
+
+def normalize_cover_kind(value: str | None) -> str:
+    raw = str(value or "").strip().lower()
+    if raw in {COVER_KIND_VIDEO, "video"}:
+        return COVER_KIND_VIDEO
+    return COVER_KIND_IMAGE_TEXT
 
 
 class AiCoverTemplate(Base):

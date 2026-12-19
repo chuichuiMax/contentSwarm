@@ -144,9 +144,6 @@ def estate_update_from_housedetail(row: dict[str, Any]) -> dict[str, Any] | None
         payload["type"] = "毛坯"
     if price:
         payload["price_per_sqm"] = price[:32]
-    if households > 0:
-        payload["design_units"] = households
-        payload["building_units"] = households
     if not payload["name"]:
         return None
     return payload
