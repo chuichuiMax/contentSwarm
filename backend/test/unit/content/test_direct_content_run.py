@@ -210,3 +210,70 @@ async def test_review_notes_direct_run_does_not_require_viral_asset(direct_run):
     assert frozen["viral_source"] == {"title": "", "body": ""}
 
 
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_direct_run_rejects_missing_builtin_cover_facts(direct_run, monkeypatch):
+    ctx = direct_run
+    ctx.task.brief_json = {
+        "user_request": "生成装修案例",
+        "form_values": {"设计风格": "复合写意", "外框面积": "190", "楼盘信息": ""},
+        "visual_material": {
+            "image_asset_id": "image-1",
+            "cover_mode": "builtin",
+            "hycanvas_template_id": "a7f9d133-ded6-4915-b085-b829b1acccaf",
+        },
+    }
+    ctx.payload = ContentDirectGenerateCreate(request_id="request-cover-missing")
+
+    class FakeHyCanvasClient:
+        @classmethod
+        def from_env(cls):
+            return cls()
+
+        async def get_xiaohongshu_template(self, template_id):
+            return {
+                "id": template_id,
+                "zone": "builtin",
+                "is_handwritten_quote_template": False,
+                "fillable_fields": [
+                    {
+                        "kind": "text",
+                        "key": "field_3",
+                        "label": "长沙润府",
+                        "semanticRole": "project_name",
+                        "constraints": {"required": True, "maxChars": 4},
+                    }
+                ],
+            }
+
+    monkeypatch.setattr("yuxi.services.hycanvas_service.HyCanvasClient", FakeHyCanvasClient)
+
+    with pytest.raises(HTTPException) as exc:
+        await service.create_direct_content_run(ctx.db, ctx.user, ctx.task.id, ctx.payload)
+
+    assert exc.value.status_code == 422
+    assert exc.value.detail["error"]["message"] == "请填写封面必填信息：楼盘信息"
+    ctx.run_repo.create_run.assert_not_awaited()
+    ctx.queue.enqueue_job.assert_not_awaited()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_direct_run_ai_cover_does_not_require_builtin_cover_facts(direct_run, monkeypatch):
+    ctx = direct_run
+    ctx.task.brief_json["form_values"] = {"楼盘信息": "", "设计风格": "", "外框面积": ""}
+    ctx.payload = ContentDirectGenerateCreate(request_id="request-ai-cover")
+
+    class BoomHyCanvasClient:
+        @classmethod
+        def from_env(cls):
+            raise AssertionError("AI 封面不应读取内置封面模板")
+
+    monkeypatch.setattr("yuxi.services.hycanvas_service.HyCanvasClient", BoomHyCanvasClient)
+
+    result = await service.create_direct_content_run(ctx.db, ctx.user, ctx.task.id, ctx.payload)
+
+    assert result == {"run_id": "run-1"}
+    ctx.queue.enqueue_job.assert_awaited_once()
+
+

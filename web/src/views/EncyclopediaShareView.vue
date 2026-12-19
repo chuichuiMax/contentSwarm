@@ -35,7 +35,10 @@ onMounted(async () => {
     const data = await encyclopediaApi.getShare(String(route.params.shareId || ''))
     const outline = data.outline && typeof data.outline === 'object' ? data.outline : {}
     title.value = data.title || outline.title || '鸿扬百科'
-    parts.value = data.parts?.length ? data.parts : outline.parts || []
+    parts.value = Array.isArray(data.parts) && data.parts.length
+      ? data.parts
+      : (Array.isArray(outline.parts) ? outline.parts : [])
+    // 兼容旧接口只把图片放在 outline.sheets、顶层 sheets 为空的情况
     sheets.value = Array.isArray(data.sheets) && data.sheets.length
       ? data.sheets
       : (Array.isArray(outline.sheets) ? outline.sheets : [])

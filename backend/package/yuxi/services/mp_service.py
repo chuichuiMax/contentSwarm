@@ -57,6 +57,7 @@ from yuxi.services.content_service import (
     create_content_run,
     create_content_task,
     create_direct_content_run,
+    require_builtin_cover_fact_fields,
     delete_content_task,
     duplicate_content_task,
     get_content_run,
@@ -1691,6 +1692,25 @@ async def compile_brief(db: AsyncSession, ctx: MpContext, payload: MpCompileBrie
                     "该内容类型暂无可用创作风格",
                 ) from exc
             raise _mp_error(422, "MP_BRIEF_PREP_FAILED", str(exc)) from exc
+        if visual_material is not None and visual_material.cover_mode == "builtin":
+            try:
+                await require_builtin_cover_fact_fields(
+                    template_id=visual_material.hycanvas_template_id,
+                    brief={
+                        "brand": {"name": BRAND_NAME},
+                        "form_values": merged_form_values,
+                        "business_variables": merged_form_values,
+                    },
+                    cover_mode=visual_material.cover_mode,
+                )
+            except HTTPException as exc:
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                error = detail.get("error") if isinstance(detail.get("error"), dict) else {}
+                raise _mp_error(
+                    exc.status_code,
+                    str(error.get("code") or "CONTENT_COVER_REQUIRED_FIELD_MISSING"),
+                    str(error.get("message") or "请填写封面必填信息"),
+                ) from exc
     created = await create_content_task(
         db,
         ctx.user,
