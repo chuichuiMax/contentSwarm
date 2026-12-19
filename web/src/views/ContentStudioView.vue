@@ -123,7 +123,7 @@ const selectedCoverAssetId = ref('')
 let autoResumedCoverKey = ''
 const confirmedEvidenceIds = ref([])
 const approvalNote = ref('')
-const DEFAULT_GENERATION_MODEL = 'deepseek:deepseek-flash'
+const DEFAULT_GENERATION_MODEL = 'siliconflow-cn:deepseek-ai/DeepSeek-V4.1-Flash'
 const GENERATION_MODEL_OPTIONS = [
   { value: '', label: '空' },
   {

@@ -33,6 +33,16 @@ from yuxi.storage.postgres.models_content import (
 )
 
 _CUSTOM_ID = re.compile(r"^c[0-9a-f]{16}$")
+DOT_CENTER_COVER_ID = "cd07ce47e00000001"
+DOT_CENTER_COVER_NAME = "· 客厅 ·"
+DOT_CENTER_COVER_PROMPT = (
+    "第一行主标题大字：客厅\n"
+    "把主标题画成「· 客厅 ·」：两侧各一个间隔号，左右居中。\n"
+    "字体用思源黑体，白色文字，黑色投影，不要描边。\n"
+    "文字底部离画面底部 35%。\n"
+    "不要副标题，不要其他文字、Logo 或水印。\n"
+    "视频成片里这行字出现时透明度从 0 到 100，结束时再淡出。"
+)
 _ALLOWED_SUFFIXES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 _MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _MAX_PROMPT_CHARS = 20000
@@ -77,6 +87,9 @@ def _clean_text(value: str, *, field: str, limit: int) -> str:
 
 
 async def ensure_cover_kind_columns(db: AsyncSession) -> None:
+    connection = await db.connection()
+    if connection.dialect.name != "postgresql":
+        return
     await db.execute(
         text(
             "ALTER TABLE IF EXISTS ai_cover_templates "
@@ -294,7 +307,51 @@ async def list_mp_ai_cover_prompts_by_type_code(
     return by_code
 
 
+def dot_center_cover_preview() -> bytes:
+    """竖版示例图：深色底上画「· 客厅 ·」，位置和成片点题一致。"""
+    import io
+
+    from PIL import Image
+
+    from yuxi.video.subtitles import render_subtitle_overlay, subtitle_style
+
+    width, height = 540, 960
+    overlay = Image.open(io.BytesIO(render_subtitle_overlay(width, height, "客厅", subtitle_style("dot-center"))))
+    canvas = Image.new("RGB", (width, height), (36, 32, 28))
+    canvas.paste(overlay, mask=overlay.getchannel("A"))
+    output = io.BytesIO()
+    canvas.save(output, format="PNG")
+    return output.getvalue()
+
+
+async def ensure_dot_center_video_cover(db: AsyncSession) -> None:
+    """封面管理里的内置视频模板。已存在则不覆盖管理员改过的名称、提示词和图片。"""
+    await ensure_cover_kind_columns(db)
+    existing = await db.get(AiCoverTemplate, DOT_CENTER_COVER_ID)
+    if existing is not None:
+        return
+    row = AiCoverTemplate(
+        id=DOT_CENTER_COVER_ID,
+        name=DOT_CENTER_COVER_NAME,
+        prompt=DOT_CENTER_COVER_PROMPT,
+        enabled=True,
+        cover_kind=COVER_KIND_VIDEO,
+        content_type_names=[],
+        file_name="dot-center-living-room.png",
+        media_type="image/png",
+        image=dot_center_cover_preview(),
+        created_by="system",
+    )
+    try:
+        async with db.begin_nested():
+            db.add(row)
+            await db.flush()
+    except IntegrityError:
+        return
+
+
 async def list_managed_covers(db: AsyncSession, *, cover_kind: str | None = None) -> dict:
+    await ensure_dot_center_video_cover(db)
     catalog = list_ai_cover_manage_catalog()["covers"]
     visible = await apply_catalog_overrides(db, catalog, enabled_only=False, cover_kind=cover_kind)
     custom = await list_custom_cover_prompts(db, enabled_only=False, cover_kind=cover_kind)
@@ -303,6 +360,7 @@ async def list_managed_covers(db: AsyncSession, *, cover_kind: str | None = None
 
 async def list_video_cover_prompts(db: AsyncSession) -> list[dict]:
     """Enabled custom prompts marked for video covers."""
+    await ensure_dot_center_video_cover(db)
     return await list_custom_cover_prompts(db, enabled_only=True, cover_kind=COVER_KIND_VIDEO)
 
 

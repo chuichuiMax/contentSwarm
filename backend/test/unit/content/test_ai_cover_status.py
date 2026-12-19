@@ -45,6 +45,18 @@ async def db():
     await engine.dispose()
 
 
+async def test_managed_covers_include_the_dot_center_video_template(db):
+    managed = (await service.list_managed_covers(db))["covers"]
+    row = next(item for item in managed if item["variant"] == service.DOT_CENTER_COVER_ID)
+    assert row["cover_kind"] == "video"
+    assert row["title"] == "· 客厅 ·"
+    assert "黑色投影" in row["prompt_body"]
+    preview = await service.custom_cover_preview_bytes(db, service.DOT_CENTER_COVER_ID)
+    assert preview is not None
+    assert preview[1] == "image/png"
+    assert preview[0].startswith(b"\x89PNG")
+
+
 async def test_disabled_covers_remain_manageable_and_previewable_but_disappear_from_choices(db):
     await service.update_ai_cover_status(db, CUSTOM_ID, enabled=False)
     await service.update_ai_cover_status(db, "p1", enabled=False)

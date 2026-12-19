@@ -1083,6 +1083,11 @@ async def _lock_decoration_visual_material(
             raise _mp_error(422, "MP_AI_COVER_PROMPT_REQUIRED", "请选择 AI 封面模板")
     elif not _HYCANVAS_TEMPLATE_ID.fullmatch(template_id or ""):
         raise _mp_error(422, "MP_HYCANVAS_TEMPLATE_REQUIRED", "请选择小红书封面模板")
+    else:
+        from yuxi.services.hycanvas_service import is_system_cover_seed_template_id
+
+        if is_system_cover_seed_template_id(template_id):
+            raise _mp_error(422, "MP_HYCANVAS_TEMPLATE_UNAVAILABLE", "系统内置封面已不可选用，请重新选择封面模板")
     repo = MaterialLibraryRepository(db, include_shared=True)
     owner_uid = str(user.uid)
     item = None

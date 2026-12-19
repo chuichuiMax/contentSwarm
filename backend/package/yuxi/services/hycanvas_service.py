@@ -20,6 +20,11 @@ from yuxi.storage.postgres.models_business import User
 _WORKSPACE_TEMPLATE_ID = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )
+_SYSTEM_COVER_SEED_PREFIX = "system-cover-"
+
+
+def is_system_cover_seed_template_id(template_id: str | None) -> bool:
+    return str(template_id or "").startswith(_SYSTEM_COVER_SEED_PREFIX)
 
 
 def _composition_payload(composition, images):
@@ -152,7 +157,10 @@ class HyCanvasClient:
         data.sort(key=lambda item: _PRIORITY_COVER_TEMPLATE_TAG not in (item.get("tags") or []))
         templates = []
         for item in data:
-            category_name = category_names.get(str(item.get("id") or ""))
+            template_id = str(item.get("id") or "")
+            if is_system_cover_seed_template_id(template_id):
+                continue
+            category_name = category_names.get(template_id)
             if category_name:
                 item = {**item, "categoryName": category_name}
             template = _normalize_cover_template(item)

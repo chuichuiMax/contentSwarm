@@ -2024,7 +2024,8 @@ async def create_cover_generate_job(db: AsyncSession, user: User, payload: Cover
         watermark_clause = (
             f" {AI_COVER_PRESERVE_BRAND_WATERMARK} 封面文字不得遮挡原图品牌水印。{AI_COVER_NO_GHOSTING}"
         )
-        if ai_cover_uses_embedded_copy(ai_cover_variant):
+        video_cover = str((payload.parameters or {}).get("cover_kind") or "") == "video"
+        if ai_cover_uses_embedded_copy(ai_cover_variant) and not video_cover:
             output_guidance = (
                 "以参考原图作为完整背景，只添加文字及必要的局部明暗调整；保留空间结构、家具、材质、"
                 "灯光、色彩、拍摄视角和画面比例，不重新生成室内场景。"
@@ -2060,6 +2061,16 @@ async def create_cover_generate_job(db: AsyncSession, user: User, payload: Cover
             "输出完整的封面视觉底图，左上区域预留干净、低细节的标题安全区。"
             "画面内不要生成任何文字、数字、字母、水印、平台 Logo 或伪造品牌标识；"
             "系统会在生成后叠加准确的中文标题。"
+        )
+    if str((payload.parameters or {}).get("cover_kind") or "") == "video":
+        from yuxi.content_cover.image2_client import Image2Client
+        from yuxi.video.service import lock_video_cover_copy, video_cover_font_limits, video_cover_text_safe_zone
+
+        prompt = lock_video_cover_copy(prompt, title=title, subtitle=subtitle)
+        prompt = (
+            f"{prompt}\n\n"
+            f"{video_cover_text_safe_zone(generated_size=Image2Client._provider_size(payload.size), output_size=payload.size)}\n"
+            f"{video_cover_font_limits(title=title, subtitle=subtitle)}"
         )
     prompt = f"{mode_guidance[payload.mode]}\n{output_guidance}\n\n{prompt}"
     default_negative_prompt = (

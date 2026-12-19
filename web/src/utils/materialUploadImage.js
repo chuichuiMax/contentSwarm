@@ -37,6 +37,42 @@ async function decodeImage(file) {
   }
 }
 
+const VIDEO_UPLOAD_MAX_EDGE = 2048
+const VIDEO_UPLOAD_KEEP_BYTES = 2 * 1024 * 1024
+
+export async function prepareVideoUploadImage(file) {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return file
+  let bitmap
+  try {
+    bitmap = await decodeImage(file)
+  } catch {
+    return file
+  }
+  try {
+    const longest = Math.max(bitmap.width, bitmap.height)
+    const scale = longest > VIDEO_UPLOAD_MAX_EDGE ? VIDEO_UPLOAD_MAX_EDGE / longest : 1
+    if (scale >= 1 && file.size <= VIDEO_UPLOAD_KEEP_BYTES) return file
+    const width = Math.max(2, Math.round(bitmap.width * scale))
+    const height = Math.max(2, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const context = canvas.getContext('2d')
+    if (!context) return file
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, width, height)
+    context.drawImage(bitmap, 0, 0, width, height)
+    const blob = await new Promise((resolve) => {
+      canvas.toBlob((result) => resolve(result), 'image/jpeg', 0.86)
+    })
+    if (!blob) return file
+    const base = String(file.name || 'image').replace(/\.[^.]+$/, '') || 'image'
+    return new File([blob], `${base}.jpg`, { type: 'image/jpeg', lastModified: file.lastModified })
+  } finally {
+    bitmap.close?.()
+  }
+}
+
 export async function encodeFileAsWebp(file) {
   if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return file
   let bitmap

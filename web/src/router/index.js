@@ -210,6 +210,16 @@ const router = createRouter({
           meta: { keepAlive: false, requiresAuth: true }
         },
         {
+          path: 'videos',
+          name: 'VideoProduction',
+          component: () => import('../views/VideoProductionView.vue'),
+          meta: { keepAlive: false, requiresAuth: true }
+        },
+        {
+          path: 'talking-videos',
+          redirect: { path: '/content/videos', query: { mode: 'talking' } }
+        },
+        {
           path: 'covers/:assetId/edit',
           name: 'ContentCoverEditor',
           component: () => import('../views/CoverEditorView.vue'),
@@ -383,6 +393,12 @@ const router = createRouter({
           name: 'ProcessStandardConfigComp',
           component: () => import('../views/ProcessStandardConfigView.vue'),
           meta: { keepAlive: false, requiresAuth: true },
+        },
+        {
+          path: 'video',
+          name: 'VideoConfig',
+          component: () => import('../views/VideoConfigView.vue'),
+          meta: { keepAlive: false, requiresAuth: true, requiresAdmin: true }
         }
       ]
     },

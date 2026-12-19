@@ -7,6 +7,8 @@ from yuxi.services.run_queue_service import get_arq_pool
 from yuxi.storage.postgres.models_business import User
 from yuxi.utils import logger
 from yuxi.video import service
+from yuxi.video import talking
+from yuxi.video import talking_prompts
 
 video = APIRouter(prefix="/video", tags=["video"])
 mp_video = APIRouter(prefix="/mp/video", tags=["mp-video"])
@@ -14,6 +16,9 @@ mp_video = APIRouter(prefix="/mp/video", tags=["mp-video"])
 
 class VideoSettingsUpdate(BaseModel):
     default_prompt: str | None = None
+    subtitle_prompt: str | None = None
+    subtitle_style: str | None = None
+    subtitle_style_enabled: dict[str, bool] | None = None
     audio_points: float | None = None
     cover_points: float | None = None
     token_per_point: float | None = None
@@ -70,10 +75,64 @@ class VideoCreateRequest(BaseModel):
     clarity: str | None = None
     count: str | None = None
     with_audio: bool = False
+    audio_mode: str | None = None  # auto=模型配乐；library=选曲混音
     audio_id: str | None = None
     cover_title: str = ""
     cover_subtitle: str = ""
     cover_image_id: str | None = None
+    with_cover: bool = True
+    subtitle_enabled: bool | None = None
+    subtitle_text: str = ""
+    subtitle_lines: list[str] = Field(default_factory=list)
+
+
+class SubtitleRecognizeRequest(BaseModel):
+    image_ids: list[str] = Field(default_factory=list)
+    image_roles: dict[str, str] = Field(default_factory=dict)
+    cover_image_id: str | None = None
+    duration: str | None = None
+
+
+class TalkingNarrationRequest(BaseModel):
+    image_ids: list[str] = Field(default_factory=list)
+    duration: str | int = 15
+    requirements: str = ""
+    use_likeness: bool = False
+
+
+class TalkingScriptRequest(BaseModel):
+    narration: str = ""
+    use_likeness: bool = False
+    duration: str | int = 15
+    image_count: int = 1
+
+
+class TalkingJobRequest(BaseModel):
+    image_ids: list[str] = Field(default_factory=list)
+    portrait_image_id: str = ""
+    use_likeness: bool = False
+    consented: bool = False
+    requirements: str = ""
+    narration: str = ""
+    script: str = ""
+    duration: str | int = 15
+    clarity: str = ""
+    subtitle_enabled: bool = False
+    spaces: list[str] = Field(default_factory=list)
+    with_cover: bool = False
+    cover_title: str = ""
+    cover_subtitle: str = ""
+    cover_image_id: str = ""
+
+
+class TalkingPromptUpdate(BaseModel):
+    presence: str
+    name: str
+    narration_prompt: str = ""
+    script_prompt: str = ""
+    video_prompt: str = ""
+    enabled: bool = True
+    sort_order: int = 0
 
 
 class PointsAdjustRequest(BaseModel):
@@ -86,6 +145,36 @@ async def _enqueue(job_ids: list[str]) -> None:
     pool = await get_arq_pool()
     for job_id in job_ids:
         await pool.enqueue_job("process_video_submit", job_id, _job_id=f"video-submit:{job_id}")
+
+
+async def _enqueue_talking_prepare(job_ids: list[str]) -> None:
+    pool = await get_arq_pool()
+    for job_id in job_ids:
+        await pool.enqueue_job("process_talking_prepare", job_id, _job_id=f"talking-prepare:{job_id}")
+
+
+async def _start_talking_cover(db: AsyncSession, user: User, job: dict) -> str | None:
+    if not service.job_wants_cover(job):
+        return None
+    try:
+        await service.start_video_cover_job(db, user=user, video_job_id=job["id"])
+        await db.commit()
+    except Exception as exc:
+        logger.exception("talking cover job failed to start: %s", job["id"])
+        message = service.cover_error_message(exc)
+        try:
+            await service.apply_cover_job_result(
+                db,
+                video_job_id=job["id"],
+                cover_job_id="",
+                status="failed",
+                error_message=message,
+            )
+            await db.commit()
+        except Exception:
+            logger.exception("talking cover failure mark failed: %s", job["id"])
+        return message
+    return None
 
 
 @video.get("/catalog")
@@ -207,6 +296,65 @@ async def update_audio(
     return await service.update_audio(db, audio_id, payload.model_dump())
 
 
+@video.get("/config/talking-prompts")
+async def list_talking_prompt_templates(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    return {"items": await talking_prompts.list_talking_prompts(db)}
+
+
+@video.post("/config/talking-prompts")
+async def create_talking_prompt_template(
+    payload: TalkingPromptUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    return await talking_prompts.save_talking_prompt(db, payload.model_dump())
+
+
+@video.put("/config/talking-prompts/{prompt_id}")
+async def update_talking_prompt_template(
+    prompt_id: str,
+    payload: TalkingPromptUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    return await talking_prompts.save_talking_prompt(db, payload.model_dump(), prompt_id)
+
+
+@video.delete("/config/talking-prompts/{prompt_id}")
+async def delete_talking_prompt_template(
+    prompt_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    await talking_prompts.delete_talking_prompt(db, prompt_id)
+    return {"ok": True}
+
+
+@video.post("/config/talking-prompts/{prompt_id}/example")
+async def upload_talking_prompt_example(
+    prompt_id: str,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    data = await file.read()
+    return await talking_prompts.upload_talking_example(
+        db,
+        prompt_id,
+        data=data,
+        filename=file.filename or "example.mp4",
+        content_type=file.content_type or "video/mp4",
+    )
+
+
 @video.post("/quote")
 async def quote(
     payload: VideoCreateRequest,
@@ -215,6 +363,89 @@ async def quote(
 ):
     del current_user
     return await service.quote_request(db, payload.model_dump())
+
+
+@video.post("/subtitles/recognize")
+async def recognize_subtitle(
+    payload: SubtitleRecognizeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    return await service.recognize_video_subtitle(db, owner_uid=current_user.uid, payload=payload.model_dump())
+
+
+def _talking_owner(current_user: User) -> str | None:
+    return None if current_user.role in {"admin", "superadmin"} else current_user.uid
+
+
+@video.post("/talking/narration")
+async def talking_narration(
+    payload: TalkingNarrationRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    return await talking.create_narration(db, owner_uid=current_user.uid, payload=payload.model_dump())
+
+
+@video.post("/talking/script")
+async def talking_script(
+    payload: TalkingScriptRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    del current_user
+    return await talking.create_script(db, payload.model_dump())
+
+
+@video.post("/talking/jobs")
+async def create_talking_jobs(
+    payload: TalkingJobRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    job = await talking.create_talking_job(db, owner_uid=current_user.uid, payload=payload.model_dump())
+    await db.commit()
+    try:
+        await _enqueue([job["id"]])
+    except Exception:
+        logger.exception("talking job saved but queue failed")
+        return {"job": job, "queue_warning": "任务已保存，但排队失败，请稍后重试"}
+    cover_warning = await _start_talking_cover(db, current_user, job)
+    if cover_warning:
+        return {"job": job, "cover_warning": cover_warning}
+    return {"job": job}
+
+
+@video.get("/talking/jobs")
+async def talking_jobs(
+    status: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    return {"jobs": await service.list_jobs(db, owner_uid=_talking_owner(current_user), status=status, kind="talking")}
+
+
+@video.post("/talking/jobs/{job_id}/regenerate")
+async def regenerate_talking_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    is_admin = current_user.role in {"admin", "superadmin"}
+    job = await talking.regenerate_talking_job(db, job_id=job_id, actor_uid=current_user.uid, is_admin=is_admin)
+    await db.commit()
+    try:
+        if job.get("auto_prepare") and job.get("status") == "preparing":
+            await _enqueue_talking_prepare([job["id"]])
+        else:
+            await _enqueue([job["id"]])
+    except Exception:
+        logger.exception("talking regenerate saved but queue failed")
+        return {"job": job, "queue_warning": "任务已保存，但排队失败，请稍后重试"}
+    cover_warning = await _start_talking_cover(db, current_user, job)
+    if cover_warning:
+        return {"job": job, "cover_warning": cover_warning}
+    return {"job": job}
 
 
 @video.post("/jobs")
@@ -232,6 +463,8 @@ async def create_jobs(
         return {"jobs": jobs, "queue_warning": "任务已保存，但排队失败，请稍后重试"}
     cover_warnings = []
     for job in jobs:
+        if not service.job_wants_cover(job):
+            continue
         try:
             await service.start_video_cover_job(db, user=current_user, video_job_id=job["id"])
             await db.commit()
@@ -259,11 +492,14 @@ async def create_jobs(
 @video.get("/jobs")
 async def jobs(
     status: str | None = None,
+    kind: str = "production",
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_required_user),
 ):
     owner = None if current_user.role in {"admin", "superadmin"} else current_user.uid
-    return {"jobs": await service.list_jobs(db, owner_uid=owner, status=status)}
+    if kind not in {"production", "talking", "all"}:
+        kind = "production"
+    return {"jobs": await service.list_jobs(db, owner_uid=owner, status=status, kind=kind)}
 
 
 @video.post("/jobs/{job_id}/regenerate")
@@ -393,6 +629,8 @@ async def mp_create_jobs(
         logger.exception("mp video jobs saved but queue failed")
         return {"jobs": jobs, "queue_warning": "任务已保存，但排队失败，请稍后重试"}
     for job in jobs:
+        if not service.job_wants_cover(job):
+            continue
         try:
             await service.start_video_cover_job(db, user=user, video_job_id=job["id"])
             await db.commit()
@@ -412,11 +650,49 @@ async def mp_create_jobs(
     return {"jobs": jobs}
 
 
+@mp_video.post("/talking/jobs")
+async def mp_create_talking_jobs(
+    payload: TalkingJobRequest, db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)
+):
+    job = await talking.create_talking_job_auto(db, owner_uid=user.uid, payload=payload.model_dump())
+    await db.commit()
+    try:
+        await _enqueue_talking_prepare([job["id"]])
+    except Exception:
+        logger.exception("mp talking job saved but prepare queue failed")
+        return {"job": job, "queue_warning": "任务已保存，但准备排队失败，请稍后重试"}
+    cover_warning = await _start_talking_cover(db, user, job)
+    if cover_warning:
+        return {"job": job, "cover_warning": cover_warning}
+    return {"job": job}
+
+
+@mp_video.post("/talking/jobs/{job_id}/regenerate")
+async def mp_regenerate_talking_job(job_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)):
+    job = await talking.regenerate_talking_job(db, job_id=job_id, actor_uid=user.uid, is_admin=False)
+    await db.commit()
+    try:
+        if job.get("auto_prepare") and job.get("status") == "preparing":
+            await _enqueue_talking_prepare([job["id"]])
+        else:
+            await _enqueue([job["id"]])
+    except Exception:
+        logger.exception("mp talking regenerate saved but queue failed")
+        return {"job": job, "queue_warning": "任务已保存，但排队失败，请稍后重试"}
+    cover_warning = await _start_talking_cover(db, user, job)
+    if cover_warning:
+        return {"job": job, "cover_warning": cover_warning}
+    return {"job": job}
+
+
 @mp_video.get("/jobs")
 async def mp_jobs(
-    status: str | None = None, db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)
+    status: str | None = None,
+    kind: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_mp_user),
 ):
-    return {"jobs": await service.list_jobs(db, owner_uid=user.uid, status=status)}
+    return {"jobs": await service.list_jobs(db, owner_uid=user.uid, status=status, kind=kind or "all")}
 
 
 @mp_video.get("/jobs/{job_id}")
@@ -438,9 +714,7 @@ async def mp_cancel_job(job_id: str, db: AsyncSession = Depends(get_db), user: U
 
 
 @mp_video.post("/jobs/{job_id}/regenerate")
-async def mp_regenerate_job(
-    job_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)
-):
+async def mp_regenerate_job(job_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)):
     jobs = await service.regenerate_job(db, job_id=job_id, actor_uid=user.uid, is_admin=False)
     await db.commit()
     try:
@@ -472,9 +746,7 @@ async def mp_regenerate_job(
 
 
 @mp_video.post("/jobs/{job_id}/cover/regenerate")
-async def mp_regenerate_cover(
-    job_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)
-):
+async def mp_regenerate_cover(job_id: str, db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)):
     from fastapi import HTTPException
     from yuxi.storage.postgres.models_video import VideoJob
 

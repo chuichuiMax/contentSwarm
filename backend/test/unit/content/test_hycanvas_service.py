@@ -5,7 +5,13 @@ import pytest
 from fastapi import HTTPException
 from yuxi.content_cover.schemas import HyCanvasDesignCreate
 from yuxi.services import hycanvas_service
-from yuxi.services.hycanvas_service import HyCanvasClient
+from yuxi.services.hycanvas_service import HyCanvasClient, is_system_cover_seed_template_id
+
+
+def test_system_cover_seed_template_id_is_detected():
+    assert is_system_cover_seed_template_id("system-cover-personalized-template-1-top-left")
+    assert not is_system_cover_seed_template_id("xiaohongshu-checklist")
+    assert not is_system_cover_seed_template_id("8bc32ed9-f80a-47e2-8e2b-913e35c125c8")
 
 
 def test_system_cover_template_id_can_create_design():
@@ -162,6 +168,38 @@ async def test_get_single_cover_template_returns_none_when_template_is_missing()
 
 
 @pytest.mark.asyncio
+async def test_gets_system_cover_seed_template_for_historical_preview():
+    template_id = "system-cover-personalized-template-1-top-left"
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/api/v1/templates/{template_id}"
+        return httpx.Response(
+            200,
+            json={
+                "id": template_id,
+                "title": "模板1 · 左上",
+                "tags": ["小红书", "系统素材", "自动排版模板"],
+                "format": {"width": 1080, "height": 1440, "unit": "px"},
+                "fillableFields": [],
+                "previewUrls": [],
+            },
+        )
+
+    client = HyCanvasClient(
+        base_url="http://hycanvas",
+        public_url="http://canvas.example",
+        api_key="hyk_test",
+        workspace_id="ws-1",
+        transport=httpx.MockTransport(handler),
+    )
+
+    result = await client.get_xiaohongshu_template(template_id)
+
+    assert result["id"] == template_id
+    assert result["zone"] == "builtin"
+
+
+@pytest.mark.asyncio
 async def test_lists_automatic_layout_templates_before_other_builtin_templates():
     async def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -171,6 +209,12 @@ async def test_lists_automatic_layout_templates_before_other_builtin_templates()
                     "id": "regular-cover",
                     "title": "普通内置封面",
                     "tags": ["小红书", "系统素材"],
+                    "format": {"width": 1080, "height": 1440, "unit": "px"},
+                },
+                {
+                    "id": "custom-auto-layout",
+                    "title": "自定义自动排版",
+                    "tags": ["小红书", "自动排版模板"],
                     "format": {"width": 1080, "height": 1440, "unit": "px"},
                 },
                 {
@@ -193,7 +237,7 @@ async def test_lists_automatic_layout_templates_before_other_builtin_templates()
     result = await client.list_xiaohongshu_templates()
 
     assert [item["id"] for item in result["templates"]] == [
-        "system-cover-personalized-template-1-top-left",
+        "custom-auto-layout",
         "regular-cover",
     ]
 

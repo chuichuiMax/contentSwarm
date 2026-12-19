@@ -117,22 +117,24 @@ async function loadItems() {
     if (version !== loadVersion) return
     items.value = response.items || []
     total.value = response.total || 0
-    const nextUrls = {}
-    await Promise.all(items.value.map(async (item) => {
-      try {
-        const response = await materialLibraryApi.getItemFile(item.id)
-        nextUrls[item.id] = URL.createObjectURL(await response.blob())
-      } catch {
-        nextUrls[item.id] = ''
-      }
-    }))
-    if (version !== loadVersion) {
-      releaseItemUrls(nextUrls)
-      return
-    }
-    itemUrls.value = nextUrls
     const selected = items.value.find((item) => item.id === props.selectedItemId)
     if (selected && !pendingItem.value) pendingItem.value = selected
+    if (version !== loadVersion) return
+    loadingItems.value = false
+    await Promise.all(items.value.map(async (item) => {
+      try {
+        const file = await materialLibraryApi.getItemThumbnail(item.id)
+        if (version !== loadVersion) return
+        const url = URL.createObjectURL(await file.blob())
+        if (version !== loadVersion) {
+          URL.revokeObjectURL(url)
+          return
+        }
+        itemUrls.value = { ...itemUrls.value, [item.id]: url }
+      } catch {
+        // 单张缩略图失败时保留占位，不挡住其余图片。
+      }
+    }))
   } catch (error) {
     if (version === loadVersion) message.error(error.message || '素材库图片加载失败')
   } finally {
