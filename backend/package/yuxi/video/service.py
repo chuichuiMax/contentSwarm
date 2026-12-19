@@ -7,7 +7,7 @@ import uuid
 from typing import Any, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,16 @@ from yuxi.storage.postgres.models_video import (
 )
 from yuxi.utils.datetime_utils import utc_now_naive
 from yuxi.video.pricing import POINT_RATES, quote_video_points, resolve_point_rates
+from yuxi.video.subtitles import (
+    SUBTITLE_STYLE_DEFAULT,
+    compose_video_prompt,
+    recognize_subtitle_from_images,
+    split_subtitle_prompt,
+    subtitle_char_count,
+    subtitle_segment_limit,
+    subtitle_style,
+    subtitle_styles,
+)
 from yuxi.video.wan_client import build_image_media, without_cover_only_reference
 
 COMPANY_OWNER = "company"
@@ -43,7 +53,7 @@ TAG_GROUPS = (
 )
 VISUAL_TAG_GROUP_CODES = ("camera", "rhythm", "light", "mood")
 OPTION_GROUPS = ("duration", "aspect", "clarity", "count")
-MAX_IMAGES = 10
+MAX_IMAGES = 8
 AUDIO_BUCKET = "content-covers"
 
 
@@ -96,6 +106,7 @@ def append_auto_tag_prompts(prompt: str, auto_tags: list[dict[str, Any]]) -> str
         return "\n".join(extras)
     return f"{text_prompt}\n" + "\n".join(extras)
 
+
 SEED_TAGS = [
     ("camera", "镜头缓慢推近", "镜头缓慢推近主体，保持画面稳定。"),
     ("camera", "平稳横移", "镜头平稳横向移动，展示空间关系。"),
@@ -107,6 +118,17 @@ SEED_TAGS = [
     ("mood", "安静", "整体氛围安静、克制。"),
     ("mood", "生活感", "保留真实生活感，不要棚拍感。"),
 ]
+_OLD_RECOGNIZE_PROMPT = (
+    "根据参考图片写一句视频字幕。只使用常用汉字，不要长句，不要生僻字，不要英文和标点。"
+    "字数不超过调用时给出的上限，至少 2 个字。多张参考图合成一句，不要每张图一句。只输出这一句字幕，不要解释。"
+)
+SUBTITLE_PROMPT_SEED = """【识图字幕】
+根据这一张家装案例图写一句视频字幕。先看清空间和风格、最出彩的设计或配色、一个氛围词、一个能直接借鉴的点，再收成一句：优先写空间和风格加上最出彩的一点，字数还有余再带上氛围或借鉴点。只使用常用汉字，不要长句，不要生僻字，不要英文和标点，不要分点。字数不超过调用时给出的上限，至少 2 个字。必须写出这张图独有的内容，不要用换一张图也成立的套话。只输出这一句字幕，不要解释。
+
+【成片字幕】
+画面上只出现给定的这一句字幕，必须与给定文字逐字相同，不得改字、漏字、多字、换字或自行另写别的字。从第一秒保持到最后一秒。
+所有文字、描边和阴影必须完整落在横向 12%–88%、纵向 18%–82% 以内，放在画面下方居中，不得贴边、贴顶、贴底。"""
+
 DURATION_OPTIONS = (
     ("3", "3秒", 12, 1, False),
     ("5", "5秒", 20, 2, True),
@@ -136,19 +158,66 @@ def _new_id(prefix: str) -> str:
 
 async def ensure_video_defaults(db: AsyncSession) -> None:
     await db.execute(text("ALTER TABLE IF EXISTS video_audios ADD COLUMN IF NOT EXISTS owner_uid VARCHAR(64)"))
-    await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_points DOUBLE PRECISION NOT NULL DEFAULT 8"))
-    await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_model_name VARCHAR(80) NOT NULL DEFAULT 'qwen-image-3.0'"))
-    await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_workspace_id VARCHAR(128) NOT NULL DEFAULT ''"))
-    await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_api_key TEXT NOT NULL DEFAULT ''"))
-    await db.execute(text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_region VARCHAR(32) NOT NULL DEFAULT 'cn-beijing'"))
-    await db.execute(text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS base_url VARCHAR(512) NOT NULL DEFAULT ''"))
-    await db.execute(text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS point_rates JSON NOT NULL DEFAULT '{}'"))
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_points DOUBLE PRECISION NOT NULL DEFAULT 8"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_model_name VARCHAR(80) NOT NULL DEFAULT 'qwen-image-3.0'"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_workspace_id VARCHAR(128) NOT NULL DEFAULT ''"
+        )
+    )
+    await db.execute(
+        text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_api_key TEXT NOT NULL DEFAULT ''")
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_region VARCHAR(32) NOT NULL DEFAULT 'cn-beijing'"
+        )
+    )
+    await db.execute(
+        text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS base_url VARCHAR(512) NOT NULL DEFAULT ''")
+    )
+    await db.execute(
+        text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS point_rates JSON NOT NULL DEFAULT '{}'")
+    )
+    subtitle_column = await db.execute(
+        text(
+            "SELECT 1 FROM information_schema.columns "
+            "WHERE table_name = 'video_settings' AND column_name = 'subtitle_prompt'"
+        )
+    )
+    subtitle_column_ready = subtitle_column.first() is not None
+    await db.execute(
+        text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS subtitle_prompt TEXT NOT NULL DEFAULT ''")
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS subtitle_style "
+            "VARCHAR(32) NOT NULL DEFAULT 'white-black'"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS subtitle_style_enabled "
+            "JSON NOT NULL DEFAULT '{}'"
+        )
+    )
     setting = await db.get(VideoSetting, "default")
     if setting is None:
         db.add(
             VideoSetting(
                 id="default",
                 default_prompt="使用参考图片，保持同一空间和装修风格，生成一段连贯的实景视频。",
+                subtitle_prompt=SUBTITLE_PROMPT_SEED,
+                subtitle_style=SUBTITLE_STYLE_DEFAULT,
+                subtitle_style_enabled={},
                 audio_points=8,
                 cover_points=8,
                 token_per_point=1458,
@@ -158,6 +227,15 @@ async def ensure_video_defaults(db: AsyncSession) -> None:
                 cover_region="cn-beijing",
             )
         )
+    elif not subtitle_column_ready:
+        setting.subtitle_prompt = SUBTITLE_PROMPT_SEED
+    elif setting is not None:
+        recognize, render = split_subtitle_prompt(setting.subtitle_prompt or "")
+        if recognize.strip() == _OLD_RECOGNIZE_PROMPT:
+            new_recognize, _new_render = split_subtitle_prompt(SUBTITLE_PROMPT_SEED)
+            setting.subtitle_prompt = f"【识图字幕】\n{new_recognize}\n\n【成片字幕】\n{render.strip()}"
+        elif "至少 4 个字" in (setting.subtitle_prompt or ""):
+            setting.subtitle_prompt = setting.subtitle_prompt.replace("至少 4 个字", "至少 2 个字")
     existing_model = (await db.execute(select(VideoModel.id).limit(1))).first()
     if existing_model is None:
         db.add(
@@ -240,10 +318,14 @@ async def _ensure_duration_options(db: AsyncSession) -> None:
                     await db.flush()
             except IntegrityError:
                 row = (
-                    await db.execute(
-                        select(VideoOption).where(VideoOption.group_code == "duration", VideoOption.value == value)
+                    (
+                        await db.execute(
+                            select(VideoOption).where(VideoOption.group_code == "duration", VideoOption.value == value)
+                        )
                     )
-                ).scalars().first()
+                    .scalars()
+                    .first()
+                )
             if is_default and not has_default:
                 has_default = True
             if row is not None:
@@ -251,13 +333,8 @@ async def _ensure_duration_options(db: AsyncSession) -> None:
         if row is None:
             continue
         row.label = label
-        row.sort_order = order
-        row.enabled = True
     await db.execute(
-        text(
-            "CREATE UNIQUE INDEX IF NOT EXISTS uq_video_options_group_value "
-            "ON video_options (group_code, value)"
-        )
+        text("CREATE UNIQUE INDEX IF NOT EXISTS uq_video_options_group_value ON video_options (group_code, value)")
     )
 
 
@@ -271,6 +348,38 @@ async def _setting(db: AsyncSession) -> VideoSetting:
 
 def _enabled(rows: list[Any]) -> list[Any]:
     return [row for row in rows if row.enabled]
+
+
+def subtitle_style_enabled_map(raw: Any) -> dict[str, bool]:
+    data = raw if isinstance(raw, dict) else {}
+    return {item["id"]: data.get(item["id"], True) is not False for item in subtitle_styles()}
+
+
+def subtitle_styles_for_catalog(setting: VideoSetting, *, include_disabled: bool) -> list[dict[str, Any]]:
+    enabled = subtitle_style_enabled_map(getattr(setting, "subtitle_style_enabled", None))
+    rows = []
+    for item in subtitle_styles():
+        row = dict(item)
+        row["enabled"] = enabled[item["id"]]
+        if include_disabled or row["enabled"]:
+            rows.append(row)
+    return rows
+
+
+def active_subtitle_style_id(setting: VideoSetting) -> str:
+    enabled = subtitle_style_enabled_map(getattr(setting, "subtitle_style_enabled", None))
+    current = getattr(setting, "subtitle_style", None) or SUBTITLE_STYLE_DEFAULT
+    if enabled.get(current):
+        return current
+    for item in subtitle_styles():
+        if enabled[item["id"]]:
+            return item["id"]
+    return SUBTITLE_STYLE_DEFAULT
+
+
+def require_subtitle_style_enabled(setting: VideoSetting, style_id: str) -> None:
+    if not subtitle_style_enabled_map(getattr(setting, "subtitle_style_enabled", None)).get(style_id):
+        raise HTTPException(status_code=400, detail="字幕样式已停用")
 
 
 IMAGE2_COVER_HINT = "image2 中转站尚未配置，请先到「封面生成」页填写 Base URL、API Key 和模型"
@@ -395,12 +504,12 @@ def video_cover_text_safe_zone(*, generated_size: str, output_size: str) -> str:
     scaled_h = generated_h * scale
     crop_x = max(0.0, (scaled_w - output_w) / (2 * scaled_w))
     crop_y = max(0.0, (scaled_h - output_h) / (2 * scaled_h))
-    # 裁掉的部分之外，成品四边再留约 8% 的可见边距。
-    final_margin = 0.08
-    inset_x = min(0.22, crop_x + final_margin * (output_w / scaled_w))
-    inset_y = min(0.18, crop_y + final_margin * (output_h / scaled_h))
-    left = max(8, round(inset_x * 100))
-    top = max(8, round(inset_y * 100))
+    # 裁掉的部分之外，成品四边再留约 12% 的可见边距，避免标题贴边。
+    final_margin = 0.12
+    inset_x = min(0.24, crop_x + final_margin * (output_w / scaled_w))
+    inset_y = min(0.22, crop_y + final_margin * (output_h / scaled_h))
+    left = max(12, round(inset_x * 100))
+    top = max(12, round(inset_y * 100))
     crops = []
     if crop_x >= 0.005:
         crops.append(f"左右各裁掉约 {round(crop_x * 100)}% 宽度")
@@ -418,7 +527,54 @@ def video_cover_text_safe_zone(*, generated_size: str, output_size: str) -> str:
         "【文字安全区】\n"
         f"{canvas}\n"
         f"所有文字、描边和阴影必须完整落在横向 {left}%–{100 - left}%、纵向 {top}%–{100 - top}% 以内。\n"
-        "即使上文要求靠左、靠上、靠右或靠近边缘，也不得进入安全区之外，不得贴边，不得被裁切。"
+        "标题、副标题与四边至少保持明显空隙；即使上文要求靠左、靠上、靠右或靠近边缘，"
+        "也不得进入安全区之外，不得贴边、贴顶、贴底，不得被裁切。"
+        "一行放不下时先缩小字号，再换行，不得把字拉到画布边缘。"
+    )
+
+
+def _cover_text_units(text: str) -> float:
+    units = 0.0
+    for char in text:
+        if char.isspace():
+            continue
+        units += 0.55 if ord(char) < 128 else 1.0
+    return units
+
+
+def video_cover_font_limits(*, title: str, subtitle: str, canvas_width: int = 1080, inset_ratio: float = 0.12) -> str:
+    """按最长一行估算字号上限。字多时缩小，避免为了保持大字而贴边。"""
+    title_lines = [line.strip() for line in (title or "").splitlines() if line.strip()]
+    subtitle_text = (subtitle or "").strip()
+    title_units = max((_cover_text_units(line) for line in title_lines), default=0.0)
+    subtitle_units = _cover_text_units(subtitle_text)
+    usable = max(1.0, canvas_width * (1 - 2 * inset_ratio))
+
+    def _limit(units: float, cap: int) -> tuple[int, bool]:
+        if units <= 0:
+            return cap, False
+        fitted = int(usable / units)
+        if fitted < 32:
+            return 32, True
+        return min(cap, fitted), False
+
+    title_px, title_wrap = _limit(title_units, 96)
+    subtitle_cap = min(48, max(32, title_px - 8))
+    subtitle_px, subtitle_wrap = _limit(subtitle_units, subtitle_cap)
+    wrap = []
+    if title_wrap:
+        wrap.append("主标题")
+    if subtitle_wrap:
+        wrap.append("副标题")
+    wrap_text = f"{'、'.join(wrap)}按 32px 仍超出安全区，必须拆成多行，每行单独遵守安全区。" if wrap else ""
+    return (
+        "【字号】\n"
+        f"主标题单行按 {title_units:.1f} 个汉字宽计算，字号不得超过 {title_px}px；"
+        f"副标题按 {subtitle_units:.1f} 个汉字宽计算，字号不得超过 {subtitle_px}px。\n"
+        "文字数量变多时必须继续缩小字号，使整行留在文字安全区内，左右都要有空隙。"
+        "上文若要求字号大、固定参考字号或把文字铺满一侧，与本段冲突时以本段更小的字号为准。"
+        "缩小之后从安全区内侧起排，不得再把文字挪到贴边位置。"
+        f"{wrap_text}"
     )
 
 
@@ -439,12 +595,14 @@ def lock_video_cover_copy(style_prompt: str, *, title: str, subtitle: str) -> st
 def build_qwen_cover_prompt(*, prompt_body: str, title: str, subtitle: str) -> str:
     locked = lock_video_cover_copy(prompt_body, title=title, subtitle=subtitle)
     safe_zone = video_cover_text_safe_zone(generated_size="1080x1920", output_size="1080x1920")
+    font_limits = video_cover_font_limits(title=title, subtitle=subtitle)
     return (
         "请基于参考底图生成竖版视频封面。\n\n"
         f"{locked}\n\n"
         "不要在画面任何位置新增 Logo、品牌水印、角标或模糊字迹；"
         "若底图右下角本来没有水印，成品也必须保持干净，不得出现 Qwen、模型名或其他半透明文字。\n\n"
-        f"{safe_zone}"
+        f"{safe_zone}\n"
+        f"{font_limits}"
     ).strip()
 
 
@@ -470,6 +628,9 @@ async def get_catalog(db: AsyncSession, *, include_disabled: bool = False) -> di
     cover_ready = cover_model_configured(setting) or image2_ready
     return {
         "default_prompt": setting.default_prompt,
+        "subtitle_prompt": setting.subtitle_prompt or "",
+        "subtitle_style": active_subtitle_style_id(setting),
+        "subtitle_styles": subtitle_styles_for_catalog(setting, include_disabled=include_disabled),
         "audio_points": setting.audio_points,
         "cover_points": float(getattr(setting, "cover_points", 8) or 0),
         "token_per_point": setting.token_per_point,
@@ -488,6 +649,23 @@ async def update_settings(db: AsyncSession, payload: dict[str, Any]) -> dict[str
     setting = await _setting(db)
     if "default_prompt" in payload:
         setting.default_prompt = str(payload["default_prompt"] or "")
+    if "subtitle_prompt" in payload:
+        setting.subtitle_prompt = str(payload["subtitle_prompt"] or "")
+    if "subtitle_style_enabled" in payload:
+        incoming = payload.get("subtitle_style_enabled")
+        if not isinstance(incoming, dict):
+            raise HTTPException(status_code=400, detail="字幕样式启用状态无效")
+        enabled = subtitle_style_enabled_map(incoming)
+        if not any(enabled.values()):
+            raise HTTPException(status_code=400, detail="至少保留一套启用的字幕样式")
+        setting.subtitle_style_enabled = enabled
+    if "subtitle_style" in payload:
+        try:
+            setting.subtitle_style = subtitle_style(str(payload.get("subtitle_style") or ""))["id"]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="字幕样式不存在") from None
+    if "subtitle_style" in payload or "subtitle_style_enabled" in payload:
+        require_subtitle_style_enabled(setting, setting.subtitle_style or SUBTITLE_STYLE_DEFAULT)
     if "audio_points" in payload:
         setting.audio_points = float(payload["audio_points"])
     if "cover_points" in payload:
@@ -523,7 +701,11 @@ async def save_model(db: AsyncSession, payload: dict[str, Any], model_id: str | 
     if payload.get("api_key"):
         row.api_key = str(payload["api_key"]).strip()
     row.region = str(payload.get("region") or row.region or "cn-beijing")
-    row.base_url = str(payload.get("base_url") if "base_url" in payload else getattr(row, "base_url", "") or "").strip().rstrip("/")
+    row.base_url = (
+        str(payload.get("base_url") if "base_url" in payload else getattr(row, "base_url", "") or "")
+        .strip()
+        .rstrip("/")
+    )
     if isinstance(payload.get("point_rates"), dict):
         stored = {}
         for level in ("480P", "720P", "1080P"):
@@ -564,7 +746,10 @@ async def save_option(db: AsyncSession, payload: dict[str, Any], option_id: str 
     row.points = float(payload.get("points") if payload.get("points") is not None else row.points or 0)
     row.enabled = bool(payload.get("enabled", True))
     row.is_default = bool(payload.get("is_default", False))
-    row.sort_order = int(payload.get("sort_order") or row.sort_order or 0)
+    if payload.get("sort_order") is not None:
+        row.sort_order = int(payload.get("sort_order"))
+    elif row.sort_order is None:
+        row.sort_order = 0
     await db.flush()
     return row.to_dict()
 
@@ -667,7 +852,6 @@ async def update_audio(db: AsyncSession, audio_id: str, payload: dict[str, Any])
 
 
 async def get_points_summary(db: AsyncSession, owner_uid: str) -> dict[str, Any]:
-    await ensure_video_defaults(db)
     company = await _account(db, COMPANY_OWNER)
     personal = await db.get(VideoPointAccount, owner_uid)
     setting = await _setting(db)
@@ -743,8 +927,14 @@ def _pick_option(options: list[VideoOption], group: str, value: str | None) -> V
 
 
 async def quote_request(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
-    setting = await _setting(db)
-    options = (await db.execute(select(VideoOption))).scalars().all()
+    setting = await db.get(VideoSetting, "default")
+    if setting is None:
+        raise HTTPException(status_code=500, detail="视频配置未初始化")
+    options = (
+        (await db.execute(select(VideoOption).where(VideoOption.group_code.in_(("duration", "clarity", "aspect")))))
+        .scalars()
+        .all()
+    )
     duration = _pick_option(list(options), "duration", payload.get("duration"))
     clarity = _pick_option(list(options), "clarity", payload.get("clarity"))
     _pick_option(list(options), "aspect", payload.get("aspect"))
@@ -752,9 +942,21 @@ async def quote_request(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
         seconds = int(str(duration.value))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="时长选项必须是秒数") from exc
-    models = (await db.execute(select(VideoModel).where(VideoModel.enabled.is_(True)))).scalars().all()
     model_id = str(payload.get("model_id") or "")
-    model = next((item for item in models if item.id == model_id), None) if model_id else (models[0] if models else None)
+    if model_id:
+        model = await db.get(VideoModel, model_id)
+        if model is None or not model.enabled:
+            model = None
+    else:
+        model = (
+            (
+                await db.execute(
+                    select(VideoModel).where(VideoModel.enabled.is_(True)).order_by(VideoModel.sort_order).limit(1)
+                )
+            )
+            .scalars()
+            .first()
+        )
     if model is None:
         raise HTTPException(status_code=400, detail="请选择已启用的视频模型")
     rates = model.resolved_point_rates
@@ -763,15 +965,18 @@ async def quote_request(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
         raise HTTPException(status_code=400, detail=f"{clarity.value} 没有每秒积分")
     count = 1
     with_audio = bool(payload.get("with_audio"))
-    cover_points = float(getattr(setting, "cover_points", 8) or 0)
+    with_cover = payload.get("with_cover", True)
+    with_cover = True if with_cover is None else bool(with_cover)
+    cover_rate = float(getattr(setting, "cover_points", 8) or 0)
+    cover_points = cover_rate if with_cover else 0
     points = quote_video_points(
         seconds=seconds,
         rate_per_second=rate,
         count=count,
         audio_points=setting.audio_points,
         with_audio=with_audio,
-        cover_points=cover_points,
-        with_cover=True,
+        cover_points=cover_rate,
+        with_cover=with_cover,
     )
     extras = (setting.audio_points if with_audio else 0) + cover_points
     return {
@@ -783,10 +988,130 @@ async def quote_request(db: AsyncSession, payload: dict[str, Any]) -> dict[str, 
     }
 
 
+def job_wants_cover(job: dict) -> bool:
+    cover = job.get("cover") or {}
+    if cover.get("enabled") is False:
+        return False
+    return bool(str(cover.get("title") or "").strip() and str(cover.get("subtitle") or "").strip())
+
+
+def _subtitle_source_images(images: list[dict], cover_image_id: str) -> list[dict]:
+    # 封面图同样是参考画面，识图和贴字幕都按已选图片逐张对应。
+    _ = cover_image_id
+    return list(images)
+
+
+async def _load_video_images(
+    db: AsyncSession, *, owner_uid: str, image_ids: list[str], roles: dict[str, str]
+) -> list[dict]:
+    repo = MaterialLibraryRepository(db, include_shared=True)
+    images = []
+    for image_id in image_ids:
+        role = str(roles.get(image_id) or "reference")
+        item = await repo.get_item_for_user(image_id, owner_uid)
+        if item is None or item.material_type != "image":
+            raise HTTPException(status_code=400, detail="参考图片不存在或不可用")
+        asset = await db.get(ContentCoverAsset, item.asset_id)
+        if asset is None:
+            raise HTTPException(status_code=400, detail="参考图片文件不存在")
+        images.append(
+            {
+                "id": item.id,
+                "asset_id": asset.id,
+                "role": role if role in {"reference", "first", "last"} else "reference",
+                "bucket_name": asset.bucket_name,
+                "object_name": asset.object_name,
+                "sha256": asset.sha256,
+            }
+        )
+    return images
+
+
+async def recognize_video_subtitle(db: AsyncSession, *, owner_uid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    image_ids = [str(item) for item in (payload.get("image_ids") or []) if str(item).strip()]
+    if not image_ids:
+        raise HTTPException(status_code=400, detail="请先选择参考图")
+    options = (await db.execute(select(VideoOption))).scalars().all()
+    duration = _pick_option(list(options), "duration", payload.get("duration"))
+    try:
+        seconds = int(str(duration.value))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="时长选项必须是秒数") from exc
+    cover_image_id = str(payload.get("cover_image_id") or "").strip()
+    images = await _load_video_images(
+        db,
+        owner_uid=owner_uid,
+        image_ids=image_ids,
+        roles=payload.get("image_roles") or {},
+    )
+    sources = _subtitle_source_images(images, cover_image_id)
+    if len(sources) < 2:
+        raise HTTPException(status_code=400, detail="从图片识别字幕至少需要两张参考图")
+    setting = await _setting(db)
+    instruction, _render = split_subtitle_prompt(setting.subtitle_prompt or "")
+    storage = get_minio_client()
+    blobs = []
+    for image in sources:
+        blobs.append(await storage.adownload_file(image["bucket_name"], image["object_name"]))
+    limit = subtitle_segment_limit(seconds, len(sources))
+    try:
+        lines = [
+            await recognize_subtitle_from_images([blob], instruction=instruction, limit=limit, per_image=True)
+            for blob in blobs
+        ]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"text": " / ".join(lines), "lines": lines, "limit": limit}
+
+
+def _subtitle_request(setting: VideoSetting, enabled: bool | None, lines: list[str]) -> dict[str, Any] | None:
+    if enabled is None:
+        return None
+    if not enabled:
+        return {"enabled": False, "text": "", "lines": []}
+    try:
+        style_id = active_subtitle_style_id(setting)
+        require_subtitle_style_enabled(setting, style_id)
+        style = subtitle_style(style_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="字幕样式不存在") from exc
+    return {"enabled": True, "text": " / ".join(lines), "lines": lines, "style": style}
+
+
+def _job_subtitle(payload: dict[str, Any], *, seconds: int, image_count: int = 1) -> tuple[bool | None, list[str]]:
+    if "subtitle_enabled" not in payload or payload.get("subtitle_enabled") is None:
+        return None, []
+    enabled = bool(payload.get("subtitle_enabled"))
+    if not enabled:
+        return False, []
+    raw_lines = payload.get("subtitle_lines")
+    if isinstance(raw_lines, list) and raw_lines:
+        lines = [str(item or "").strip() for item in raw_lines]
+    else:
+        text = str(payload.get("subtitle_text") or "").strip()
+        lines = [text] if text else []
+    if not lines or any(not item for item in lines):
+        raise HTTPException(status_code=400, detail="请先从图片识别字幕，或为每张参考图填写字幕")
+    if len(lines) != max(1, image_count):
+        raise HTTPException(status_code=400, detail=f"需要为 {image_count} 张参考图各写一句字幕")
+    limit = subtitle_segment_limit(seconds, image_count)
+    for line in lines:
+        count = subtitle_char_count(line)
+        if count < 2:
+            raise HTTPException(status_code=400, detail="每句字幕至少 2 个字")
+        if count > limit:
+            raise HTTPException(status_code=400, detail=f"每句字幕不能超过 {limit} 个字")
+    return True, lines
+
+
 async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, Any]) -> list[dict]:
     from yuxi.services.ai_cover_template_service import pick_random_video_cover_prompt
 
-    await ensure_image2_for_cover(db)
+    with_cover = payload.get("with_cover", True)
+    with_cover = True if with_cover is None else bool(with_cover)
+    if with_cover:
+        await ensure_image2_for_cover(db)
+    await ensure_video_defaults(db)
     catalog_quote = await quote_request(db, payload)
     image_ids = [str(item) for item in (payload.get("image_ids") or []) if str(item).strip()]
     if not 1 <= len(image_ids) <= MAX_IMAGES:
@@ -798,27 +1123,33 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
         raise HTTPException(status_code=400, detail="画面描述不能超过 8000 字")
     cover_title = str(payload.get("cover_title") or "").strip()
     cover_subtitle = str(payload.get("cover_subtitle") or "").strip()
-    if not cover_title:
-        raise HTTPException(status_code=400, detail="请填写封面标题")
-    if not cover_subtitle:
-        raise HTTPException(status_code=400, detail="请填写封面副标题")
-    if len(cover_title) > 60:
-        raise HTTPException(status_code=400, detail="封面标题不能超过 60 字")
-    if len(cover_subtitle) > 120:
-        raise HTTPException(status_code=400, detail="封面副标题不能超过 120 字")
+    if with_cover:
+        if not cover_title:
+            raise HTTPException(status_code=400, detail="请填写封面标题")
+        if not cover_subtitle:
+            raise HTTPException(status_code=400, detail="请填写封面副标题")
+        if len(cover_title) > 60:
+            raise HTTPException(status_code=400, detail="封面标题不能超过 60 字")
+        if len(cover_subtitle) > 120:
+            raise HTTPException(status_code=400, detail="封面副标题不能超过 120 字")
+    else:
+        cover_title = ""
+        cover_subtitle = ""
     cover_image_id = str(payload.get("cover_image_id") or "").strip() or image_ids[0]
     if cover_image_id not in image_ids:
         raise HTTPException(status_code=400, detail="封面图片必须是已选参考图之一")
 
     model_id = str(payload.get("model_id") or "")
     models = (await db.execute(select(VideoModel).where(VideoModel.enabled.is_(True)))).scalars().all()
-    model = next((item for item in models if item.id == model_id), None) if model_id else (models[0] if models else None)
+    model = (
+        next((item for item in models if item.id == model_id), None) if model_id else (models[0] if models else None)
+    )
     if model is None:
         raise HTTPException(status_code=400, detail="请选择已启用的视频模型")
     if not model.connection_ready:
         missing = "密钥或网关地址" if (model.provider or "") == "keenlight" else "密钥或业务空间"
         raise HTTPException(status_code=400, detail=f"所选模型还没有配置{missing}，暂时不能生成")
-    cover_prompt = await pick_random_video_cover_prompt(db)
+    cover_prompt = await pick_random_video_cover_prompt(db) if with_cover else {}
 
     options = (await db.execute(select(VideoOption))).scalars().all()
     duration = _pick_option(list(options), "duration", payload.get("duration"))
@@ -834,12 +1165,28 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
         selected_tags.append(_tag_payload(tag))
     selected_tags, auto_tags = complete_visual_tags(tags, selected_tags)
     prompt = append_auto_tag_prompts(prompt, auto_tags)
+    try:
+        seconds = int(str(duration.value))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="时长选项必须是秒数") from exc
+    source_count = len(image_ids)
+    subtitle_enabled, subtitle_lines = _job_subtitle(payload, seconds=seconds, image_count=source_count)
+    setting = await _setting(db)
+    provider_prompt = compose_video_prompt(prompt, subtitle_enabled=subtitle_enabled)
+    subtitle_request = _subtitle_request(setting, subtitle_enabled, subtitle_lines)
 
     audio = None
-    if payload.get("with_audio"):
-        audio = await db.get(VideoAudio, str(payload.get("audio_id") or ""))
-        if audio is None or not audio.enabled:
-            raise HTTPException(status_code=400, detail="请选择一条已启用的音频")
+    audio_mode = ""
+    with_audio = bool(payload.get("with_audio"))
+    if with_audio:
+        mode = str(payload.get("audio_mode") or "").strip().lower()
+        if mode == "auto":
+            audio_mode = "auto"
+        else:
+            audio = await db.get(VideoAudio, str(payload.get("audio_id") or ""))
+            if audio is None or not audio.enabled:
+                raise HTTPException(status_code=400, detail="请选择一条已启用的音频，或改用 AI 自动生成")
+            audio_mode = "library"
 
     requested_roles = payload.get("image_roles") or {}
     roles = []
@@ -857,25 +1204,12 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     # 与素材库/生图一致：允许选用企业库等对当前用户可见的共享素材
-    repo = MaterialLibraryRepository(db, include_shared=True)
-    images = []
-    for image_id, role in zip(image_ids, roles, strict=True):
-        item = await repo.get_item_for_user(image_id, owner_uid)
-        if item is None or item.material_type != "image":
-            raise HTTPException(status_code=400, detail="参考图片不存在或不可用")
-        asset = await db.get(ContentCoverAsset, item.asset_id)
-        if asset is None:
-            raise HTTPException(status_code=400, detail="参考图片文件不存在")
-        images.append(
-            {
-                "id": item.id,
-                "asset_id": asset.id,
-                "role": role,
-                "bucket_name": asset.bucket_name,
-                "object_name": asset.object_name,
-                "sha256": asset.sha256,
-            }
-        )
+    images = await _load_video_images(
+        db,
+        owner_uid=owner_uid,
+        image_ids=image_ids,
+        roles={image_id: role for image_id, role in zip(image_ids, roles, strict=True)},
+    )
 
     count = catalog_quote["count"]
     unit = catalog_quote["unit_points"]
@@ -909,6 +1243,8 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
             model_id=model.id,
             request_json={
                 "prompt": prompt,
+                "provider_prompt": provider_prompt,
+                "subtitle": subtitle_request,
                 "tag_ids": [item["id"] for item in selected_tags],
                 "tags": selected_tags,
                 "image_ids": image_ids,
@@ -919,21 +1255,24 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
                     "clarity": clarity.value,
                     "count": count,
                 },
-                "with_audio": audio is not None,
+                "with_audio": with_audio,
+                "audio_mode": audio_mode,
                 "audio_id": None if audio is None else audio.id,
+                "provider_audio": audio_mode == "auto",
                 "model_name": model.model_name,
                 "provider": model.provider,
                 "cover": {
+                    "enabled": with_cover,
                     "title": cover_title,
                     "subtitle": cover_subtitle,
-                    "image_id": cover_image_id,
-                    "asset_id": cover_image.get("asset_id"),
+                    "image_id": cover_image_id if with_cover else "",
+                    "asset_id": cover_image.get("asset_id") if with_cover else "",
                     "prompt_variant": cover_prompt.get("variant"),
                     "prompt_body": cover_prompt.get("prompt_body") or "",
-                    "points": cover_points,
+                    "points": cover_points if with_cover else 0,
                 },
             },
-            result_json={"cover": {"status": "queued"}},
+            result_json={"cover": {"status": "queued"}} if with_cover else {},
             progress=0,
         )
         db.add(job)
@@ -946,7 +1285,7 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
                 task_id=job.id,
                 points=job.points,
                 status="frozen",
-                summary=f"视频生产冻结 {job.points} 分（含封面）",
+                summary=f"视频生产冻结 {job.points} 分" + ("（含封面）" if with_cover else ""),
                 detail_json={
                     "batch_id": batch_id,
                     "model_name": model.model_name,
@@ -1064,7 +1403,9 @@ async def start_video_cover_job(db: AsyncSession, *, user: User, video_job_id: s
     if cover_model_configured(setting):
         cover_job_id = f"vqcover_{uuid.uuid4().hex[:16]}"
         result = dict(job.result_json or {})
-        result["cover"] = _reset_cover_result(provider="qwen-image", cover_job_id=cover_job_id, source_asset_id=asset_id)
+        result["cover"] = _reset_cover_result(
+            provider="qwen-image", cover_job_id=cover_job_id, source_asset_id=asset_id
+        )
         job.result_json = result
         await db.flush()
         pool = await get_arq_pool()
@@ -1119,9 +1460,13 @@ async def regenerate_video_cover(db: AsyncSession, *, user: User, video_job_id: 
     personal = await db.get(VideoPointAccount, job.owner_uid)
     if cover_points > 0:
         if company.balance < cover_points:
-            raise HTTPException(status_code=400, detail=f"账户积分不足，还差 {round(cover_points - company.balance, 2)} 分")
+            raise HTTPException(
+                status_code=400, detail=f"账户积分不足，还差 {round(cover_points - company.balance, 2)} 分"
+            )
         if personal is not None and personal.balance < cover_points:
-            raise HTTPException(status_code=400, detail=f"员工积分不足，还差 {round(cover_points - personal.balance, 2)} 分")
+            raise HTTPException(
+                status_code=400, detail=f"员工积分不足，还差 {round(cover_points - personal.balance, 2)} 分"
+            )
         company.balance = round(company.balance - cover_points, 2)
         company.frozen = round(company.frozen + cover_points, 2)
         if personal is not None:
@@ -1276,13 +1621,17 @@ async def apply_cover_job_result(
 
 async def _settle_cover_points(db: AsyncSession, job: VideoJob) -> None:
     rows = (
-        await db.execute(
-            select(VideoPointLedger).where(
-                VideoPointLedger.task_id == job.id,
-                VideoPointLedger.status == "frozen",
+        (
+            await db.execute(
+                select(VideoPointLedger).where(
+                    VideoPointLedger.task_id == job.id,
+                    VideoPointLedger.status == "frozen",
+                )
             )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     if not rows:
         return
     # Cover retry ledgers settle independently; initial freeze settles with video charge_job_points.
@@ -1311,24 +1660,32 @@ async def _job_creators(db: AsyncSession, owner_uids: set[str]) -> dict[str, dic
         )
     ).all()
     return {
-        uid: {"name": username or "", "role": role or "", "store": store or ""}
-        for uid, username, role, store in rows
+        uid: {"name": username or "", "role": role or "", "store": store or ""} for uid, username, role, store in rows
     }
 
 
-async def list_jobs(db: AsyncSession, *, owner_uid: str | None, status: str | None, limit: int = 50) -> list[dict]:
+async def list_jobs(
+    db: AsyncSession, *, owner_uid: str | None, status: str | None, limit: int = 50, kind: str = "production"
+) -> list[dict]:
     query = select(VideoJob).order_by(VideoJob.created_at.desc()).limit(limit)
     if owner_uid:
         query = query.where(VideoJob.owner_uid == owner_uid)
     if status and status != "all":
         query = query.where(VideoJob.status == status)
+    job_kind = VideoJob.request_json["kind"].as_string()
+    if kind == "all":
+        pass
+    elif kind == "talking":
+        query = query.where(job_kind == "talking")
+    else:
+        query = query.where(or_(job_kind.is_(None), job_kind != "talking"))
     rows = (await db.execute(query)).scalars().all()
     creators = await _job_creators(db, {row.owner_uid for row in rows})
     items = []
     for row in rows:
         item = with_browser_playback(row.to_dict())
         creator = creators.get(row.owner_uid) or {}
-        item["creation_mode"] = "自由创作"
+        item["creation_mode"] = "口播视频" if (row.request_json or {}).get("kind") == "talking" else "自由创作"
         item["creator_store"] = creator.get("store") or ""
         item["creator_name"] = creator.get("name") or ""
         item["creator_role"] = creator.get("role") or ""
@@ -1363,6 +1720,8 @@ async def regenerate_job(db: AsyncSession, *, job_id: str, actor_uid: str, is_ad
     if job.status != "failed":
         raise HTTPException(status_code=400, detail="只有生成失败的任务可以重新生成")
     request = dict(job.request_json or {})
+    if request.get("kind") == "talking":
+        raise HTTPException(status_code=400, detail="口播任务请在口播视频页面重新生成")
     options = request.get("options") or {}
     cover = request.get("cover") or {}
     reusable_cover = _reusable_cover_result((job.result_json or {}).get("cover"))
@@ -1377,11 +1736,19 @@ async def regenerate_job(db: AsyncSession, *, job_id: str, actor_uid: str, is_ad
         "clarity": options.get("clarity"),
         "count": "1",
         "with_audio": bool(request.get("with_audio")),
+        "audio_mode": request.get("audio_mode") or ("auto" if request.get("provider_audio") else None),
         "audio_id": request.get("audio_id"),
         "cover_title": cover.get("title") or "",
         "cover_subtitle": cover.get("subtitle") or "",
         "cover_image_id": cover.get("image_id") or "",
+        "with_cover": cover.get("enabled") is not False
+        and bool(str(cover.get("title") or "").strip() and str(cover.get("subtitle") or "").strip()),
     }
+    subtitle = request.get("subtitle") or {}
+    if isinstance(subtitle, dict) and "enabled" in subtitle:
+        payload["subtitle_enabled"] = bool(subtitle.get("enabled"))
+        payload["subtitle_text"] = subtitle.get("text") or ""
+        payload["subtitle_lines"] = list(subtitle.get("lines") or [])
     created = await create_jobs(db, owner_uid=job.owner_uid, payload=payload)
     if reusable_cover is None:
         return created
@@ -1401,9 +1768,9 @@ async def cancel_job(db: AsyncSession, *, job_id: str, owner_uid: str) -> dict:
     job = await db.get(VideoJob, job_id)
     if job is None or job.owner_uid != owner_uid:
         raise HTTPException(status_code=404, detail="视频任务不存在")
-    if job.status != "queued" or job.provider_task_id:
-        raise HTTPException(status_code=400, detail="只有还在排队、尚未提交给模型的任务可以取消并退回积分")
-    await release_job_points(db, job, summary="排队中取消，积分退回")
+    if job.status not in {"queued", "preparing"} or job.provider_task_id:
+        raise HTTPException(status_code=400, detail="只有准备中或排队、尚未提交给模型的任务可以取消并退回积分")
+    await release_job_points(db, job, summary="准备/排队中取消，积分退回")
     job.status = "cancelled"
     job.updated_at = utc_now_naive()
     await db.flush()

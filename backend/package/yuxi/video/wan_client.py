@@ -91,7 +91,16 @@ def build_image_media(items: list[tuple[str, str]]) -> list[dict]:
     return media
 
 
-def build_reference_payload(*, model_name: str, prompt: str, media: list[dict], duration: int, ratio: str, resolution: str) -> dict:
+def build_reference_payload(
+    *,
+    model_name: str,
+    prompt: str,
+    media: list[dict],
+    duration: int,
+    ratio: str,
+    resolution: str,
+    audio: bool = False,
+) -> dict:
     return {
         "model": model_name,
         "input": {
@@ -102,7 +111,7 @@ def build_reference_payload(*, model_name: str, prompt: str, media: list[dict], 
             "resolution": resolution,
             "ratio": ratio,
             "duration": duration,
-            "audio": False,
+            "audio": bool(audio),
         },
     }
 
@@ -120,6 +129,7 @@ async def submit_reference_video(
     resolution: str,
     provider: str = "wan",
     base_url: str = "",
+    audio: bool = False,
 ) -> str:
     url = video_endpoint(
         provider=provider,
@@ -135,6 +145,7 @@ async def submit_reference_video(
         duration=duration,
         ratio=ratio,
         resolution=resolution,
+        audio=audio,
     )
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.post(

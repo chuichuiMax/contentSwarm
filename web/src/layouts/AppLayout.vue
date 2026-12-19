@@ -174,7 +174,7 @@ const mainList = computed(() => {
   items.push({
     name: '视频生产',
     path: '/content/videos',
-    activePaths: ['/content/videos'],
+    activePaths: ['/content/videos', '/content/talking-videos'],
     icon: Clapperboard,
     activeIcon: Clapperboard,
     permissionAny: ['content.generate', 'content.copy']

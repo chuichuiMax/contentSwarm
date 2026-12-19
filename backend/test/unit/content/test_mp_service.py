@@ -213,6 +213,20 @@ async def test_lock_decoration_visual_material_requires_hycanvas_template():
 
 
 @pytest.mark.asyncio
+async def test_lock_decoration_visual_material_rejects_system_cover_seed():
+    with pytest.raises(HTTPException) as exc:
+        await _lock_decoration_visual_material(
+            None,
+            type("User", (), {"uid": "u1"})(),
+            cover_asset_id="cca_1",
+            hycanvas_template_id="system-cover-personalized-template-1-top-left",
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.detail["error"]["code"] == "MP_HYCANVAS_TEMPLATE_UNAVAILABLE"
+    assert "重新选择" in exc.value.detail["error"]["message"]
+
+
+@pytest.mark.asyncio
 async def test_lock_decoration_visual_material_requires_image_or_upload():
     with pytest.raises(HTTPException) as exc:
         await _lock_decoration_visual_material(

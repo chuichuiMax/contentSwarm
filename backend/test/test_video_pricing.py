@@ -1,4 +1,5 @@
 from yuxi.video.pricing import quote_video_points, resolve_point_rates
+from yuxi.video.service import job_wants_cover
 from yuxi.video.wan_client import (
     build_image_media,
     build_reference_payload,
@@ -29,6 +30,19 @@ def test_quote_uses_platform_rate_per_second_and_adds_music_and_cover_once():
         with_cover=True,
     )
     assert standard == 40.76
+    without_cover = quote_video_points(
+        seconds=5,
+        rate_per_second=6.552,
+        count=1,
+        audio_points=8,
+        with_audio=False,
+        cover_points=8,
+        with_cover=False,
+    )
+    assert without_cover == 32.76
+    assert job_wants_cover({"cover": {"enabled": True, "title": "标题", "subtitle": "副标题"}})
+    assert not job_wants_cover({"cover": {"enabled": False, "title": "标题", "subtitle": "副标题"}})
+    assert job_wants_cover({"cover": {"title": "标题", "subtitle": "副标题"}})
     assert prime == 81.52
     assert resolve_point_rates("wan3.0-video", {})["1080P"] == 14.112
     assert resolve_point_rates("wan3.0-video-prime", {})["720P"] == 13.104
@@ -68,6 +82,20 @@ def test_wan_reference_payload_is_silent_and_image_only():
     assert payload["parameters"]["audio"] is False
     assert [item["type"] for item in payload["input"]["media"]] == ["reference_image", "reference_image"]
     assert [item["url"] for item in payload["input"]["media"]] == ["https://example.com/a.jpg", "https://example.com/b.jpg"]
+
+
+def test_wan_reference_payload_can_enable_model_audio():
+    media = build_image_media([("reference", "https://example.com/a.jpg")])
+    payload = build_reference_payload(
+        model_name="wan3.0-video",
+        prompt="有声",
+        media=media,
+        duration=5,
+        ratio="9:16",
+        resolution="720P",
+        audio=True,
+    )
+    assert payload["parameters"]["audio"] is True
 
 
 def test_first_and_last_frame_cannot_mix_with_reference_images():

@@ -15,6 +15,34 @@
         <a-button type="primary" @click="saveSettings">保存</a-button>
       </a-tab-pane>
 
+      <a-tab-pane key="subtitle" tab="字幕">
+        <p class="hint">成片压字幕时全站共用一套。前三套是思源黑体粗体加描边。居中点题是思源黑体白字、黑色投影，左右居中，离底部 35%，出现和消失都渐变透明度。左浅右深只是预览。停用的样式不能再被选中。</p>
+        <div class="style-grid">
+          <div
+            v-for="item in subtitleStyles"
+            :key="item.id"
+            class="style-card"
+            :class="{ selected: settings.subtitle_style === item.id, disabled: item.enabled === false }"
+            @click="selectSubtitleStyle(item)"
+          >
+            <div class="style-head">
+              <span class="style-name">{{ item.name }}</span>
+              <a-switch
+                v-model:checked="item.enabled"
+                checked-children="启用"
+                un-checked-children="停用"
+                @click.stop
+                @change="onSubtitleStyleEnabled(item)"
+              />
+            </div>
+            <span class="style-sample" :style="sampleStyle(item)">{{ item.sample || '藤编吊灯暖木桌椅' }}</span>
+          </div>
+        </div>
+        <p class="hint">上半段给识图写字幕。打开生成字幕后，成片按上面选中的样式压字，不再把下半段发给视频模型。</p>
+        <a-textarea v-model:value="settings.subtitle_prompt" :rows="12" />
+        <a-button type="primary" class="save-subtitle" @click="saveSettings">保存</a-button>
+      </a-tab-pane>
+
       <a-tab-pane key="model" tab="模型">
         <div v-for="item in models" :key="item.id" class="model-form">
           <label>
@@ -113,15 +141,43 @@
 
       <a-tab-pane v-for="group in optionGroups" :key="group.code" :tab="group.name">
         <p v-if="group.code === 'duration'" class="pane-hint">时长这里的积分不再计入价格。视频价格按模型的每秒积分乘以秒数。</p>
+        <p class="pane-hint">排序数字越小越靠前。生产页按这个顺序显示选项。</p>
         <div v-for="item in optionsOf(group.code)" :key="item.id" class="block">
           <a-input v-model:value="item.value" placeholder="值" />
           <a-input v-model:value="item.label" placeholder="显示名" />
           <a-input-number v-model:value="item.points" :min="0" placeholder="积分" />
+          <a-input-number v-model:value="item.sort_order" :min="0" placeholder="排序" />
           <a-switch v-model:checked="item.enabled" checked-children="启用" un-checked-children="停用" />
           <a-switch v-model:checked="item.is_default" checked-children="默认" un-checked-children="非默认" />
-          <a-button type="primary" @click="saveOption(item)">保存</a-button>
         </div>
-        <a-button @click="addOption(group.code)">新增选项</a-button>
+        <div class="pane-save">
+          <a-button @click="addOption(group.code)">新增选项</a-button>
+          <a-button type="primary" :loading="savingOptions" @click="saveOptionGroup(group.code)">保存</a-button>
+        </div>
+      </a-tab-pane>
+
+      <a-tab-pane key="talking" tab="口播提示词">
+        <p class="hint">有人物和没有人物分开保存。花括号里的词会在生成时换成当次的时长、声线、镜头和分镜，不要写死青年男声或西装。</p>
+        <a-button type="primary" @click="openTalkingPrompt()">新增</a-button>
+        <div v-for="item in talkingPrompts" :key="item.id" class="talking-prompt-row">
+          <div class="talking-prompt-main">
+            <div class="audio-title">{{ item.name }}</div>
+            <div class="audio-meta">
+              <span>{{ item.presence === 'likeness' ? '有人物' : '没有人物' }}</span>
+              <span>{{ item.enabled ? '启用' : '停用' }}</span>
+            </div>
+            <video v-if="item.preview_url" class="talking-example" :src="item.preview_url" controls preload="metadata" />
+            <span v-else class="hint">还没有案例视频</span>
+          </div>
+          <div class="model-actions">
+            <a-button type="primary" size="small" @click="openTalkingPrompt(item)">编辑</a-button>
+            <label class="upload-example">
+              上传案例视频
+              <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" @change="uploadTalkingExample(item, $event)" />
+            </label>
+            <a-button size="small" @click="removeTalkingPrompt(item)">删除</a-button>
+          </div>
+        </div>
       </a-tab-pane>
 
       <a-tab-pane key="audio" tab="音频">
@@ -161,20 +217,65 @@
         </div>
       </a-tab-pane>
     </a-tabs>
+
+    <a-modal v-model:open="talkingModalOpen" :title="talkingForm.id ? '编辑口播提示词' : '新增口播提示词'" :footer="null" width="760px">
+      <div class="talking-form">
+        <label>
+          <span>名称</span>
+          <a-input v-model:value="talkingForm.name" placeholder="例如：设计师探家" />
+        </label>
+        <label>
+          <span>类型</span>
+          <a-select v-model:value="talkingForm.presence" class="full">
+            <a-select-option value="likeness">有人物</a-select-option>
+            <a-select-option value="voiceover">没有人物</a-select-option>
+          </a-select>
+        </label>
+        <label>
+          <span>排序</span>
+          <a-input-number v-model:value="talkingForm.sort_order" :min="0" />
+        </label>
+        <div class="field">
+          <span>状态</span>
+          <a-switch v-model:checked="talkingForm.enabled" checked-children="启用" un-checked-children="停用" />
+        </div>
+        <div v-for="field in talkingFields" :key="field.key">
+          <div class="talking-field-head">
+            <span>{{ field.label }}</span>
+            <button
+              v-for="token in talkingTokens(field.key)"
+              :key="token"
+              type="button"
+              class="token-chip"
+              @click="insertTalkingToken(field.key, token)"
+            >
+              {{ tokenLabel(token) }}
+            </button>
+          </div>
+          <a-textarea v-model:value="talkingForm[field.key]" :rows="field.rows" />
+        </div>
+        <div class="model-actions">
+          <a-button type="primary" :loading="talkingSaving" @click="saveTalkingPrompt">保存</a-button>
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
-import { message } from 'ant-design-vue'
+import { Modal, message } from 'ant-design-vue'
 import { videoApi } from '@/apis/video_api'
 import { formatDateTime } from '@/utils/time'
 
 const tab = ref('prompt')
+const savingOptions = ref(false)
 const tagGroup = ref('camera')
 const catalog = ref({ models: [], tag_groups: [], options: {}, audios: [] })
 const settings = reactive({
   default_prompt: '',
+  subtitle_prompt: '',
+  subtitle_style: 'white-black',
   audio_points: 0,
   cover_points: 8,
   cover_model_name: 'qwen-image-3.0',
@@ -187,6 +288,36 @@ const audioTagNames = ref([])
 const audioFile = ref(null)
 const audioInput = ref(null)
 const audioPlayers = new Map()
+const talkingPrompts = ref([])
+const talkingModalOpen = ref(false)
+const talkingSaving = ref(false)
+const talkingForm = reactive({
+  id: '',
+  name: '',
+  presence: 'likeness',
+  narration_prompt: '',
+  script_prompt: '',
+  video_prompt: '',
+  enabled: true,
+  sort_order: 0
+})
+const talkingFields = [
+  { key: 'narration_prompt', label: '旁白提示词', rows: 6 },
+  { key: 'script_prompt', label: '分镜提示词', rows: 6 },
+  { key: 'video_prompt', label: '视频提示词', rows: 10 }
+]
+const talkingTokenMap = {
+  likeness: {
+    narration_prompt: ['时长', '讲解要求', '字数上限'],
+    script_prompt: ['时长', '旁白', '字数上限', '镜头时间'],
+    video_prompt: ['时长', '声线', '镜头对应', '分镜']
+  },
+  voiceover: {
+    narration_prompt: ['时长', '讲解要求', '字数上限'],
+    script_prompt: ['时长', '旁白', '字数上限', '镜头时间'],
+    video_prompt: ['时长', '镜头对应', '分镜']
+  }
+}
 
 const tagGroups = [
   { code: 'camera', name: '运镜' },
@@ -201,6 +332,21 @@ const optionGroups = [
   { code: 'clarity', name: '清晰度' }
 ]
 const rateLevels = ['480P', '720P', '1080P']
+const subtitleStyles = computed(() => catalog.value.subtitle_styles || [])
+function selectSubtitleStyle(item) {
+  if (item.enabled === false) return
+  settings.subtitle_style = item.id
+}
+function onSubtitleStyleEnabled(item) {
+  if (item.enabled !== false) return
+  const enabled = subtitleStyles.value.filter((row) => row.enabled !== false)
+  if (!enabled.length) {
+    item.enabled = true
+    message.warning('至少保留一套启用的字幕样式')
+    return
+  }
+  if (settings.subtitle_style === item.id) settings.subtitle_style = enabled[0].id
+}
 const models = computed(() => catalog.value.models || [])
 const audios = computed(() => catalog.value.audios || [])
 const audioTagOptions = computed(() =>
@@ -209,6 +355,25 @@ const audioTagOptions = computed(() =>
     .map((item) => ({ label: item.name, value: item.name }))
 )
 
+function sampleStyle(item) {
+  if (item.shadow) {
+    return { color: item.fill, textShadow: `0 2px 6px ${item.shadow}` }
+  }
+  const edge = [
+    [-2, -2],
+    [2, -2],
+    [-2, 2],
+    [2, 2],
+    [0, -2],
+    [0, 2],
+    [-2, 0],
+    [2, 0]
+  ]
+  return {
+    color: item.fill,
+    textShadow: edge.map(([x, y]) => `${x}px ${y}px 0 ${item.stroke}`).join(', ')
+  }
+}
 function tagsOf(code) {
   return (catalog.value.tag_groups || []).find((item) => item.code === code)?.tags || []
 }
@@ -231,6 +396,81 @@ function pauseOtherAudios(id) {
 function stopPreview() {
   for (const el of audioPlayers.values()) el.pause()
 }
+function tokenLabel(token) {
+  return `{${token}}`
+}
+function talkingTokens(field) {
+  return talkingTokenMap[talkingForm.presence]?.[field] || []
+}
+function openTalkingPrompt(item) {
+  talkingForm.id = item?.id || ''
+  talkingForm.name = item?.name || ''
+  talkingForm.presence = item?.presence || 'likeness'
+  talkingForm.narration_prompt = item?.narration_prompt || ''
+  talkingForm.script_prompt = item?.script_prompt || ''
+  talkingForm.video_prompt = item?.video_prompt || ''
+  talkingForm.enabled = item ? item.enabled : true
+  talkingForm.sort_order = item?.sort_order || 0
+  talkingModalOpen.value = true
+}
+function insertTalkingToken(field, token) {
+  talkingForm[field] = `${talkingForm[field] || ''}{${token}}`
+}
+async function loadTalkingPrompts() {
+  const data = await videoApi.listTalkingPrompts()
+  talkingPrompts.value = data.items || []
+}
+async function saveTalkingPrompt() {
+  talkingSaving.value = true
+  try {
+    await videoApi.saveTalkingPrompt(
+      {
+        name: talkingForm.name,
+        presence: talkingForm.presence,
+        narration_prompt: talkingForm.narration_prompt,
+        script_prompt: talkingForm.script_prompt,
+        video_prompt: talkingForm.video_prompt,
+        enabled: talkingForm.enabled,
+        sort_order: talkingForm.sort_order
+      },
+      talkingForm.id || undefined
+    )
+    talkingModalOpen.value = false
+    await loadTalkingPrompts()
+    message.success('口播提示词已保存')
+  } catch (error) {
+    message.error(error.message || '保存口播提示词失败')
+  } finally {
+    talkingSaving.value = false
+  }
+}
+function removeTalkingPrompt(item) {
+  Modal.confirm({
+    title: `删除口播提示词「${item.name}」`,
+    content: '删除后，生成时不再使用这条提示词。',
+    okText: '删除',
+    cancelText: '取消',
+    onOk: async () => {
+      await videoApi.deleteTalkingPrompt(item.id)
+      await loadTalkingPrompts()
+      message.success('已删除')
+    }
+  })
+}
+async function uploadTalkingExample(item, event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    await videoApi.uploadTalkingPromptExample(item.id, form)
+    await loadTalkingPrompts()
+    message.success('案例视频已上传')
+  } catch (error) {
+    message.error(error.message || '上传案例视频失败')
+  }
+}
 async function load() {
   stopPreview()
   catalog.value = await videoApi.config()
@@ -238,6 +478,11 @@ async function load() {
     item.point_rates = { '480P': 3.024, '720P': 6.552, '1080P': 14.112, ...(item.point_rates || {}) }
   }
   settings.default_prompt = catalog.value.default_prompt || ''
+  settings.subtitle_prompt = catalog.value.subtitle_prompt || ''
+  settings.subtitle_style = catalog.value.subtitle_style || 'white-black'
+  for (const item of catalog.value.subtitle_styles || []) {
+    item.enabled = item.enabled !== false
+  }
   settings.audio_points = catalog.value.audio_points || 0
   settings.cover_points = catalog.value.cover_points ?? 8
   settings.cover_model_name = catalog.value.cover_model_name || 'qwen-image-3.0'
@@ -247,14 +492,21 @@ async function load() {
   for (const item of catalog.value.audios || []) {
     item.tag_names = (item.tag_ids || []).map(audioTagName).filter(Boolean)
   }
+  await loadTalkingPrompts()
 }
 async function saveSettings() {
   const payload = {
     default_prompt: settings.default_prompt,
+    subtitle_prompt: settings.subtitle_prompt,
+    subtitle_style: settings.subtitle_style,
+    subtitle_style_enabled: Object.fromEntries(
+      (catalog.value.subtitle_styles || []).map((item) => [item.id, item.enabled !== false])
+    ),
     audio_points: settings.audio_points,
     cover_points: settings.cover_points
   }
   catalog.value = await videoApi.updateSettings(payload)
+  settings.subtitle_style = catalog.value.subtitle_style || settings.subtitle_style
   message.success('已保存')
 }
 async function saveCoverModel() {
@@ -328,10 +580,23 @@ async function saveTag(item) {
   message.success('标签已保存')
   await load()
 }
-async function saveOption(item) {
-  await videoApi.saveOption(item, String(item.id).startsWith('new-') ? null : item.id)
-  message.success('选项已保存')
-  await load()
+async function saveOptionGroup(code) {
+  const items = optionsOf(code).filter((item) => {
+    if (!String(item.id).startsWith('new-')) return true
+    return Boolean(String(item.value || '').trim() || String(item.label || '').trim())
+  })
+  savingOptions.value = true
+  try {
+    for (const item of items) {
+      await videoApi.saveOption(item, String(item.id).startsWith('new-') ? null : item.id)
+    }
+    message.success('已保存')
+    await load()
+  } catch (error) {
+    message.error(error?.message || '保存失败')
+  } finally {
+    savingOptions.value = false
+  }
 }
 function addTag(code) {
   const group = (catalog.value.tag_groups || []).find((item) => item.code === code)
@@ -433,6 +698,71 @@ h2 {
   line-height: 1.4;
   word-break: break-all;
 }
+.talking-prompt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--gray-200);
+}
+.talking-prompt-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.talking-example {
+  width: 180px;
+  max-height: 320px;
+  background: var(--gray-1000);
+}
+.talking-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.talking-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--gray-700);
+  font-size: 13px;
+}
+.talking-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  color: var(--gray-1000);
+}
+.token-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--gray-200);
+  border-radius: 12px;
+  background: var(--gray-0);
+  color: var(--main-700);
+  cursor: pointer;
+}
+.upload-example {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--gray-200);
+  border-radius: 4px;
+  color: var(--gray-1000);
+  font-size: 12px;
+  cursor: pointer;
+}
+.upload-example input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
 .audio-player {
   display: block;
   width: 100%;
@@ -459,6 +789,69 @@ h2 {
   align-items: center;
   margin: 12px 0;
   color: var(--gray-700);
+}
+.hint {
+  margin: 0 0 8px;
+  color: var(--gray-600);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  max-width: 840px;
+  margin-bottom: 16px;
+}
+.style-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--gray-200);
+  border-radius: 8px;
+  background: var(--gray-0);
+  text-align: left;
+  cursor: pointer;
+}
+.style-card.selected {
+  border-color: var(--main-700);
+  box-shadow: 0 0 0 1px var(--main-700);
+}
+.style-card.disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.style-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.style-name {
+  color: var(--gray-1000);
+  font-size: 14px;
+}
+.style-sample {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 72px;
+  padding: 8px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #e6d3b3 0 50%, #2c2c2c 50% 100%);
+  font-family: 'Source Han Sans SC', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.save-subtitle {
+  margin-top: 12px;
+}
+@media (max-width: 800px) {
+  .style-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .model-form,
 .cover-model-form {
@@ -501,6 +894,11 @@ h2 {
   color: var(--gray-600);
   font-size: 13px;
   line-height: 1.5;
+}
+.pane-save {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
 }
 .cover-model-form {
   margin-top: 24px;

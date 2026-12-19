@@ -25,8 +25,8 @@ async def test_template_fields_only_plan_renders_cover(test_client, material_use
     headers = material_users["owner"]
     uid = (await test_client.get("/api/auth/me", headers=headers)).json()["uid"]
     hycanvas = HyCanvasClient.from_env()
-    templates = (await hycanvas.list_xiaohongshu_templates())["templates"]
-    template = next(t for t in templates if t["id"] == "system-cover-personalized-template-1-top-left")
+    template = await hycanvas.get_xiaohongshu_template("system-cover-personalized-template-1-top-left")
+    assert template is not None
     bootstrap = (await test_client.get("/api/content/bootstrap", headers=headers)).json()
     industry = next(t for t in bootstrap["industry_templates"] if t["slug"] == "decoration")
     created = await test_client.post(

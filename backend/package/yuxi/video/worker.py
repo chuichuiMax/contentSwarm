@@ -22,6 +22,7 @@ from yuxi.storage.postgres.models_video import VideoAudio, VideoJob, VideoModel,
 from yuxi.utils import logger
 from yuxi.utils.datetime_utils import utc_now_naive
 from yuxi.video.qwen_image_client import QwenImageError, edit_image
+from yuxi.video.subtitles import burn_subtitle_video
 from yuxi.video.service import (
     AUDIO_BUCKET,
     apply_cover_job_result,
@@ -30,6 +31,7 @@ from yuxi.video.service import (
     charge_job_points,
     ensure_video_defaults,
     merge_video_job_result,
+    release_job_points,
 )
 from yuxi.video.wan_client import (
     WanError,
@@ -55,6 +57,44 @@ def _is_orphan_running(job: VideoJob) -> bool:
         and not job.provider_task_id
         and int(job.progress or 0) <= 10
     )
+
+
+async def process_talking_prepare(ctx: dict, job_id: str) -> None:
+    """口播自动准备：识图旁白 → 分镜 → 再入队万相提交。失败退回冻结积分。"""
+    del ctx
+    from fastapi import HTTPException
+
+    from yuxi.video import talking
+
+    try:
+        async with pg_manager.get_async_session_context() as db:
+            job = await db.get(VideoJob, job_id)
+            if job is None or job.status != "preparing":
+                return
+            await talking.prepare_talking_job(db, job_id)
+        pool = await get_arq_pool()
+        await pool.enqueue_job("process_video_submit", job_id, _job_id=f"video-submit:{job_id}")
+    except HTTPException as exc:
+        detail = str(exc.detail) if exc.detail else "口播准备失败"
+        await _fail_prepare(job_id, detail)
+    except Exception as exc:
+        logger.exception("talking prepare failed: %s", job_id)
+        await _fail_prepare(job_id, f"口播准备失败：{exc}")
+
+
+async def _fail_prepare(job_id: str, message: str) -> None:
+    async with pg_manager.get_async_session_context() as db:
+        job = await db.get(VideoJob, job_id)
+        if job is None or job.status in {"succeeded", "failed", "cancelled"}:
+            return
+        job.status = "failed"
+        job.error_message = message[:500]
+        job.progress = 100
+        request = dict(job.request_json or {})
+        request["prepare_stage"] = "failed"
+        job.request_json = request
+        job.updated_at = utc_now_naive()
+        await release_job_points(db, job, summary=f"口播准备失败，积分退回（{job.points} 分）")
 
 
 async def process_video_submit(ctx: dict, job_id: str) -> None:
@@ -123,6 +163,7 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
                 cover_index=cover_index,
             )
         )
+        provider_audio = bool(request.get("provider_audio")) or str(request.get("audio_mode") or "").strip().lower() == "auto"
         task_id = await submit_reference_video(
             api_key=model_payload["api_key"],
             workspace_id=model_payload["workspace_id"],
@@ -130,11 +171,12 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
             provider=model_payload["provider"],
             base_url=model_payload["base_url"],
             model_name=request.get("model_name") or model_payload["model_name"],
-            prompt=request.get("prompt") or "",
+            prompt=request.get("provider_prompt") or request.get("prompt") or "",
             media=media,
             duration=int((request.get("options") or {}).get("duration") or 5),
             ratio=str((request.get("options") or {}).get("aspect") or "9:16"),
             resolution=str((request.get("options") or {}).get("clarity") or "720P"),
+            audio=provider_audio,
         )
     except WanError as exc:
         if exc.retryable:
@@ -165,7 +207,7 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
                 "resolution": (request.get("options") or {}).get("clarity"),
                 "ratio": (request.get("options") or {}).get("aspect"),
                 "duration": (request.get("options") or {}).get("duration"),
-                "audio": False,
+                "audio": provider_audio,
             },
             "provider_task_id": task_id,
         }
@@ -208,6 +250,14 @@ async def process_video_poll(ctx: dict, job_id: str) -> None:
             return
         await _fail(job_id, str(exc))
         return
+    except (httpx.HTTPError, OSError):
+        logger.exception("video poll failed: %s", job_id)
+        await _fail(job_id, "查询视频进度失败：无法连接视频服务，请稍后重新生成")
+        return
+    except Exception:
+        logger.exception("video poll failed: %s", job_id)
+        await _fail(job_id, "查询视频进度失败，请稍后重新生成")
+        return
     status = str(output.get("task_status") or "")
     if status in {"PENDING", "RUNNING"}:
         await _defer("process_video_poll", job_id, seconds=POLL_SECONDS)
@@ -241,7 +291,8 @@ async def process_video_poll(ctx: dict, job_id: str) -> None:
         job.progress = 100
         job.updated_at = utc_now_naive()
         await merge_video_job_result(db, job_id, stored)
-        await charge_job_points(db, job, summary=f"视频生产完成，扣除 {job.points} 分")
+        title = "口播视频" if request.get("kind") == "talking" else "视频生产"
+        await charge_job_points(db, job, summary=f"{title}完成，扣除 {job.points} 分")
 
 
 async def _reference_image_urls(storage, images: list[dict]) -> list[str]:
@@ -267,6 +318,22 @@ async def _store_video(job_id: str, video_url: str, request: dict) -> dict:
     audio_id = request.get("audio_id")
     if audio_id:
         video_bytes, muxed = await _mux_audio(video_bytes, str(audio_id))
+    subtitle = request.get("subtitle") if isinstance(request.get("subtitle"), dict) else {}
+    style = subtitle.get("style") if isinstance(subtitle.get("style"), dict) else None
+    burned_subtitle = False
+    if subtitle.get("enabled") and str(subtitle.get("text") or "").strip() and style:
+        lines = [str(item).strip() for item in (subtitle.get("lines") or []) if str(item).strip()]
+        raw_weights = subtitle.get("weights")
+        weights = [float(item) for item in raw_weights] if isinstance(raw_weights, list) and raw_weights else None
+        video_bytes = await asyncio.to_thread(
+            burn_subtitle_video,
+            video_bytes,
+            str(subtitle.get("text") or ""),
+            style,
+            lines or None,
+            weights,
+        )
+        burned_subtitle = True
     object_name = f"video-results/{job_id}.mp4"
     storage = get_minio_client()
     await storage.aupload_file(AUDIO_BUCKET, object_name, video_bytes, "video/mp4")
@@ -276,6 +343,7 @@ async def _store_video(job_id: str, video_url: str, request: dict) -> dict:
         "object_name": object_name,
         "playback_url": playback_url,
         "audio_muxed": muxed,
+        "burned_subtitle": burned_subtitle,
     }
 
 
@@ -333,7 +401,8 @@ async def _fail(job_id: str, message: str) -> None:
         job.error_message = message[:500]
         job.progress = 100
         job.updated_at = utc_now_naive()
-        await charge_job_points(db, job, summary=f"视频生产失败，积分不退回（{job.points} 分）")
+        title = "口播视频" if (job.request_json or {}).get("kind") == "talking" else "视频生产"
+        await charge_job_points(db, job, summary=f"{title}失败，积分不退回（{job.points} 分）")
 
 
 async def _requeue(job_id: str) -> None:

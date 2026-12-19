@@ -106,9 +106,9 @@ async def test_mp_sms_login_me_schema_and_pc_token_isolation(test_client, admin_
         assert isinstance(data["hycanvas_templates"], list)
         if data["hycanvas_templates"]:
             template_id = data["hycanvas_templates"][0]["id"]
+            assert not template_id.startswith("system-cover-")
             assert (
                 template_id.startswith("xiaohongshu-")
-                or template_id.startswith("system-cover-")
                 or (len(template_id) == 36 and template_id.count("-") == 4)
             )
             assert data["hycanvas_templates"][0]["preview_urls"][0].startswith(

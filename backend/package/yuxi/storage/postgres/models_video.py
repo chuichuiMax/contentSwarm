@@ -63,6 +63,9 @@ class VideoSetting(Base):
 
     id = Column(String(64), primary_key=True)
     default_prompt = Column(Text, nullable=False, default="")
+    subtitle_prompt = Column(Text, nullable=False, default="")
+    subtitle_style = Column(String(32), nullable=False, default="white-black")
+    subtitle_style_enabled = Column(JSON, nullable=False, default=dict)
     audio_points = Column(Float, nullable=False, default=0)
     cover_points = Column(Float, nullable=False, default=8)
     token_per_point = Column(Float, nullable=False, default=1458)
@@ -142,6 +145,40 @@ class VideoAudio(Base):
         }
 
 
+class TalkingPrompt(Base):
+    """口播提示词。有人物和没有人物分开保存，生成时替换占位符。"""
+
+    __tablename__ = "talking_prompts"
+
+    id = Column(String(64), primary_key=True)
+    presence = Column(String(32), nullable=False, index=True)
+    name = Column(String(80), nullable=False)
+    narration_prompt = Column(Text, nullable=False, default="")
+    script_prompt = Column(Text, nullable=False, default="")
+    video_prompt = Column(Text, nullable=False, default="")
+    example_bucket = Column(String(120), nullable=False, default="")
+    example_object = Column(Text, nullable=False, default="")
+    enabled = Column(Boolean, nullable=False, default=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=utc_now_naive)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "presence": self.presence,
+            "name": self.name,
+            "narration_prompt": self.narration_prompt or "",
+            "script_prompt": self.script_prompt or "",
+            "video_prompt": self.video_prompt or "",
+            "enabled": bool(self.enabled),
+            "sort_order": self.sort_order,
+            "has_example": bool((self.example_object or "").strip()),
+            "created_at": format_utc_datetime(self.created_at),
+            "updated_at": format_utc_datetime(self.updated_at),
+        }
+
+
 class VideoPointAccount(Base):
     __tablename__ = "video_point_accounts"
 
@@ -206,12 +243,24 @@ class VideoJob(Base):
             "points": self.points,
             "progress": self.progress,
             "model_id": self.model_id,
+            "kind": request.get("kind") or "",
+            "auto_prepare": bool(request.get("auto_prepare")),
+            "prepare_stage": request.get("prepare_stage") or "",
             "prompt": request.get("prompt") or "",
+            "narration": request.get("narration") or "",
+            "script": request.get("script") or "",
+            "requirements": request.get("requirements") or "",
+            "use_likeness": bool(request.get("use_likeness")),
+            "portrait": request.get("portrait") or None,
+            "case_images": request.get("case_images") or [],
+            "spaces": request.get("spaces") or [],
+            "subtitle": request.get("subtitle"),
             "tags": request.get("tags") or [],
             "options": request.get("options") or {},
             "image_ids": request.get("image_ids") or [],
             "images": request.get("images") or [],
             "audio_id": request.get("audio_id"),
+            "audio_mode": request.get("audio_mode"),
             "with_audio": bool(request.get("with_audio")),
             "cover": request.get("cover") or {},
             "result": self.result_json or {},

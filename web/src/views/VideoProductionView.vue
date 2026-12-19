@@ -1,20 +1,15 @@
 <template>
   <div class="video-page">
     <section class="video-form">
-      <h2>视频生产</h2>
-      <p class="hint">参考素材可拖动调整顺序。标签会把对应句子写入画面描述，改过的句子以输入框为准。</p>
-
-      <div class="field-block">
-        <div class="field-head">
-          <label>模型</label>
-          <button type="button" class="clear-btn" @click="form.model_id = ''">清空</button>
-        </div>
-        <a-select v-model:value="form.model_id" class="full" allow-clear placeholder="请选择模型">
-          <a-select-option v-for="item in catalog.models" :key="item.id" :value="item.id">
-            {{ item.name }}{{ item.configured ? '' : '（未配置密钥）' }}
-          </a-select-option>
-        </a-select>
+      <div class="mode-bar">
+        <a-radio-group v-model:value="mode" button-style="solid">
+          <a-radio-button value="production">自由创作</a-radio-button>
+          <a-radio-button value="talking">口播视频</a-radio-button>
+        </a-radio-group>
       </div>
+      <template v-if="mode === 'production'">
+      <div class="form-scroll">
+      <p class="hint">参考素材可拖动调整顺序。标签会把对应句子写入画面描述，改过的句子以输入框为准。</p>
 
       <div class="field-block">
         <div class="field-head">
@@ -34,11 +29,14 @@
               @drop="dropImage(index)"
             >
               <div class="picked-thumb">
-                <img :src="item.preview" :alt="item.name" />
+                <button type="button" class="picked-zoom" :aria-label="`放大预览 ${item.name}`" @click.stop="openPickedPreview(index)">
+                  <img :src="item.preview" :alt="item.name" />
+                </button>
                 <button type="button" class="picked-remove" aria-label="删除" @click.stop="removeImage(item.id)">
                   <X :size="14" />
                 </button>
-                <a-dropdown :trigger="['click']" placement="topRight">
+                <span v-if="String(item.id).startsWith('local-')" class="picked-uploading">上传中</span>
+                <a-dropdown v-else :trigger="['click']" placement="topRight">
                   <button type="button" class="picked-role" @click.stop>
                     <span>{{ materialBadge(item) }}</span>
                     <ChevronDown :size="12" />
@@ -51,7 +49,7 @@
                   </template>
                 </a-dropdown>
               </div>
-              <figcaption :title="item.name">{{ index + 1 }}. {{ item.name }}</figcaption>
+              <figcaption :title="item.name">{{ index + 1 }}. {{ String(item.id).startsWith('local-') ? '上传中' : item.name }}</figcaption>
             </figure>
           </div>
           <div class="material-actions">
@@ -65,31 +63,70 @@
             <input ref="fileInput" type="file" accept="image/*" multiple hidden @change="onUpload" />
           </div>
         </div>
-        <p v-if="!selectedImages.length" class="hint">还没有参考素材</p>
+        <p v-if="materialHint" class="hint">{{ materialHint }}</p>
         <p v-if="frameConflict" class="error">首帧、尾帧不能和参考图一起用。封面图可以单独保留；其他参考图请删掉，或取消首尾帧后再提交。</p>
-        <p class="hint">封面图默认用第一张；点右下角下拉可改为封面。</p>
       </div>
 
       <div class="field-block">
         <div class="field-head">
-          <label class="required-label"><span class="req">*</span>封面标题<span class="label-note">可换行</span></label>
-          <button type="button" class="clear-btn" @click="form.cover_title = ''">清空</button>
+          <label>生成封面</label>
+          <a-switch v-model:checked="form.with_cover" checked-children="开" un-checked-children="关" />
         </div>
-        <a-textarea
-          v-model:value="form.cover_title"
-          placeholder="示例: 洋湖天序120㎡"
-          :rows="2"
-          :maxlength="60"
-          show-count
-        />
+        <template v-if="form.with_cover">
+          <div class="field-head">
+            <label class="required-label"><span class="req">*</span>封面标题<span class="label-note">可换行</span></label>
+            <button type="button" class="clear-btn" @click="form.cover_title = ''">清空</button>
+          </div>
+          <a-textarea
+            v-model:value="form.cover_title"
+            placeholder="示例: 洋湖天序120㎡"
+            :rows="2"
+            :maxlength="60"
+            show-count
+          />
+          <div class="field-head">
+            <label class="required-label"><span class="req">*</span>封面副标题</label>
+            <button type="button" class="clear-btn" @click="form.cover_subtitle = ''">清空</button>
+          </div>
+          <a-input v-model:value="form.cover_subtitle" placeholder="示例: 现代雅致实景案例分享" allow-clear :maxlength="120" />
+        </template>
       </div>
 
       <div class="field-block">
         <div class="field-head">
-          <label class="required-label"><span class="req">*</span>封面副标题</label>
-          <button type="button" class="clear-btn" @click="form.cover_subtitle = ''">清空</button>
+          <label>生成字幕</label>
+          <a-switch v-model:checked="form.subtitle_enabled" checked-children="开" un-checked-children="关" />
         </div>
-        <a-input v-model:value="form.cover_subtitle" placeholder="示例: 现代雅致实景案例分享" allow-clear :maxlength="120" />
+        <template v-if="form.subtitle_enabled">
+          <div class="subtitle-panel">
+          <p v-if="!subtitleImages.length" class="hint">请先选择参考图。每张参考图各写一句。</p>
+          <div v-for="(image, index) in subtitleImages" :key="image.id" class="subtitle-line">
+            <div class="field-head">
+              <label>参考图 {{ index + 1 }}</label>
+              <button
+                v-if="index === 0"
+                type="button"
+                class="linkish"
+                :disabled="recognizing"
+                @click="recognizeSubtitle"
+              >
+                {{ recognizing ? '识别中' : '从图片识别字幕' }}
+              </button>
+            </div>
+            <div class="subtitle-input">
+              <a-textarea
+                v-model:value="form.subtitle_lines[index]"
+                :rows="2"
+                :maxlength="subtitleSegmentLimit"
+                :disabled="recognizing"
+                placeholder="这一张参考图对应画面的字幕"
+              />
+              <span class="subtitle-count">{{ subtitleLineLength(index) }}/{{ subtitleSegmentLimit }}</span>
+            </div>
+          </div>
+          <p v-if="subtitleImages.length" class="hint">每张参考图一句，贴字幕时一句对应一个画面。从图片识别至少两张参考图，上传完成前不能识别。每句至少 2 个字，这一段最多 {{ subtitleSegmentLimit }} 个字。样式是「{{ subtitleStyleName }}」。</p>
+          </div>
+        </template>
       </div>
 
       <div class="field-block">
@@ -197,45 +234,96 @@
             <button type="button" class="clear-btn" @click="clearAudio">清空</button>
           </div>
         </div>
-        <p class="hint">同步生成环境音中配乐</p>
+        <p class="hint">开启后可选择 AI 自动配乐，或从曲库选曲混音</p>
         <div v-if="form.with_audio" class="audio-pick">
-          <div class="audio-list">
-            <div v-for="item in catalog.audios || []" :key="item.id" class="audio-row" :class="{ on: form.audio_id === item.id }">
-              <button type="button" class="audio-name" @click="form.audio_id = item.id">{{ item.name }}</button>
+          <button
+            type="button"
+            class="audio-mode-row"
+            :class="{ on: form.audio_mode === 'auto' }"
+            @click="selectAudioAuto"
+          >
+            <span class="audio-mode-radio" :class="{ on: form.audio_mode === 'auto' }" />
+            <span class="audio-mode-copy">
+              <strong>使用 AI 自动生成</strong>
+              <small>生成视频时由模型自动配置音轨，无需选曲</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="audio-mode-row"
+            :class="{ on: form.audio_mode === 'library' }"
+            @click="selectAudioLibrary"
+          >
+            <span class="audio-mode-radio" :class="{ on: form.audio_mode === 'library' }" />
+            <span class="audio-mode-copy">
+              <strong>从曲库选曲</strong>
+              <small>从下方曲目中选择一条混音，最多展示 3 条</small>
+            </span>
+          </button>
+          <div v-if="form.audio_mode === 'library'" class="audio-list">
+            <div
+              v-for="item in visibleAudios"
+              :key="item.id"
+              class="audio-row"
+              :class="{ on: form.audio_id === item.id }"
+            >
+              <button type="button" class="audio-name" @click="selectLibraryAudio(item)">{{ item.name }}</button>
               <button type="button" class="audio-play" :disabled="!item.preview_url" @click="previewAudio(item)">
                 {{ previewId === item.id ? '停止' : '试听' }}
               </button>
             </div>
             <audio ref="previewEl" :src="previewUrl" @ended="previewId = ''" />
+            <p v-if="!visibleAudios.length" class="hint">还没有音频，请先在视频配置里上传，或改用 AI 自动生成</p>
           </div>
-          <p v-if="!(catalog.audios || []).length" class="hint">还没有音频，请先在视频配置里上传</p>
         </div>
+      </div>
       </div>
 
       <div class="submit-block">
-        <p v-if="catalog.cover_backend_ready === false" class="error">
-          请先在「视频配置」填写备用封面模型，或到「封面生成」页配置 image2 中转站。
-        </p>
-        <p class="quote">预计 {{ quotedPoints ?? '-' }} 积分 · 账户可用 {{ points.company_balance ?? '-' }}</p>
-        <a-button type="primary" :disabled="submitting || !canSubmit || catalog.cover_backend_ready === false" :loading="submitting" @click="submit">生成视频</a-button>
+        <p v-if="submitBlocker" class="error">{{ submitBlocker }}</p>
+        <div class="submit-row">
+          <div class="quote-lines">
+            <p class="quote">预计 {{ quotedPoints ?? '-' }} 积分</p>
+            <p class="quote">账户可用 {{ points.company_balance ?? '-' }}</p>
+          </div>
+          <a-button type="primary" :disabled="submitting || Boolean(submitBlocker)" :loading="submitting" @click="submit">生成视频</a-button>
+        </div>
         <p v-if="errorText" class="error">{{ errorText }}</p>
       </div>
+      </template>
+      <TalkingVideoForm v-else @created="onTalkingCreated" />
     </section>
 
     <section class="video-records">
-      <a-radio-group v-model:value="status" button-style="solid">
-        <a-radio-button v-for="item in filters" :key="item.value" :value="item.value">{{ item.label }}</a-radio-button>
-      </a-radio-group>
+      <div class="record-filters">
+        <a-radio-group v-model:value="recordKind" button-style="solid">
+          <a-radio-button value="all">全部</a-radio-button>
+          <a-radio-button value="production">自由创作</a-radio-button>
+          <a-radio-button value="talking">口播视频</a-radio-button>
+        </a-radio-group>
+        <div class="status-filters">
+          <button
+            v-for="item in filters"
+            :key="item.value"
+            type="button"
+            :class="{ on: status === item.value }"
+            @click="status = item.value"
+          >{{ item.label }}</button>
+        </div>
+      </div>
       <div class="record-grid">
         <article v-for="job in jobs" :key="job.id" class="record-card" @click="openDetail(job)">
           <p class="card-line">{{ cardHeadline(job) }}</p>
           <p class="card-task-code" :title="job.id">任务编码 {{ job.id }}</p>
-          <p class="card-prompt">{{ job.prompt }}</p>
+          <p class="card-prompt">{{ cardCopy(job) }}</p>
           <div class="chips">
-            <span>{{ job.options.duration }}秒</span>
-            <span>{{ job.options.aspect }}</span>
-            <span>{{ job.options.clarity }}</span>
-            <span>{{ job.with_audio ? '有声' : '无声' }}</span>
+            <span>{{ isTalking(job) ? '口播视频' : '自由创作' }}</span>
+            <span>{{ job.options?.duration || '-' }}秒</span>
+            <span v-if="!isTalking(job)">{{ job.options?.aspect }}</span>
+            <span v-if="isTalking(job)">{{ job.use_likeness ? '本人形象' : '画外音' }}</span>
+            <span>{{ job.options?.clarity || '-' }}</span>
+            <span v-if="isTalking(job) && job.subtitle?.enabled">空间字幕</span>
+            <span>{{ isTalking(job) || job.with_audio ? '有声' : '无声' }}</span>
           </div>
           <div class="card-stage" :class="job.status">
             <div v-if="job.status === 'failed'" class="stage-state failed">
@@ -273,18 +361,18 @@
             {{ coverStatusText(job) }}
           </p>
           <div
-            v-if="isCoverReady(job) || job.result?.playback_url || canRetryCover(job)"
+            v-if="(!isTalking(job) && (isCoverReady(job) || canRetryCover(job))) || job.result?.playback_url"
             class="card-actions"
           >
             <a-button v-if="isCoverReady(job)" @click.stop="openCoverPreview(job)">查看封面</a-button>
             <a-button v-if="isCoverReady(job)" @click.stop="downloadCover(job)">下载封面</a-button>
             <a-button v-if="job.result?.playback_url" type="primary" @click.stop="downloadVideo(job)">下载视频</a-button>
             <a-button
-              v-if="canRetryCover(job)"
+              v-if="job.result?.cover?.status === 'failed'"
               type="primary"
               :loading="coverRetryingId === job.id"
               @click.stop="regenerateCover(job.id)"
-            >{{ job.result?.cover?.status === 'failed' ? '重新生成封面' : '再生成封面' }}</a-button>
+            >重新生成封面</a-button>
           </div>
           <dl class="card-meta">
             <div><dt>尺寸</dt><dd>{{ pixelSize(job) }}</dd></div>
@@ -295,13 +383,13 @@
           <a-button v-if="job.status === 'queued'" block @click.stop="cancel(job.id)">取消并退回积分</a-button>
         </article>
       </div>
-      <p v-if="!jobs.length" class="hint">还没有生产记录</p>
+      <p v-if="!jobs.length" class="hint">还没有视频记录</p>
     </section>
 
     <a-modal v-model:open="detailOpen" class="video-detail-modal" :width="920" centered destroy-on-close :footer="null">
       <template #title>
         <div class="detail-title">
-          <span>视频详情</span>
+          <span>{{ isTalking(detailJob) ? '口播详情' : '视频详情' }}</span>
           <small v-if="detailJob?.id" class="detail-task-code" :title="detailJob.id">任务编码 {{ detailJob.id }}</small>
         </div>
       </template>
@@ -332,9 +420,71 @@
           </div>
         </section>
         <div class="detail-info">
+          <template v-if="isTalking(detailJob)">
+            <section>
+              <strong>旁白</strong>
+              <p>{{ detailJob.narration || '暂无' }}</p>
+            </section>
+            <section>
+              <strong>分镜脚本</strong>
+              <p>{{ detailJob.script || '暂无' }}</p>
+            </section>
+            <section v-if="detailJob.subtitle?.enabled">
+              <strong>空间字幕</strong>
+              <p>{{ (detailJob.subtitle.lines || []).map((line) => `· ${line} ·`).join('\n') || '暂无' }}</p>
+            </section>
+            <section v-if="detailJob.portrait || (detailJob.case_images || []).length">
+              <strong>图片</strong>
+              <div class="detail-images">
+                <div v-if="detailJob.portrait" class="detail-image-card">
+                  <img :src="talkingThumb(detailJob.portrait.id)" alt="形象照" />
+                  <span>形象</span>
+                </div>
+                <div v-for="(item, index) in detailJob.case_images || []" :key="item.id" class="detail-image-card">
+                  <img :src="talkingThumb(item.id)" :alt="`案例图 ${index + 1}`" />
+                  <span>{{ index + 1 }}</span>
+                </div>
+              </div>
+            </section>
+            <section v-if="showsCover(detailJob)">
+              <strong>封面</strong>
+              <div class="detail-cover-row">
+                <button
+                  v-if="isCoverReady(detailJob)"
+                  type="button"
+                  class="detail-cover-shot"
+                  @click="openCoverPreview(detailJob)"
+                >
+                  <img :src="detailJob.result.cover.playback_url" alt="视频封面" />
+                </button>
+                <div class="detail-cover-copy">
+                  <p>{{ detailJob.cover?.title || '—' }}</p>
+                  <p>{{ detailJob.cover?.subtitle || '' }}</p>
+                  <p class="cover-status" :class="{ ok: isCoverReady(detailJob), bad: detailJob.result?.cover?.status === 'failed' }">
+                    {{ coverStatusText(detailJob) || '暂无封面状态' }}
+                  </p>
+                </div>
+              </div>
+              <div v-if="isCoverReady(detailJob) || canRetryCover(detailJob)" class="download-row">
+                <a-button v-if="isCoverReady(detailJob)" @click="downloadCover(detailJob)">下载封面</a-button>
+                <a-button
+                  v-if="canRetryCover(detailJob)"
+                  :loading="coverRetryingId === detailJob.id"
+                  @click="regenerateCover(detailJob.id)"
+                >{{ detailJob.result?.cover?.status === 'failed' ? '重新生成封面' : '再生成封面' }}</a-button>
+              </div>
+            </section>
+          </template>
+          <template v-else>
           <section>
             <strong>画面描述</strong>
             <p>{{ detailJob.prompt || '暂无画面描述' }}</p>
+          </section>
+          <section v-if="detailJob.subtitle">
+            <strong>字幕</strong>
+            <p v-if="!detailJob.subtitle.enabled">未生成字幕</p>
+            <p v-for="(line, index) in detailSubtitleLines" :key="index">第 {{ index + 1 }} 段：{{ line }}</p>
+            <p v-if="detailJob.subtitle.enabled && detailJob.subtitle.style">样式：{{ detailJob.subtitle.style.name }}</p>
           </section>
           <section v-if="detailImages.length">
             <strong>参考图</strong>
@@ -351,7 +501,7 @@
               </button>
             </div>
           </section>
-          <section>
+          <section v-if="showsCover(detailJob)">
             <strong>封面</strong>
             <div class="detail-cover-row">
               <button
@@ -370,31 +520,39 @@
                 </p>
               </div>
             </div>
+          </section>
+          <section v-if="showsCover(detailJob) || detailJob.result?.playback_url">
             <div
               v-if="isCoverReady(detailJob) || detailJob.result?.playback_url || canRetryCover(detailJob)"
               class="download-row"
             >
-              <a-button v-if="isCoverReady(detailJob)" @click="downloadCover(detailJob)">下载封面</a-button>
+              <a-button v-if="showsCover(detailJob) && isCoverReady(detailJob)" @click="downloadCover(detailJob)">下载封面</a-button>
               <a-button v-if="detailJob.result?.playback_url" type="primary" @click="downloadVideo(detailJob)">下载视频</a-button>
               <a-button
-                v-if="canRetryCover(detailJob)"
+                v-if="showsCover(detailJob) && canRetryCover(detailJob)"
                 :loading="coverRetryingId === detailJob.id"
                 @click="regenerateCover(detailJob.id)"
               >{{ detailJob.result?.cover?.status === 'failed' ? '重新生成封面' : '再生成封面' }}</a-button>
             </div>
           </section>
-          <section>
-            <strong>生成参数</strong>
-            <div class="chips">
-              <span>{{ detailJob.options.duration }}秒</span>
-              <span>{{ detailJob.options.aspect }}</span>
-              <span>{{ detailJob.options.clarity }}</span>
-              <span>{{ detailJob.with_audio ? '有声' : '无声' }}</span>
-            </div>
-          </section>
           <section v-if="detailJob.tags?.length">
             <strong>标签</strong>
             <p>{{ detailJob.tags.map((item) => item.name).join('、') }}</p>
+          </section>
+          </template>
+          <section v-if="isTalking(detailJob) && detailJob.result?.playback_url">
+            <a-button type="primary" @click="downloadVideo(detailJob)">下载视频</a-button>
+          </section>
+          <section>
+            <strong>生成参数</strong>
+            <div class="chips">
+              <span>{{ isTalking(detailJob) ? '口播视频' : '自由创作' }}</span>
+              <span>{{ detailJob.options?.duration || '-' }}秒</span>
+              <span v-if="!isTalking(detailJob)">{{ detailJob.options?.aspect }}</span>
+              <span v-if="isTalking(detailJob)">{{ detailJob.use_likeness ? '本人形象' : '画外音' }}</span>
+              <span>{{ detailJob.options?.clarity || '-' }}</span>
+              <span>{{ isTalking(detailJob) || detailJob.with_audio ? '有声' : '无声' }}</span>
+            </div>
           </section>
           <section class="detail-facts">
             <div><span>尺寸</span><b>{{ pixelSize(detailJob) }}</b></div>
@@ -424,6 +582,26 @@
     />
 
     <a-modal
+      v-model:open="pickedPreviewOpen"
+      class="video-ref-preview-modal"
+      :title="pickedPreviewTitle"
+      :footer="null"
+      :width="'min(900px, 92vw)'"
+      centered
+      destroy-on-close
+      @cancel="closePickedPreview"
+    >
+      <div v-if="pickedPreviewUrl" class="ref-preview-body">
+        <img :src="pickedPreviewUrl" :alt="pickedPreviewTitle" />
+        <div v-if="selectedImages.length > 1" class="ref-preview-nav">
+          <a-button @click="shiftPickedPreview(-1)">上一张</a-button>
+          <span>{{ pickedPreviewIndex + 1 }} / {{ selectedImages.length }}</span>
+          <a-button @click="shiftPickedPreview(1)">下一张</a-button>
+        </div>
+      </div>
+    </a-modal>
+
+    <a-modal
       v-model:open="coverPreviewOpen"
       class="video-ref-preview-modal"
       title="视频封面"
@@ -433,8 +611,15 @@
       destroy-on-close
       :z-index="1100"
     >
-      <div v-if="coverPreviewUrl" class="ref-preview-body">
-        <img :src="coverPreviewUrl" alt="视频封面" />
+      <div v-if="coverPreviewJob" class="ref-preview-body">
+        <img v-if="coverPreviewJob.result?.cover?.playback_url" :src="coverPreviewJob.result.cover.playback_url" alt="视频封面" />
+        <div class="ref-preview-nav">
+          <a-button
+            :loading="coverRetryingId === coverPreviewJob.id"
+            :disabled="!canRetryCover(coverPreviewJob)"
+            @click="regenerateCover(coverPreviewJob.id)"
+          >重新生成封面</a-button>
+        </div>
       </div>
     </a-modal>
 
@@ -462,15 +647,18 @@
 
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { ChevronDown, Folder, Plus, X } from 'lucide-vue-next'
 import MaterialImagePickerModal from '@/components/material/MaterialImagePickerModal.vue'
+import TalkingVideoForm from '@/views/TalkingVideoView.vue'
 import { materialLibraryApi } from '@/apis/material_library_api'
 import { videoApi } from '@/apis/video_api'
 import { isCaseGalleryChild, isEnterpriseCaseGallery } from '@/utils/caseGallery'
+import { prepareVideoUploadImage } from '@/utils/materialUploadImage'
 import { formatRelative } from '@/utils/time'
 
-const maxMaterials = 10
+const maxMaterials = 8
 const catalog = reactive({ models: [], tag_groups: [], options: {}, audios: [], default_prompt: '' })
 const form = reactive({
   model_id: '',
@@ -482,10 +670,15 @@ const form = reactive({
   clarity: '',
   count: '1',
   with_audio: false,
+  audio_mode: '',
   audio_id: '',
   cover_title: '',
   cover_subtitle: '',
-  cover_image_id: ''
+  cover_image_id: '',
+  with_cover: true,
+  subtitle_enabled: false,
+  subtitle_text: '',
+  subtitle_lines: []
 })
 const selectedImages = ref([])
 const libraryOpen = ref(false)
@@ -550,6 +743,9 @@ function mergeDetailJob(prev, next) {
 function openDetail(job) {
   detailJob.value = job
   detailPlaybackUrl.value = job?.result?.playback_url || ''
+  if (!isTalking(job)) return
+  if (job.portrait?.id) rememberTalkingThumb(job.portrait.id)
+  for (const item of job.case_images || []) rememberTalkingThumb(item.id)
 }
 const points = ref({})
 const quote = ref({})
@@ -560,11 +756,17 @@ const quotedPoints = computed(() => {
   const rate = Number(model?.point_rates?.[clarity?.value])
   if (!duration || !clarity || !Number.isFinite(rate)) return quote.value.points
   const audio = form.with_audio ? Number(catalog.audio_points || 0) : 0
-  const cover = Number(catalog.cover_points || quote.value.cover_points || 0)
+  const cover = form.with_cover ? Number(catalog.cover_points || quote.value.cover_points || 0) : 0
   return Math.round((rate * Number(duration.value) + audio + cover) * 100) / 100
 })
 const status = ref('all')
+const route = useRoute()
+const router = useRouter()
+const mode = ref(route.query.mode === 'talking' ? 'talking' : 'production')
+const recordKind = ref('all')
+const talkingThumbs = ref({})
 const submitting = ref(false)
+const recognizing = ref(false)
 const errorText = ref('')
 const coverRetryingId = ref('')
 const visualTab = ref('camera')
@@ -600,23 +802,103 @@ const frameConflict = computed(() => {
   return roles.some((role) => role === 'first' || role === 'last') && roles.some((role) => role === 'reference')
 })
 const imagesReady = computed(() => selectedImages.value.some((item) => item.id && !String(item.id).startsWith('local-')))
-const canSubmit = computed(() =>
-  imagesReady.value
-  && form.prompt.trim()
-  && form.cover_title.trim()
-  && form.cover_subtitle.trim()
-  && !frameConflict.value
-  && (!form.with_audio || form.audio_id)
+const materialHint = computed(() => {
+  if (!selectedImages.value.length && form.with_cover) return '还没有参考素材，封面默认用第一张'
+  if (!selectedImages.value.length) return '还没有参考素材'
+  if (form.with_cover) return '封面默认用第一张，点右下角下拉可改'
+  return ''
+})
+const subtitleImages = computed(() => selectedImages.value.filter((item) => item.id))
+const subtitleSegmentLimit = computed(() => {
+  const seconds = Number(form.duration)
+  const count = Math.max(1, subtitleImages.value.length)
+  if (!Number.isFinite(seconds) || seconds <= 0) return 40
+  const slice = Math.max(1, Math.ceil(seconds / count))
+  return Math.min(40, Math.max(4, slice * 6))
+})
+const subtitleStyleName = computed(() => {
+  const styles = catalog.subtitle_styles || []
+  const current = styles.find((item) => item.id === (catalog.subtitle_style || 'white-black'))
+  return current?.name || '白字黑边'
+})
+const detailSubtitleLines = computed(() => {
+  const subtitle = detailJob.value?.subtitle
+  if (!subtitle?.enabled) return []
+  if (Array.isArray(subtitle.lines) && subtitle.lines.length) return subtitle.lines
+  return subtitle.text ? [subtitle.text] : []
+})
+function subtitleLineLength(index) {
+  return String(form.subtitle_lines[index] || '').replace(/\s/g, '').length
+}
+watch(
+  () => subtitleImages.value.map((item) => item.id).join(','),
+  () => {
+    const count = subtitleImages.value.length
+    const next = form.subtitle_lines.slice(0, count)
+    while (next.length < count) next.push('')
+    form.subtitle_lines = next
+  }
 )
+const submitBlocker = computed(() => {
+  if (recognizing.value) return '字幕识别中，请稍候'
+  if (selectedImages.value.some((item) => String(item.id).startsWith('local-'))) return '图片还在上传，请稍候'
+  if (!imagesReady.value) return '请先选择参考图'
+  if (!String(form.prompt || '').trim()) return '请填写画面描述'
+  if (!form.duration || !form.aspect || !form.clarity) return '请选择时长、画幅和清晰度'
+  if (form.with_cover && (!String(form.cover_title || '').trim() || !String(form.cover_subtitle || '').trim())) {
+    return '请填写封面标题和副标题'
+  }
+  if (form.with_cover && catalog.cover_backend_ready === false) {
+    return '请先在「视频配置」填写备用封面模型，或到「封面生成」页配置 image2 中转站'
+  }
+  if (frameConflict.value) return '首帧、尾帧不能和参考图一起用'
+  if (!audioReady.value) return '请选择一首曲目，或改用 AI 自动生成'
+  return ''
+})
+const maxVisibleAudios = 3
+const visibleAudios = computed(() => {
+  const list = catalog.audios || []
+  const capped = list.slice(0, maxVisibleAudios)
+  const selectedId = form.audio_id
+  if (!selectedId || capped.some((item) => item.id === selectedId)) return capped
+  const selected = list.find((item) => item.id === selectedId)
+  if (!selected) return capped
+  return [...capped.slice(0, Math.max(0, maxVisibleAudios - 1)), selected]
+})
+const audioReady = computed(() => {
+  if (!form.with_audio) return true
+  if (form.audio_mode === 'auto') return true
+  return form.audio_mode === 'library' && Boolean(form.audio_id)
+})
 const dragIndex = ref(-1)
 
 function materialLabel(item) {
   return item?.name || item?.file_name || item?.display_name || '未命名'
 }
 function cardHeadline(job) {
-  return [formatRelative(job.created_at), job.creation_mode || '自由创作', job.creator_store, job.creator_name, job.creator_role]
+  return [formatRelative(job.created_at), job.creation_mode || (isTalking(job) ? '口播视频' : '自由创作'), job.creator_store, job.creator_name, job.creator_role]
     .filter(Boolean)
     .join('·')
+}
+function isTalking(job) {
+  return job?.kind === 'talking'
+}
+function cardCopy(job) {
+  if (isTalking(job)) return job.script || job.narration || '口播'
+  return job.prompt
+}
+function talkingThumb(id) {
+  return talkingThumbs.value[id] || ''
+}
+async function rememberTalkingThumb(id) {
+  if (!id || talkingThumbs.value[id]) return
+  try {
+    const response = await materialLibraryApi.getItemThumbnail(id)
+    const blob = response instanceof Blob ? response : await response.blob()
+    talkingThumbs.value = { ...talkingThumbs.value, [id]: URL.createObjectURL(blob) }
+  } catch {
+    talkingThumbs.value = { ...talkingThumbs.value, [id]: '' }
+  }
 }
 function pixelSize(job) {
   const short = { '480P': 480, '720P': 720, '1080P': 1080, '1440P': 1440 }[job.options?.clarity] || 720
@@ -688,8 +970,15 @@ function aspectStyle(value) {
 function toggleTag(group, tag) {
   const sameGroup = (group.tags || []).map((item) => item.id)
   const removing = form.tag_ids.includes(tag.id)
+  const groups = visualGroups.value
+  const index = groups.findIndex((item) => item.code === group.code)
+  const laterSelected = groups.slice(index + 1).some((item) =>
+    (item.tags || []).some((entry) => form.tag_ids.includes(entry.id))
+  )
   form.tag_ids = form.tag_ids.filter((id) => !sameGroup.includes(id))
   if (!removing) form.tag_ids = [...form.tag_ids, tag.id]
+  const next = groups[index + 1]
+  if (!removing && next && !laterSelected) visualTab.value = next.code
   for (const id of sameGroup) {
     const sentence = inserted.get(id)
     if (sentence && form.prompt.includes(sentence)) form.prompt = form.prompt.replace(sentence, '').replace(/\n{3,}/g, '\n\n')
@@ -727,10 +1016,35 @@ function clearVisualTags() {
 }
 function clearAudio() {
   form.with_audio = false
+  form.audio_mode = ''
   form.audio_id = ''
   previewEl.value?.pause()
   previewId.value = ''
   previewUrl.value = ''
+}
+function selectAudioAuto() {
+  form.audio_mode = 'auto'
+  form.audio_id = ''
+  previewEl.value?.pause()
+  previewId.value = ''
+  previewUrl.value = ''
+}
+function selectAudioLibrary() {
+  form.audio_mode = 'library'
+  const first = visibleAudios.value[0]
+  if (!form.audio_id || !visibleAudios.value.some((item) => item.id === form.audio_id)) {
+    form.audio_id = first ? first.id : ''
+  }
+  if (!visibleAudios.value.some((item) => item.id === previewId.value)) {
+    previewEl.value?.pause()
+    previewId.value = ''
+    previewUrl.value = ''
+  }
+}
+function selectLibraryAudio(item) {
+  if (!item?.id) return
+  form.audio_mode = 'library'
+  form.audio_id = item.id
 }
 function removeImage(id) {
   const current = selectedImages.value.find((item) => item.id === id)
@@ -756,6 +1070,53 @@ function materialBadge(item) {
 const detailImages = computed(() =>
   (detailJob.value?.images || []).filter((item) => item?.playback_url)
 )
+const pickedPreviewIndex = ref(-1)
+const pickedPreviewUrl = ref('')
+let pickedPreviewObjectUrl = ''
+const pickedPreviewOpen = computed({
+  get: () => pickedPreviewIndex.value >= 0,
+  set: (open) => {
+    if (!open) closePickedPreview()
+  }
+})
+const pickedPreviewTitle = computed(() => {
+  const item = selectedImages.value[pickedPreviewIndex.value]
+  if (!item) return '参考图'
+  return item.name || `参考图 ${pickedPreviewIndex.value + 1}`
+})
+function releasePickedPreviewFile() {
+  if (!pickedPreviewObjectUrl) return
+  URL.revokeObjectURL(pickedPreviewObjectUrl)
+  pickedPreviewObjectUrl = ''
+}
+function closePickedPreview() {
+  pickedPreviewIndex.value = -1
+  pickedPreviewUrl.value = ''
+  releasePickedPreviewFile()
+}
+async function openPickedPreview(index) {
+  const item = selectedImages.value[index]
+  if (!item?.preview) return
+  releasePickedPreviewFile()
+  pickedPreviewIndex.value = index
+  pickedPreviewUrl.value = item.preview
+  if (String(item.id).startsWith('local-')) return
+  try {
+    const response = await materialLibraryApi.getItemFile(item.id)
+    const blob = response instanceof Blob ? response : await response.blob()
+    if (pickedPreviewIndex.value !== index) return
+    pickedPreviewObjectUrl = URL.createObjectURL(blob)
+    pickedPreviewUrl.value = pickedPreviewObjectUrl
+  } catch {
+    pickedPreviewUrl.value = item.preview
+  }
+}
+async function shiftPickedPreview(step) {
+  const total = selectedImages.value.length
+  if (!total) return
+  const next = (pickedPreviewIndex.value + step + total) % total
+  await openPickedPreview(next)
+}
 const detailImagePreviewIndex = ref(-1)
 const detailImagePreviewOpen = computed({
   get: () => detailImagePreviewIndex.value >= 0,
@@ -811,6 +1172,10 @@ function friendlyCoverError(raw) {
   }
   return text || '生成没有完成'
 }
+function showsCover(job) {
+  if (!job?.cover) return Boolean(job?.result?.cover)
+  return job.cover.enabled !== false
+}
 function coverStatusText(job) {
   const status = job?.result?.cover?.status
   if (status === 'succeeded') return isCoverReady(job) ? '封面已生成，可下载' : '封面已生成'
@@ -819,17 +1184,21 @@ function coverStatusText(job) {
   if (status === 'running' || status === 'saving') return '封面生成中…'
   return ''
 }
-const coverPreviewUrl = ref('')
+const coverPreviewId = ref('')
+const coverPreviewJob = computed(() => {
+  if (!coverPreviewId.value) return null
+  return jobs.value.find((item) => item.id === coverPreviewId.value)
+    || (detailJob.value?.id === coverPreviewId.value ? detailJob.value : null)
+})
 const coverPreviewOpen = computed({
-  get: () => Boolean(coverPreviewUrl.value),
+  get: () => Boolean(coverPreviewId.value),
   set: (open) => {
-    if (!open) coverPreviewUrl.value = ''
+    if (!open) coverPreviewId.value = ''
   }
 })
 function openCoverPreview(job) {
-  const url = job?.result?.cover?.playback_url
-  if (!url) return
-  coverPreviewUrl.value = url
+  if (!job?.result?.cover?.playback_url) return
+  coverPreviewId.value = job.id
 }
 function downloadCover(job) {
   const url = job?.result?.cover?.playback_url
@@ -871,9 +1240,14 @@ function dropImage(index) {
 }
 function creationPayload() {
   const imageIds = selectedImages.value.map((item) => item.id).filter((id) => id && !String(id).startsWith('local-'))
+  const withAudio = Boolean(form.with_audio)
+  const audioMode = withAudio ? String(form.audio_mode || '').trim().toLowerCase() : ''
   return {
     ...form,
     image_ids: imageIds,
+    with_audio: withAudio,
+    audio_mode: withAudio ? audioMode || null : null,
+    audio_id: withAudio && audioMode === 'library' ? form.audio_id || null : null,
     cover_image_id: coverImageId.value && imageIds.includes(coverImageId.value) ? coverImageId.value : imageIds[0] || '',
     image_roles: Object.fromEntries(
       selectedImages.value
@@ -927,8 +1301,11 @@ async function onUpload(event) {
     role: 'reference'
   }))
   selectedImages.value = [...selectedImages.value, ...locals]
+  const hide = message.loading('正在上传图片', 0)
   try {
-    const response = await materialLibraryApi.importImages(chosen, uploadCategoryId.value, '')
+    const prepared = []
+    for (const file of chosen) prepared.push(await prepareVideoUploadImage(file))
+    const response = await materialLibraryApi.importImages(prepared, uploadCategoryId.value, '')
     const uploaded = response?.items || []
     if (uploaded.length !== locals.length || uploaded.some((item) => !item?.id)) {
       throw new Error('图片上传没有完成')
@@ -944,6 +1321,8 @@ async function onUpload(event) {
     selectedImages.value = selectedImages.value.filter((item) => !localIds.has(item.id))
     locals.forEach((item) => URL.revokeObjectURL(item.preview))
     message.error(error?.message || '图片上传失败')
+  } finally {
+    hide()
   }
 }
 function openLibrary() {
@@ -966,7 +1345,7 @@ async function loadCatalog() {
   const data = await videoApi.catalog()
   Object.assign(catalog, data)
   form.prompt = form.prompt || data.default_prompt || ''
-  form.model_id = form.model_id || data.models?.[0]?.id || ''
+  form.model_id = data.models?.[0]?.id || ''
   visualTab.value = visualGroups.value[0]?.code || 'camera'
   for (const key of ['duration', 'aspect', 'clarity']) {
     const options = data.options?.[key] || []
@@ -974,7 +1353,7 @@ async function loadCatalog() {
   }
 }
 async function loadJobs() {
-  const data = await videoApi.listJobs(status.value === 'all' ? '' : status.value)
+  const data = await videoApi.listJobs(status.value === 'all' ? '' : status.value, recordKind.value)
   const prevById = new Map(jobs.value.map((item) => [item.id, item]))
   jobs.value = (data.jobs || []).map((item) => {
     const prev = prevById.get(item.id)
@@ -1000,19 +1379,94 @@ async function loadJobs() {
     detailPlaybackUrl.value = url
   }
 }
-async function refreshQuote() {
-  if (!form.duration) return
-  quote.value = await videoApi.quote({ ...form, count: '1' })
+function localQuoteReady() {
+  const duration = (catalog.options.duration || []).find((item) => item.value === form.duration)
+  const clarity = (catalog.options.clarity || []).find((item) => item.value === form.clarity)
+  const model = catalog.models.find((item) => item.id === form.model_id) || catalog.models[0]
+  const rate = Number(model?.point_rates?.[clarity?.value])
+  return Boolean(duration && clarity && Number.isFinite(rate))
+}
+async function refreshPoints() {
   points.value = await videoApi.points()
+}
+async function refreshQuote() {
+  if (!form.duration || localQuoteReady()) return
+  quote.value = await videoApi.quote({
+    model_id: form.model_id,
+    duration: form.duration,
+    aspect: form.aspect,
+    clarity: form.clarity,
+    with_audio: form.with_audio,
+    with_cover: form.with_cover,
+    count: '1'
+  })
+}
+async function recognizeSubtitle() {
+  if (subtitleImages.value.some((item) => String(item.id).startsWith('local-'))) {
+    message.warning('图片还在上传，请稍后再识别')
+    return false
+  }
+  const imageIds = subtitleImages.value.map((item) => item.id)
+  if (imageIds.length < 2) {
+    message.warning('从图片识别字幕至少需要两张参考图')
+    return false
+  }
+  recognizing.value = true
+  errorText.value = ''
+  try {
+    const data = await videoApi.recognizeSubtitle({
+      image_ids: imageIds,
+      cover_image_id: coverImageId.value && imageIds.includes(coverImageId.value) ? coverImageId.value : imageIds[0],
+      image_roles: Object.fromEntries(
+        selectedImages.value
+          .filter((item) => item.id && !String(item.id).startsWith('local-'))
+          .map((item) => [item.id, item.role || 'reference'])
+      ),
+      duration: form.duration
+    })
+    const lines = (data.lines || []).slice()
+    form.subtitle_lines = subtitleImages.value.map((_, index) => lines[index] || '')
+    form.subtitle_text = data.text || ''
+    message.success('已按每张参考图写入字幕')
+    return true
+  } catch (error) {
+    errorText.value = error?.message || '字幕识别失败'
+    return false
+  } finally {
+    recognizing.value = false
+  }
 }
 async function submit() {
   errorText.value = ''
+  if (selectedImages.value.some((item) => String(item.id).startsWith('local-'))) {
+    errorText.value = '请等待图片上传完成'
+    return
+  }
+  const subtitleLines = subtitleImages.value.map((_, index) => String(form.subtitle_lines[index] || '').trim())
+  if (form.subtitle_enabled) {
+    if (subtitleLines.some((line) => !line)) {
+      errorText.value = '请为每张参考图填写字幕，或使用「从图片识别字幕」'
+      return
+    }
+    const limit = subtitleSegmentLimit.value
+    for (const line of subtitleLines) {
+      const count = line.replace(/\s/g, '').length
+      if (count < 2) {
+        errorText.value = '每句字幕至少 2 个字'
+        return
+      }
+      if (count > limit) {
+        errorText.value = `每句字幕不能超过 ${limit} 个字`
+        return
+      }
+    }
+  }
   submitting.value = true
   try {
     await videoApi.createJobs(creationPayload())
     message.success('已进入生成队列')
     await loadJobs()
-    await refreshQuote()
+    await refreshPoints()
     if (jobs.value.some((item) => isCoverBusy(item))) startCoverPoll()
   } catch (error) {
     errorText.value = error?.message || '生成失败'
@@ -1023,15 +1477,17 @@ async function submit() {
 async function cancel(id) {
   await videoApi.cancelJob(id)
   await loadJobs()
-  await refreshQuote()
+  await refreshPoints()
 }
 async function regenerate(id) {
+  const job = jobs.value.find((item) => item.id === id) || (detailJob.value?.id === id ? detailJob.value : null)
   try {
-    await videoApi.regenerateJob(id)
+    if (isTalking(job)) await videoApi.regenerateTalkingJob(id)
+    else await videoApi.regenerateJob(id)
     message.success('已按原参数重新生成')
     await loadJobs()
-    await refreshQuote()
-    if (jobs.value.some((item) => isCoverBusy(item))) startCoverPoll()
+    await refreshPoints()
+    if (!isTalking(job) && jobs.value.some((item) => isCoverBusy(item))) startCoverPoll()
   } catch (error) {
     message.error(error?.message || '重新生成失败')
   }
@@ -1042,7 +1498,7 @@ async function regenerateCover(id) {
     await videoApi.regenerateCover(id)
     message.success('封面已重新排队，请稍候查看进度')
     await loadJobs()
-    await refreshQuote()
+    await refreshPoints()
     startCoverPoll()
   } catch (error) {
     message.error(error?.message || '重新生成封面失败')
@@ -1064,15 +1520,43 @@ async function loadUploadCategory() {
   uploadCategoryId.value = pick?.id || ''
 }
 
-watch(() => [form.duration, form.clarity, form.with_audio], refreshQuote)
+watch(() => [form.duration, form.clarity, form.with_audio, form.with_cover], refreshQuote)
 watch(status, loadJobs)
+watch(recordKind, loadJobs)
+watch(mode, (value) => {
+  const next = value === 'talking' ? 'talking' : undefined
+  if ((route.query.mode || undefined) === next) return
+  const query = { ...route.query }
+  if (next) query.mode = next
+  else delete query.mode
+  router.replace({ query })
+})
+watch(() => route.query.mode, (value) => {
+  const next = value === 'talking' ? 'talking' : 'production'
+  if (mode.value !== next) mode.value = next
+})
+async function onTalkingCreated() {
+  await loadJobs()
+  await refreshPoints()
+}
 watch(() => form.with_audio, (enabled) => {
-  if (!enabled) form.audio_id = ''
+  if (!enabled) {
+    form.audio_mode = ''
+    form.audio_id = ''
+    previewEl.value?.pause()
+    previewId.value = ''
+    previewUrl.value = ''
+    return
+  }
+  if (!form.audio_mode) {
+    form.audio_mode = 'auto'
+    form.audio_id = ''
+  }
 })
 
 onMounted(async () => {
   await loadCatalog()
-  await Promise.all([loadJobs(), refreshQuote(), loadUploadCategory()])
+  await Promise.all([loadJobs(), refreshQuote(), refreshPoints(), loadUploadCategory()])
   ensureListPoll()
 })
 onUnmounted(() => {
@@ -1080,6 +1564,7 @@ onUnmounted(() => {
   stopCoverPoll()
   previewEl.value?.pause()
   previews.forEach((url) => URL.revokeObjectURL(url))
+  releasePickedPreviewFile()
 })
 </script>
 
@@ -1110,8 +1595,47 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0;
+  overflow: hidden;
+  padding: 16px 0 0;
 }
-h2 { margin: 0 0 8px; color: var(--gray-1000); font-size: 18px; }
+.mode-bar {
+  flex: none;
+  padding: 0 16px 12px;
+}
+.record-filters {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.status-filters button {
+  border: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--gray-600);
+  font-size: 13px;
+  line-height: 22px;
+  cursor: pointer;
+}
+.status-filters button.on {
+  background: var(--main-50);
+  color: var(--main-700);
+  font-weight: 600;
+}
+.form-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px;
+}
+h2 { margin: 0 16px 8px; color: var(--gray-1000); font-size: 18px; }
 label { color: var(--gray-700); font-size: 13px; }
 .field-block {
   display: flex;
@@ -1124,7 +1648,11 @@ label { color: var(--gray-700); font-size: 13px; }
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 14px 0 0;
+  flex: none;
+  margin-top: auto;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--gray-200);
+  background: var(--gray-0);
 }
 .field-head {
   display: flex;
@@ -1224,6 +1752,24 @@ label { color: var(--gray-700); font-size: 13px; }
 }
 .full { width: 100%; }
 .hint { margin: 0; color: var(--gray-600); font-size: 13px; }
+.subtitle-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.subtitle-line + .subtitle-line { margin-top: 8px; }
+.subtitle-input { position: relative; }
+.subtitle-input :deep(textarea) { padding-bottom: 22px; }
+.subtitle-count {
+  position: absolute;
+  right: 10px;
+  bottom: 6px;
+  color: var(--gray-500);
+  font-size: 12px;
+  line-height: 1;
+  pointer-events: none;
+}
 .error { margin: 0; color: var(--color-error-700, #b42318); }
 .choices, .details { display: flex; flex-wrap: wrap; gap: 8px; }
 .aspects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
@@ -1285,6 +1831,57 @@ label { color: var(--gray-700); font-size: 13px; }
 .aspect.on small { color: var(--main-700); }
 .detail small { color: var(--gray-600); }
 .detail.on small { color: var(--main-700); }
+.audio-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.audio-mode-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--gray-200);
+  border-radius: 10px;
+  background: var(--gray-0);
+  text-align: left;
+  cursor: pointer;
+}
+.audio-mode-row.on {
+  border-color: var(--main-color);
+  background: var(--main-50);
+}
+.audio-mode-radio {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1.5px solid var(--gray-400);
+  border-radius: 50%;
+  box-sizing: border-box;
+  flex: none;
+}
+.audio-mode-radio.on {
+  border-color: var(--main-color);
+  background: radial-gradient(circle at center, var(--main-color) 0 45%, transparent 48%);
+}
+.audio-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.audio-mode-copy strong {
+  color: var(--gray-1000);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.audio-mode-copy small {
+  color: var(--gray-600);
+  font-size: 12px;
+  line-height: 18px;
+}
 .audio-list { display: flex; flex-direction: column; gap: 8px; }
 .audio-row {
   display: flex;
@@ -1335,6 +1932,16 @@ label { color: var(--gray-700); font-size: 13px; }
   border-radius: 10px;
   background: var(--gray-50);
 }
+.picked-zoom {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border-radius: 9px;
+}
 .picked-thumb img {
   display: block;
   width: 100%;
@@ -1360,6 +1967,19 @@ label { color: var(--gray-700); font-size: 13px; }
   cursor: pointer;
 }
 .picked-remove:hover { background: rgba(180, 35, 24, 0.9); }
+.picked-uploading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: rgba(21, 22, 22, 0.55);
+  color: var(--gray-0);
+  font-size: 12px;
+  pointer-events: none;
+}
 .picked-role {
   position: absolute;
   right: 4px;
@@ -1395,7 +2015,20 @@ label { color: var(--gray-700); font-size: 13px; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.quote { color: var(--gray-800); }
+.submit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.quote-lines {
+  min-width: 0;
+}
+.quote { margin: 0; color: var(--gray-800); font-size: 13px; line-height: 1.5; }
+.submit-row :deep(.ant-btn) {
+  flex: none;
+  width: 172px;
+}
 .video-records {
   --records-break-2: 900px; /* 容器窄于此值：一行 2 张 */
   --records-break-1: 560px; /* 容器窄于此值：一行 1 张 */

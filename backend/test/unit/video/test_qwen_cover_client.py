@@ -10,6 +10,7 @@ from yuxi.video.service import (
     build_qwen_cover_prompt,
     cover_model_configured,
     lock_video_cover_copy,
+    video_cover_font_limits,
     video_cover_text_safe_zone,
 )
 
@@ -74,7 +75,10 @@ def test_build_qwen_cover_prompt_includes_titles():
     assert "主标题\n第二行" in text
     assert "副标题说明" in text
     assert "不要在画面任何位置新增 Logo" in text
-    assert "横向 8%–92%" in text
+    assert "横向 12%–88%" in text
+    assert "不得贴边、贴顶、贴底" in text
+    assert "【字号】" in text
+    assert "不得超过" in text
 
 
 def test_bind_video_cover_copy_replaces_hardcoded_sample_and_placeholders():
@@ -114,6 +118,30 @@ def test_video_cover_text_safe_zone_accounts_for_image2_side_crop():
     assert "1024×1536" in text
     assert "1080×1920" in text
     assert "左右各裁掉约 8% 宽度" in text
-    assert "横向 15%–85%" in text
-    assert "纵向 8%–92%" in text
+    assert "横向 18%–82%" in text
+    assert "纵向 12%–88%" in text
+    assert "不得贴边" in text
+
+
+def _subtitle_font_cap(text: str) -> int:
+    import re
+
+    match = re.search(r"副标题按 [\d.]+ 个汉字宽计算，字号不得超过 (\d+)px", text)
+    assert match is not None
+    return int(match.group(1))
+
+
+def test_long_cover_copy_gets_a_smaller_font_cap_than_short_copy():
+    short = video_cover_font_limits(title="雅致", subtitle="案例")
+    long = video_cover_font_limits(title="半山壹号", subtitle="190㎡大平层实景案例分享，把工艺和预算一次讲清楚")
+    assert _subtitle_font_cap(short) == 48
+    assert _subtitle_font_cap(long) < _subtitle_font_cap(short)
+    assert "缩小字号" in long
+    assert "以本段更小的字号为准" in long
+
+
+def test_video_cover_text_safe_zone_keeps_inner_margin_on_same_size():
+    text = video_cover_text_safe_zone(generated_size="1080x1920", output_size="1080x1920")
+    assert "横向 12%–88%" in text
+    assert "纵向 12%–88%" in text
     assert "不得贴边" in text

@@ -1687,6 +1687,15 @@ async def save_content_brief(
                 "AI 封面指定模式下请选择封面模板或提示词",
             )
     hycanvas_template = None
+    if requested_hycanvas_template_id:
+        from yuxi.services.hycanvas_service import is_system_cover_seed_template_id
+
+        if is_system_cover_seed_template_id(requested_hycanvas_template_id):
+            raise _content_error(
+                422,
+                "CONTENT_HYCANVAS_TEMPLATE_INVALID",
+                "系统内置封面已不可选用，请重新选择封面模板",
+            )
     if compile_now and requested_hycanvas_template_id:
         from yuxi.services.hycanvas_service import HyCanvasClient
 
