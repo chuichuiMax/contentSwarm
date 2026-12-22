@@ -5,7 +5,11 @@ from typing import Any
 from sqlalchemy import Float, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yuxi.services.estate_building_link_tab import apply_link_tab_filter
+from yuxi.services.estate_building_link_tab import (
+    apply_hide_rows_claimed_by_fang_link,
+    apply_link_tab_filter,
+)
+from yuxi.services.estate_building_region_sort import apply_branch_region_order
 from yuxi.storage.postgres.models_content import EstateBuilding
 from yuxi.utils.datetime_utils import utc_now_naive
 
@@ -28,6 +32,16 @@ class EstateBuildingRepository:
         result = await self.db.execute(select(EstateBuilding).where(EstateBuilding.code == code))
         return result.scalar_one_or_none()
 
+    async def list_by_codes(self, codes: list[str]) -> list[EstateBuilding]:
+        normalized = [c.strip().upper() for c in codes if (c or "").strip()]
+        if not normalized:
+            return []
+        code_col = func.upper(func.trim(EstateBuilding.code))
+        result = await self.db.execute(
+            select(EstateBuilding).where(or_(*[code_col == c for c in normalized]))
+        )
+        return list(result.scalars().all())
+
     async def get_by_name(self, name: str) -> EstateBuilding | None:
         result = await self.db.execute(select(EstateBuilding).where(EstateBuilding.name == name))
         return result.scalar_one_or_none()
@@ -46,8 +60,10 @@ class EstateBuildingRepository:
         attr: str | None = None,
         building_type: str | None = None,
         link_tab: str | None = None,
+        hidden_erp_codes: frozenset[str] | None = None,
     ):
         query = apply_link_tab_filter(query, link_tab)
+        query = apply_hide_rows_claimed_by_fang_link(query, hidden_erp_codes or frozenset())
         if city:
             query = query.where(EstateBuilding.city == city.strip())
         if district:
@@ -81,6 +97,7 @@ class EstateBuildingRepository:
         attr: str | None = None,
         building_type: str | None = None,
         link_tab: str | None = None,
+        hidden_erp_codes: frozenset[str] | None = None,
     ) -> int:
         query = self._apply_filters(
             select(func.count()).select_from(EstateBuilding),
@@ -90,6 +107,7 @@ class EstateBuildingRepository:
             attr=attr,
             building_type=building_type,
             link_tab=link_tab,
+            hidden_erp_codes=hidden_erp_codes,
         )
         result = await self.db.execute(query)
         return int(result.scalar_one() or 0)
@@ -103,6 +121,8 @@ class EstateBuildingRepository:
         attr: str | None = None,
         building_type: str | None = None,
         link_tab: str | None = None,
+        hidden_erp_codes: frozenset[str] | None = None,
+        branch_region: str | None = None,
         offset: int = 0,
         limit: int | None = None,
     ) -> list[EstateBuilding]:
@@ -114,9 +134,12 @@ class EstateBuildingRepository:
             attr=attr,
             building_type=building_type,
             link_tab=link_tab,
+            hidden_erp_codes=hidden_erp_codes,
         )
         price_sort = _price_per_sqm_sort_expr()
-        query = query.order_by(price_sort.desc().nulls_last(), EstateBuilding.id.desc())
+        query = apply_branch_region_order(
+            query, branch_region, price_sort=price_sort, id_desc=EstateBuilding.id
+        )
         if offset:
             query = query.offset(max(0, int(offset)))
         if limit is not None:

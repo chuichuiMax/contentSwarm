@@ -8,6 +8,7 @@ const KEYS = {
   buildingNews: 'cs-admin-platform-building-news-v1',
   buildingNewsMedia: 'cs-admin-platform-building-news-media-v1',
   buildingSweeps: 'cs-admin-platform-building-sweeps-v1',
+  buildingSweepBlocks: 'cs-admin-platform-building-sweep-blocks-v1',
   unitGalleries: 'cs-admin-platform-unit-galleries-v1',
   unitGalleryImages: 'cs-admin-platform-unit-gallery-images-v1',
   unitGalleryLinks: 'cs-admin-platform-unit-gallery-links-v1',

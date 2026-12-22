@@ -31,6 +31,7 @@ from yuxi.services.admin_platform_bundle_service import (
     append_unit_gallery_link_to_bundle,
     update_unit_gallery_link_in_bundle,
 )
+from yuxi.services.estate_building_region_sort import region_key_from_branch
 from yuxi.services.estate_building_service import get_estate_building, list_estate_buildings
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
@@ -886,10 +887,11 @@ async def mp_list_estate_buildings(
     building_type: str | None = Query(default=None, alias="type"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
-    _ctx: MpContext = Depends(get_mp_context),
+    ctx: MpContext = Depends(get_mp_context),
     db: AsyncSession = Depends(get_db),
 ):
     """小程序与 PC 同源楼盘列表（PostgreSQL estate_buildings）。"""
+    branch_region = region_key_from_branch(ctx.employee.current_branch or "")
     return await list_estate_buildings(
         db,
         keyword,
@@ -897,6 +899,7 @@ async def mp_list_estate_buildings(
         district=district,
         attr=attr,
         building_type=building_type,
+        branch_region=branch_region or None,
         page=page,
         page_size=page_size,
     )

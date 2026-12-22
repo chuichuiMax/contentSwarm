@@ -2,6 +2,7 @@ import {
   BUILDING_NEWS_SEED,
   BUILDING_SEED,
   BUILDING_SWEEP_SEED,
+  BUILDING_SWEEP_BLOCK_SEED,
   BUILDING_UNIT_SEED,
   PRODUCT_PLAN_SEED,
   WIKI_FILE_SEED,
@@ -18,6 +19,7 @@ const KEYS = {
   buildingNews: 'cs-admin-platform-building-news-v1',
   buildingNewsMedia: 'cs-admin-platform-building-news-media-v1',
   buildingSweeps: 'cs-admin-platform-building-sweeps-v1',
+  buildingSweepBlocks: 'cs-admin-platform-building-sweep-blocks-v1',
   unitGalleries: 'cs-admin-platform-unit-galleries-v1',
   unitGalleryImages: 'cs-admin-platform-unit-gallery-images-v1',
   unitGalleryLinks: 'cs-admin-platform-unit-gallery-links-v1',
@@ -210,6 +212,18 @@ export const adminPlatformStore = {
   },
   saveBuildingSweeps(rows) {
     return writeJson(KEYS.buildingSweeps, rows)
+  },
+  loadBuildingSweepBlocks() {
+    return readJson(KEYS.buildingSweepBlocks, BUILDING_SWEEP_BLOCK_SEED)
+  },
+  saveBuildingSweepBlocks(rows) {
+    return writeJson(KEYS.buildingSweepBlocks, rows)
+  },
+  sweepBlocksForBuilding(buildingId, estateName) {
+    const name = String(estateName || '').trim()
+    return this.loadBuildingSweepBlocks().filter(
+      (row) => sameId(row.buildingId, buildingId) || (Boolean(name) && String(row.estate || '').trim() === name)
+    )
   },
   loadUnitGalleries() {
     return readJson(KEYS.unitGalleries, [])

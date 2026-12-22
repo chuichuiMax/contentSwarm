@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost, apiPut } from './base'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './base'
 
 const encodeQuery = (params = {}) => {
   const query = new URLSearchParams()
@@ -33,6 +33,12 @@ export const estateBuildingApi = {
     apiGet(`/api/estate-buildings/${buildingId}/projects${encodeQuery(params)}`),
   getDesignerInfo: (params) => apiGet(`/api/estate-buildings/designer-info${encodeQuery(params)}`),
   createBuilding: (payload) => apiPost('/api/estate-buildings', payload),
+  patchBuilding: (itemId, payload) =>
+    apiPatch(`/api/estate-buildings/${encodeURIComponent(itemId)}`, payload),
+  patchEstateManager: (itemId, estateManager) =>
+    apiPatch(`/api/estate-buildings/${encodeURIComponent(itemId)}/estate-manager`, {
+      estateManager
+    }),
   deleteBuilding: (itemId) => apiDelete(`/api/estate-buildings/${itemId}`),
   uploadPlanFile: (file) => {
     const form = new FormData()
@@ -48,5 +54,17 @@ export const estateBuildingApi = {
     const form = new FormData()
     form.append('file', file)
     return apiPost('/api/estate-buildings/admin-platform/building-news-media/upload', form)
-  }
+  },
+  uploadFloorPlanImage: (buildingId, file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiPost(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans/upload`,
+      form
+    )
+  },
+  putFloorPlans: (buildingId, floorPlans) =>
+    apiPut(`/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans`, {
+      floorPlans
+    })
 }

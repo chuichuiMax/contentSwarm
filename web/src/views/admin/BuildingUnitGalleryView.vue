@@ -6,10 +6,12 @@ import { ArrowLeft } from 'lucide-vue-next'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
+import { useUserStore } from '@/stores/user'
 import BuildingUnitFolderView from '@/views/admin/BuildingUnitFolderView.vue'
 
 const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
 
 const building = ref(null)
 const folders = ref([])
@@ -39,7 +41,18 @@ const filteredFolders = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   if (!q) return folders.value
   return folders.value.filter((row) =>
-    [row.name, row.remark].join(' ').toLowerCase().includes(q)
+    [
+      row.name,
+      row.remark,
+      row.buildingNo,
+      row.roomNo,
+      row.area,
+      row.createdBy,
+      formatGalleryCreatedAt(row.createdAt)
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(q)
   )
 })
 
@@ -184,7 +197,35 @@ function removeFolder(folder) {
 }
 
 function folderName(buildingNo, roomNo, area) {
-  return `${buildingNo}栋${roomNo}室-${area}㎡`
+  return `${buildingNo}栋${roomNo}室·${area}㎡`
+}
+
+function galleryLinkLabel(folder) {
+  if (!folder) return '—'
+  const buildingNo = String(folder.buildingNo || '').trim()
+  const roomNo = String(folder.roomNo || '').trim()
+  const area = String(folder.area || '').trim()
+  if (buildingNo && roomNo && area) return `${buildingNo}栋${roomNo}室·${area}㎡`
+  return folder.name || '—'
+}
+
+function galleryBuildingLabel(folder) {
+  const buildingNo = String(folder?.buildingNo || '').trim()
+  return buildingNo ? `${buildingNo}栋` : '—'
+}
+
+function galleryRoomLabel(folder) {
+  const roomNo = String(folder?.roomNo || '').trim()
+  return roomNo ? `${roomNo}室` : '—'
+}
+
+function formatGalleryCreatedAt(raw) {
+  const text = String(raw || '').trim()
+  if (!text) return '—'
+  const d = new Date(text.includes('T') ? text : text.replace(/\./g, '-'))
+  if (Number.isNaN(d.getTime())) return text
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
 function submitSave() {
@@ -252,7 +293,9 @@ function submitSave() {
     area,
     name,
     unitId: unitId.value,
-    remark: form.remark.trim()
+    remark: form.remark.trim(),
+    createdBy: userStore.username || '当前用户',
+    createdAt: new Date().toISOString()
   })
   if (!adminPlatformStore.saveUnitGalleries(all)) {
     message.error('保存失败，请稍后重试')
@@ -280,15 +323,15 @@ onMounted(loadBuilding)
       <a-breadcrumb>
         <a-breadcrumb-item>工作区</a-breadcrumb-item>
         <a-breadcrumb-item>
-          <a-button type="link" class="crumb-link" @click="goBack">楼盘管理-户型-图库</a-button>
+          <a-button type="link" class="crumb-link" @click="goBack">楼盘管理 - 户型 - 图库</a-button>
         </a-breadcrumb-item>
-        <a-breadcrumb-item>{{ currentUnit ? `${building.name} · ${currentUnit.title}` : building.name }}</a-breadcrumb-item>
+        <a-breadcrumb-item>{{ building.name }}</a-breadcrumb-item>
       </a-breadcrumb>
       <div class="gallery-title-row">
         <a-button type="link" class="back-link" @click="goBack">
           <ArrowLeft :size="16" />返回
         </a-button>
-        <h1>{{ currentUnit ? `${building.name} · ${currentUnit.title}` : building.name }}</h1>
+        <h1>{{ building.name }}</h1>
         <a-button type="primary" @click="openCreate">新建户型图库</a-button>
       </div>
     </div>
@@ -300,32 +343,47 @@ onMounted(loadBuilding)
         placeholder="输入搜索关键词"
         class="search"
       />
-      <div v-if="filteredFolders.length" class="folder-grid">
-        <div v-for="folder in filteredFolders" :key="folder.id" class="folder-card-wrap">
-          <button type="button" class="folder-card" @click="openFolder(folder)">
-            <span class="folder-icon" aria-hidden="true" />
-            <strong :title="folder.remark || folder.name">{{ folder.name }}</strong>
-          </button>
-          <div class="folder-actions">
-            <a-button type="link" size="small" class="folder-action" @click.stop="openEdit(folder)">
-              编辑
-            </a-button>
+      <a-table
+        :data-source="filteredFolders"
+        row-key="id"
+        :pagination="{ pageSize: 10, showTotal: (total) => `共 ${total} 条` }"
+        :locale="{ emptyText: keyword.trim() ? '没有匹配的户型图库' : '还没有户型图库' }"
+      >
+        <a-table-column title="序号" key="idx" :width="72">
+          <template #default="{ index }">{{ index + 1 }}</template>
+        </a-table-column>
+        <a-table-column title="图库名称" key="name" :width="200">
+          <template #default="{ record }">
             <a-button
               type="link"
-              size="small"
-              danger
-              class="folder-action"
-              @click.stop="removeFolder(folder)"
+              class="gallery-name-link"
+              :title="record.remark || galleryLinkLabel(record)"
+              @click="openFolder(record)"
             >
-              删除
+              {{ galleryLinkLabel(record) }}
             </a-button>
-          </div>
-        </div>
-      </div>
-      <a-empty
-        v-else
-        :description="keyword.trim() ? '没有匹配的户型图库' : '还没有户型图库'"
-      />
+          </template>
+        </a-table-column>
+        <a-table-column title="楼栋" key="buildingNo" :width="96">
+          <template #default="{ record }">{{ galleryBuildingLabel(record) }}</template>
+        </a-table-column>
+        <a-table-column title="门牌号" key="roomNo" :width="96">
+          <template #default="{ record }">{{ galleryRoomLabel(record) }}</template>
+        </a-table-column>
+        <a-table-column title="面积(㎡)" data-index="area" key="area" :width="96" />
+        <a-table-column title="创建人" key="createdBy" :width="100">
+          <template #default="{ record }">{{ record.createdBy || '—' }}</template>
+        </a-table-column>
+        <a-table-column title="创建时间" key="createdAt" :width="180">
+          <template #default="{ record }">{{ formatGalleryCreatedAt(record.createdAt) }}</template>
+        </a-table-column>
+        <a-table-column title="操作" key="action" fixed="right" :width="120">
+          <template #default="{ record }">
+            <a-button type="link" size="small" @click="openEdit(record)">编辑</a-button>
+            <a-button type="link" size="small" danger @click="removeFolder(record)">删除</a-button>
+          </template>
+        </a-table-column>
+      </a-table>
     </div>
 
     <a-modal
@@ -419,73 +477,16 @@ onMounted(loadBuilding)
 
 .search {
   width: min(320px, 100%);
-  margin-bottom: 36px;
+  margin-bottom: 16px;
 }
 
-.folder-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 28px 24px;
-}
-
-.folder-card-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-.folder-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
+.gallery-name-link {
+  max-width: 100%;
   padding: 0;
-  border: none;
-  background: none;
-  cursor: pointer;
-
-  strong {
-    max-width: 100%;
-    color: var(--gray-800);
-    font-size: 14px;
-    font-weight: 400;
-    text-align: center;
-    word-break: break-all;
-  }
-}
-
-.folder-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-
-.folder-action {
   height: auto;
-  padding: 0 4px;
-  font-size: 13px;
-}
-
-.folder-icon {
-  position: relative;
-  width: 96px;
-  height: 68px;
-  border-radius: 0 10px 10px 10px;
-  background: var(--color-warning-500);
-
-  &::before {
-    content: '';
-    position: absolute;
-    top: -12px;
-    left: 0;
-    width: 40px;
-    height: 14px;
-    border-radius: 6px 6px 0 0;
-    background: var(--color-warning-500);
-  }
+  white-space: normal;
+  text-align: left;
+  word-break: break-all;
 }
 
 .gallery-form {

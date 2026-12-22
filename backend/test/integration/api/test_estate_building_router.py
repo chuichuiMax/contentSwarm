@@ -51,6 +51,22 @@ async def test_create_list_and_delete_estate_building(test_client, admin_headers
         assert detail.status_code == 200, detail.text
         assert detail.json()["building"]["id"] == item_id
 
+        patched = await test_client.patch(
+            f"/api/estate-buildings/{item_id}",
+            headers=admin_headers,
+            json={"attr": "普通楼盘"},
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["building"]["attr"] == "普通楼盘"
+
+        key_again = await test_client.patch(
+            f"/api/estate-buildings/{item_id}",
+            headers=admin_headers,
+            json={"attr": "重点楼盘"},
+        )
+        assert key_again.status_code == 200, key_again.text
+        assert key_again.json()["building"]["attr"] == "重点楼盘"
+
         duplicate = await test_client.post(
             "/api/estate-buildings",
             headers=admin_headers,

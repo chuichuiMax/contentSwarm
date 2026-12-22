@@ -11,8 +11,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yuxi.repositories.estate_building_repository import EstateBuildingRepository
-from yuxi.services.estate_building_link_tab import linkage_label, normalize_link_tab
+from yuxi.services.estate_manager_business_plan_import import PROFILE_KEY as MANAGER_PLAN_PROFILE_KEY
+from yuxi.services.estate_building_link_tab import (
+    linkage_label,
+    load_erp_codes_claimed_by_fang_links,
+    normalize_link_tab,
+)
+from yuxi.services.estate_building_manager_contact import apply_estate_manager_contacts_to_api_buildings
 from yuxi.services.estate_erp_units import apply_erp_unit_counts_to_api_buildings
+from yuxi.services.estate_building_linked_erp import apply_linked_erp_fields_to_api_buildings
+from yuxi.services.estate_households_display import apply_estate_households_display_to_api_buildings
 from yuxi.storage.postgres.models_business import User
 
 DEFAULT_ESTATE_LIST_PAGE_SIZE = 20
@@ -20,6 +28,8 @@ MAX_ESTATE_LIST_PAGE_SIZE = 100
 
 _CN_ROOM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6}
 _ROOM_LABEL = {1: "一居", 2: "二居", 3: "三居", 4: "四居", 5: "五居", 6: "六居"}
+_LABEL_TO_ROOMS = {label: rooms for rooms, label in _ROOM_LABEL.items()}
+FLOOR_PLAN_ROOM_LABELS = frozenset(_LABEL_TO_ROOMS)
 
 
 def floor_plan_rooms(title: str) -> tuple[int, str]:
@@ -111,6 +121,31 @@ class EstateBuildingCreate(BaseModel):
     buildingUnits: int | None = Field(default=None, ge=0)
     completedUnits: int | None = Field(default=None, ge=0)
     enabled: bool = True
+
+
+ATTR_KEY_BUILDING = "重点楼盘"
+ATTR_NORMAL_BUILDING = "普通楼盘"
+_PATCHABLE_ATTRS = frozenset({ATTR_KEY_BUILDING, ATTR_NORMAL_BUILDING, "现盘", "期盘"})
+
+
+class EstateBuildingPatch(BaseModel):
+    attr: str | None = Field(default=None, max_length=32)
+    enabled: bool | None = None
+
+
+class EstateBuildingManagerPatch(BaseModel):
+    estate_manager: str = Field(min_length=1, max_length=80, alias="estateManager")
+
+    model_config = {"populate_by_name": True}
+
+
+def apply_estate_manager_to_profile(profile: dict[str, Any] | None, estate_manager: str) -> dict[str, Any]:
+    name = _text(estate_manager, field="楼盘经理", required=True, max_length=80)
+    next_profile = dict(profile or {})
+    plan = dict(next_profile.get(MANAGER_PLAN_PROFILE_KEY) or {})
+    plan["estateManager"] = name
+    next_profile[MANAGER_PLAN_PROFILE_KEY] = plan
+    return next_profile
 
 
 def _error(status_code: int, code: str, message: str) -> HTTPException:
@@ -215,6 +250,7 @@ async def list_estate_buildings(
     attr: str | None = None,
     building_type: str | None = None,
     link_tab: str | None = None,
+    branch_region: str | None = None,
     page: int | None = None,
     page_size: int | None = None,
 ) -> dict[str, Any]:
@@ -226,6 +262,7 @@ async def list_estate_buildings(
     attr_val = attr.strip() if attr else None
     type_val = building_type.strip() if building_type else None
     tab = normalize_link_tab(link_tab)
+    hidden_erp_codes = await load_erp_codes_claimed_by_fang_links(db)
     count_kw = dict(
         keyword=kw,
         district=dist,
@@ -233,14 +270,21 @@ async def list_estate_buildings(
         attr=attr_val,
         building_type=type_val,
         link_tab=tab,
+        hidden_erp_codes=hidden_erp_codes,
     )
 
     current_page = max(1, int(page or 1))
     size = min(MAX_ESTATE_LIST_PAGE_SIZE, max(1, int(page_size or DEFAULT_ESTATE_LIST_PAGE_SIZE)))
     total = await repo.count_items(**count_kw)
-    items = await repo.list_items(**count_kw, offset=(current_page - 1) * size, limit=size)
+    region = (branch_region or "").strip() or None
+    items = await repo.list_items(
+        **count_kw, branch_region=region, offset=(current_page - 1) * size, limit=size
+    )
     buildings = [_estate_building_api_dict(item) for item in items]
+    await apply_linked_erp_fields_to_api_buildings(db, buildings)
     await apply_erp_unit_counts_to_api_buildings(db, buildings)
+    await apply_estate_manager_contacts_to_api_buildings(db, buildings)
+    apply_estate_households_display_to_api_buildings(buildings)
     return {
         "buildings": buildings,
         "total": total,
@@ -256,7 +300,10 @@ async def get_estate_building(db: AsyncSession, item_id: str) -> dict[str, Any]:
     if item is None:
         raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
     building = _estate_building_api_dict(item)
+    await apply_linked_erp_fields_to_api_buildings(db, [building])
     await apply_erp_unit_counts_to_api_buildings(db, [building])
+    await apply_estate_manager_contacts_to_api_buildings(db, [building])
+    apply_estate_households_display_to_api_buildings([building])
     return {"building": building}
 
 
@@ -273,7 +320,10 @@ async def create_estate_building(db: AsyncSession, user: User, payload: EstateBu
     except IntegrityError as exc:
         raise _error(409, "ESTATE_BUILDING_EXISTS", "楼盘已存在") from exc
     building = _estate_building_api_dict(item)
+    await apply_linked_erp_fields_to_api_buildings(db, [building])
     await apply_erp_unit_counts_to_api_buildings(db, [building])
+    await apply_estate_manager_contacts_to_api_buildings(db, [building])
+    apply_estate_households_display_to_api_buildings([building])
     return {"building": building}
 
 
@@ -285,16 +335,153 @@ _PLAN_FILE_TYPES = {
     ".pdf": "application/pdf",
     ".dwg": "application/acad",
     ".dxf": "application/dxf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
 }
 
 
 def plan_upload_target(filename: str) -> tuple[str, str, str]:
-    """整体产品方案收 Word、Excel、PDF、CAD（dwg/dxf），对象名不带原始路径。"""
+    """前期产品：Word、Excel、PDF、CAD、常见图片，对象名不带原始路径。"""
     name = Path(str(filename or "")).name.strip()
     suffix = Path(name).suffix.lower()
     if not name or suffix not in _PLAN_FILE_TYPES:
-        raise ValueError("仅支持 Word、Excel、PDF、CAD（dwg/dxf）")
+        raise ValueError("仅支持 Word、Excel、PDF、CAD（dwg/dxf）及 JPG/PNG/WebP/GIF 图片")
     return name, f"estate-plans/{uuid.uuid4().hex}{suffix}", _PLAN_FILE_TYPES[suffix]
+
+
+async def patch_estate_building(
+    db: AsyncSession, item_id: str, payload: EstateBuildingPatch
+) -> dict[str, Any]:
+    repo = EstateBuildingRepository(db)
+    item = await repo.get(item_id)
+    if item is None:
+        raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
+    data: dict[str, Any] = {}
+    if payload.attr is not None:
+        attr = _text(payload.attr, field="楼盘属性", max_length=32)
+        if attr not in _PATCHABLE_ATTRS:
+            raise _error(422, "ESTATE_BUILDING_INVALID_ATTR", "楼盘属性无效")
+        data["attr"] = attr
+    if payload.enabled is not None:
+        data["enabled"] = bool(payload.enabled)
+    if not data:
+        raise _error(422, "ESTATE_BUILDING_PATCH_EMPTY", "没有可更新的字段")
+    await repo.update(item, data)
+    await db.commit()
+    building = _estate_building_api_dict(item)
+    await apply_linked_erp_fields_to_api_buildings(db, [building])
+    await apply_erp_unit_counts_to_api_buildings(db, [building])
+    await apply_estate_manager_contacts_to_api_buildings(db, [building])
+    apply_estate_households_display_to_api_buildings([building])
+    return {"building": building}
+
+
+_FLOOR_PLAN_IMAGE_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+
+
+def floor_plan_image_upload_target(building_id: str, filename: str) -> tuple[str, str, str]:
+    bid = str(building_id or "").strip()
+    if not bid:
+        raise ValueError("楼盘不存在")
+    name = Path(str(filename or "")).name.strip()
+    suffix = Path(name).suffix.lower()
+    if not name or suffix not in _FLOOR_PLAN_IMAGE_TYPES:
+        raise ValueError("仅支持 JPG/PNG/WebP/GIF 户型图")
+    object_name = f"estate-huxing/{bid}/{uuid.uuid4().hex}{suffix if suffix != '.jpeg' else '.jpg'}"
+    return name, object_name, _FLOOR_PLAN_IMAGE_TYPES[suffix]
+
+
+def _floor_plan_area_number(area_text: str) -> str:
+    raw = str(area_text or "").strip().replace("（建面）", "").replace("(建面)", "").replace("㎡", "")
+    match = re.search(r"[\d.]+", raw)
+    if not match:
+        raise ValueError("请填写有效面积")
+    return match.group(0)
+
+
+def coerce_floor_plan_item(raw: dict[str, Any]) -> dict[str, Any]:
+    plan_id = str(raw.get("id") or "").strip() or f"fp-{uuid.uuid4().hex[:10]}"
+    label = str(raw.get("label") or "").strip()
+    if label not in FLOOR_PLAN_ROOM_LABELS:
+        raise ValueError("请选择几居")
+    area_num = _floor_plan_area_number(str(raw.get("area") or ""))
+    image = str(raw.get("image") or raw.get("imageUrl") or "").strip()
+    if not image:
+        raise ValueError("请上传户型图")
+    title = f"{area_num}平户型"
+    rooms = _LABEL_TO_ROOMS[label]
+    shaped = floor_plan_unit(
+        index=1,
+        title=title,
+        image=image,
+        layout=title,
+        area=area_num,
+    )
+    shaped["id"] = plan_id
+    shaped["rooms"] = rooms
+    shaped["label"] = label
+    return shaped
+
+
+class EstateFloorPlanInput(BaseModel):
+    id: str = Field(default="", max_length=64)
+    label: str = Field(min_length=1, max_length=8)
+    area: str = Field(min_length=1, max_length=40)
+    image: str = Field(min_length=1, max_length=500)
+
+
+class EstateFloorPlansPut(BaseModel):
+    floor_plans: list[EstateFloorPlanInput] = Field(default_factory=list, alias="floorPlans")
+
+    model_config = {"populate_by_name": True}
+
+
+async def patch_estate_building_manager(
+    db: AsyncSession, item_id: str, payload: EstateBuildingManagerPatch
+) -> dict[str, Any]:
+    repo = EstateBuildingRepository(db)
+    item = await repo.get(item_id)
+    if item is None:
+        raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
+    profile = apply_estate_manager_to_profile(item.detail_profile, payload.estate_manager)
+    await repo.update(item, {"detail_profile": profile})
+    await db.commit()
+    building = _estate_building_api_dict(item)
+    await apply_linked_erp_fields_to_api_buildings(db, [building])
+    await apply_erp_unit_counts_to_api_buildings(db, [building])
+    await apply_estate_manager_contacts_to_api_buildings(db, [building])
+    apply_estate_households_display_to_api_buildings([building])
+    return {"building": building}
+
+
+async def replace_estate_building_floor_plans(
+    db: AsyncSession, item_id: str, payload: EstateFloorPlansPut
+) -> dict[str, Any]:
+    repo = EstateBuildingRepository(db)
+    item = await repo.get(item_id)
+    if item is None:
+        raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
+    try:
+        plans = [coerce_floor_plan_item(row.model_dump()) for row in payload.floor_plans]
+    except ValueError as exc:
+        raise _error(422, "ESTATE_FLOOR_PLAN_INVALID", str(exc)) from exc
+    await repo.update(item, {"floor_plans": plans})
+    await db.commit()
+    building = _estate_building_api_dict(item)
+    await apply_linked_erp_fields_to_api_buildings(db, [building])
+    await apply_erp_unit_counts_to_api_buildings(db, [building])
+    await apply_estate_manager_contacts_to_api_buildings(db, [building])
+    apply_estate_households_display_to_api_buildings([building])
+    return {"building": building}
 
 
 async def delete_estate_building(db: AsyncSession, item_id: str) -> dict[str, Any]:

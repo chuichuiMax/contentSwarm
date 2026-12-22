@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from sqlalchemy import text
+import json
 
+from sqlalchemy import func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from yuxi.services.estate_erp_units import erp_estate_codes
 from yuxi.storage.postgres.models_content import EstateBuilding
 
 LINK_TAB_LINKED = "linked"
@@ -34,7 +38,6 @@ _ERP_NOT_LINKED_SQL = text(
     """
 )
 
-
 def normalize_link_tab(value: str | None) -> str | None:
     tab = (value or "").strip()
     if not tab:
@@ -43,6 +46,40 @@ def normalize_link_tab(value: str | None) -> str | None:
         msg = f"link_tab must be one of {sorted(VALID_LINK_TABS)}"
         raise ValueError(msg)
     return tab
+
+
+async def load_erp_codes_claimed_by_fang_links(db: AsyncSession) -> frozenset[str]:
+    """房天下 F 行引用的 ERP 编码（一次扫 F 行，避免列表 COUNT  correlated 子查询卡死）。"""
+    result = await db.execute(
+        select(EstateBuilding.code, EstateBuilding.detail_profile).where(
+            EstateBuilding.code.ilike("F%")
+        )
+    )
+    claimed: set[str] = set()
+    for code, profile in result.all():
+        if isinstance(profile, str):
+            try:
+                profile = json.loads(profile or "{}")
+            except json.JSONDecodeError:
+                profile = {}
+        if not isinstance(profile, dict):
+            profile = {}
+        for erp_code in erp_estate_codes(code or "", profile):
+            claimed.add(erp_code)
+    return frozenset(claimed)
+
+
+def apply_hide_rows_claimed_by_fang_link(query, hidden_erp_codes: frozenset[str]):
+    """列表中隐藏已被房天下行引用的非 F 编码行（库内仍保留供叠加）。"""
+    if not hidden_erp_codes:
+        return query
+    code_upper = func.upper(func.trim(EstateBuilding.code))
+    return query.where(
+        or_(
+            EstateBuilding.code.ilike("F%"),
+            ~code_upper.in_(hidden_erp_codes),
+        )
+    )
 
 
 def apply_link_tab_filter(query, link_tab: str | None):

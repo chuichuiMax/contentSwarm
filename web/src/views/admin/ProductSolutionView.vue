@@ -7,15 +7,28 @@ import PlanFileUploadPicker from '@/components/admin/PlanFileUploadPicker.vue'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
-import { openPlanFiles, planRecordsFromUploads } from '@/utils/planFiles'
+import {
+  EARLY_STAGE_PRODUCT_TAB,
+  EARLY_STAGE_PRODUCT_TYPE_OPTIONS,
+  earlyProductTypeLabel
+} from '@/constants/earlyStageProduct'
+import {
+  openPlanFiles,
+  planRecordIsImage,
+  planRecordPreviewUrl,
+  planRecordsFromUploads
+} from '@/utils/planFiles'
 import { useUserStore } from '@/stores/user'
 
 const userStore = useUserStore()
 const keyword = ref('')
 const estate = ref()
+const productType = ref()
 const rows = ref([])
 const uploadOpen = ref(false)
 const uploadEstate = ref(undefined)
+const uploadProductType = ref(undefined)
+const uploadRemark = ref('')
 const uploadFiles = ref([])
 const buildings = ref([])
 const uploading = ref(false)
@@ -38,10 +51,16 @@ const buildingMeta = computed(() => {
 const filtered = computed(() => {
   let list = [...rows.value]
   if (estate.value) list = list.filter((row) => row.estate === estate.value)
+  if (productType.value) {
+    list = list.filter((row) => earlyProductTypeLabel(row) === productType.value)
+  }
   const q = keyword.value.trim().toLowerCase()
   if (q) {
     list = list.filter((row) =>
-      [row.estate, row.fileName, row.layout, row.uploader].join(' ').toLowerCase().includes(q)
+      [row.estate, row.fileName, row.layout, row.remark, earlyProductTypeLabel(row), row.uploader]
+        .join(' ')
+        .toLowerCase()
+        .includes(q)
     )
   }
   return list
@@ -68,6 +87,8 @@ function persist() {
 function openUpload() {
   const selected = buildings.value.some((building) => building.name === estate.value) ? estate.value : undefined
   uploadEstate.value = selected
+  uploadProductType.value = undefined
+  uploadRemark.value = ''
   uploadFiles.value = []
   uploadOpen.value = true
   loadBuildings()
@@ -84,9 +105,13 @@ async function submitUpload() {
     message.warning('请选择楼盘名称')
     return
   }
+  if (!uploadProductType.value) {
+    message.warning('请选择产品类型')
+    return
+  }
   const pickedFiles = uploadFiles.value
   if (!pickedFiles.length) {
-    message.warning('请上传 Word、Excel、PDF 或 CAD（dwg/dxf）')
+    message.warning('请上传文档、CAD 或图片')
     return
   }
   uploading.value = true
@@ -107,6 +132,8 @@ async function submitUpload() {
       province: meta?.province || '湖南省',
       city: meta?.city || '长沙市',
       district: meta?.district || '—',
+      productType: uploadProductType.value,
+      remark: uploadRemark.value,
       uploader,
       uploadedAt
     })
@@ -151,11 +178,11 @@ onMounted(async () => {
 
 <template>
   <div class="admin-platform-page">
-    <PageHeader title="整体产品方案" show-border>
+    <PageHeader :title="EARLY_STAGE_PRODUCT_TAB" show-border>
       <template #actions>
         <a-button type="primary" @click="openUpload">
           <template #icon><Upload :size="16" /></template>
-          上传方案
+          上传
         </a-button>
       </template>
     </PageHeader>
@@ -166,6 +193,13 @@ onMounted(async () => {
           <template #prefix><Search :size="16" /></template>
         </a-input>
         <a-select
+          v-model:value="productType"
+          allow-clear
+          placeholder="请选择产品类型"
+          :options="EARLY_STAGE_PRODUCT_TYPE_OPTIONS"
+          class="estate"
+        />
+        <a-select
           v-model:value="estate"
           allow-clear
           show-search
@@ -173,24 +207,37 @@ onMounted(async () => {
           :options="estateOptions"
           class="estate"
         />
-        <span class="hint">原型字段：关联楼盘、户型、PPT 文件、上传状态</span>
       </div>
 
       <a-table
         :data-source="filtered"
         row-key="id"
         :pagination="{ pageSize: 10, showTotal: (t) => `共 ${t} 条` }"
-        :scroll="{ x: 1100 }"
+        :scroll="{ x: 960 }"
       >
         <a-table-column title="序号" key="id" :width="64">
           <template #default="{ index }">{{ index + 1 }}</template>
         </a-table-column>
         <a-table-column title="关联楼盘" data-index="estate" key="estate" :width="140" />
-        <a-table-column title="省" data-index="province" key="province" :width="88" />
-        <a-table-column title="市" data-index="city" key="city" :width="88" />
-        <a-table-column title="区/县" data-index="district" key="district" :width="100" />
-        <a-table-column title="户型" data-index="layout" key="layout" :width="80" />
-        <a-table-column title="文件名称" data-index="fileName" key="fileName" />
+        <a-table-column title="产品类型" key="productType" :width="128">
+          <template #default="{ record }">{{ earlyProductTypeLabel(record) }}</template>
+        </a-table-column>
+        <a-table-column title="备注" data-index="remark" key="remark" :width="160" ellipsis />
+        <a-table-column title="文件名称" key="fileName" :width="220">
+          <template #default="{ record }">
+            <span class="plan-file-cell">
+              <img
+                v-if="planRecordIsImage(record)"
+                :src="planRecordPreviewUrl(record)"
+                class="plan-file-cell-thumb"
+                alt=""
+              >
+              <a-button type="link" size="small" class="plan-file-link" @click="viewPlan(record)">
+                {{ record.fileName }}
+              </a-button>
+            </span>
+          </template>
+        </a-table-column>
         <a-table-column title="状态" key="state" :width="100">
           <template #default="{ record }">
             <a-tag :color="stateColor(record.state)">{{ record.state }}</a-tag>
@@ -209,7 +256,7 @@ onMounted(async () => {
 
     <a-modal
       v-model:open="uploadOpen"
-      title="上传整体产品方案"
+      :title="`上传${EARLY_STAGE_PRODUCT_TAB}`"
       :footer="null"
       width="560px"
       destroy-on-close
@@ -222,15 +269,35 @@ onMounted(async () => {
             v-model:value="uploadEstate"
             show-search
             allow-clear
-            placeholder="请输入楼盘推广名"
+            placeholder="默认显示当前楼盘名称"
             :options="buildingOptions"
             class="estate-select"
           />
         </label>
+        <label class="upload-field">
+          <span class="upload-label required">产品类型</span>
+          <a-select
+            v-model:value="uploadProductType"
+            allow-clear
+            placeholder="请选择产品类型"
+            :options="EARLY_STAGE_PRODUCT_TYPE_OPTIONS"
+            class="estate-select"
+          />
+        </label>
         <div class="upload-field">
-          <span class="upload-label required">上传 (Word / Excel / PDF)</span>
+          <span class="upload-label required">上传 (文件/图片)</span>
           <PlanFileUploadPicker v-model="uploadFiles" />
         </div>
+        <label class="upload-field">
+          <span class="upload-label">备注</span>
+          <a-textarea
+            v-model:value="uploadRemark"
+            :rows="3"
+            :maxlength="500"
+            show-count
+            placeholder="请输入备注，非必填"
+          />
+        </label>
       </div>
       <div class="upload-modal-footer">
         <button type="button" class="footer-btn footer-btn--cancel" @click="closeUpload">取消</button>
@@ -243,6 +310,31 @@ onMounted(async () => {
 </template>
 
 <style scoped lang="less">
+.plan-file-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.plan-file-cell-thumb {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--gray-200);
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--gray-50);
+}
+
+.plan-file-link {
+  max-width: 160px;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .admin-platform-page {
   display: flex;
   flex-direction: column;

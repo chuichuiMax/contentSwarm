@@ -15,7 +15,14 @@ from yuxi.storage.postgres.models_content import AdminPlatformBundle
 from yuxi.utils.datetime_utils import utc_now_naive
 
 BUNDLE_ROW_ID = "global"
-LIST_DATASETS = ("buildingNews", "buildingSweeps", "unitGalleries", "unitGalleryImages", "unitGalleryLinks")
+LIST_DATASETS = (
+    "buildingNews",
+    "buildingSweeps",
+    "buildingSweepBlocks",
+    "unitGalleries",
+    "unitGalleryImages",
+    "unitGalleryLinks",
+)
 TOMBSTONE_KEY = "deletedRowIds"
 
 
