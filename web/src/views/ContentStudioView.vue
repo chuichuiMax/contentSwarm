@@ -49,6 +49,7 @@ import { CONTENT_TEST_CASES } from '@/data/contentTestCases'
 import { creativeStyleApi } from '@/apis/creative_style_api'
 import { useContentStudioStore } from '@/stores/contentStudio'
 import { formatContentRequestJson } from '@/utils/contentRequestPayload'
+import { missingCoverRequiredFieldLabels } from '@/utils/coverRequiredFields'
 import { CONTENT_TYPE_NAME_TO_CODE } from '@/utils/content_creation_types'
 import { useUserStore } from '@/stores/user'
 import {
@@ -2760,6 +2761,13 @@ const submitContentOnlyCreation = async () => {
   if (coverTemplateTab.value === 'builtin' && !selectedHyCanvasTemplateId.value) {
     message.warning('请选择一个内置封面模板')
     return
+  }
+  if (coverTemplateTab.value === 'builtin' && !selectedHandwrittenQuoteTemplate.value) {
+    const missingCoverFields = missingCoverRequiredFieldLabels(selectedHyCanvasTemplate.value, formValues)
+    if (missingCoverFields.length) {
+      message.warning(`请填写封面必填信息：${missingCoverFields.join('、')}`)
+      return
+    }
   }
   if (coverTemplateTab.value === 'ai' && !selectedAiCoverPromptVariant.value) {
     message.warning('请选择一个 AI 封面提示词')

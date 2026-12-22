@@ -107,6 +107,39 @@ def _content_error(status_code: int, code: str, message: str, **extra: Any) -> H
     )
 
 
+async def require_builtin_cover_fact_fields(
+    *,
+    template_id: str | None,
+    brief: dict[str, Any],
+    cover_mode: str | None = None,
+    is_handwritten_quote_template: bool = False,
+) -> None:
+    """内置封面生成前要求用户补齐模板必填业务字段。"""
+
+    selected_id = str(template_id or "").strip()
+    if cover_mode not in (None, "", "builtin") or not selected_id or is_handwritten_quote_template:
+        return
+    from yuxi.content.control.visual_template_fields import missing_required_cover_fact_fields
+    from yuxi.services.hycanvas_service import HyCanvasClient
+
+    template = await HyCanvasClient.from_env().get_xiaohongshu_template(selected_id)
+    if template is None or template.get("zone") != "builtin":
+        raise _content_error(422, "CONTENT_HYCANVAS_TEMPLATE_INVALID", "所选内置封面模板不存在或不可用")
+    if template.get("is_handwritten_quote_template"):
+        return
+    missing = missing_required_cover_fact_fields(list(template.get("fillable_fields") or []), brief)
+    if not missing:
+        return
+    labels = "、".join(item["label"] for item in missing)
+    raise _content_error(
+        422,
+        "CONTENT_COVER_REQUIRED_FIELD_MISSING",
+        f"请填写封面必填信息：{labels}",
+        fields=missing,
+        suggested_action="补充封面模板需要的业务信息后再生成",
+    )
+
+
 def _require_v3_task(task: ContentTask | None) -> None:
     if task is None:
         raise _content_error(404, "CONTENT_TASK_NOT_FOUND", "内容任务不存在")
@@ -2138,6 +2171,13 @@ async def create_direct_content_run(
             exclude_task_id=task.id,
         ):
             raise _content_error(409, "CONTENT_COVER_IN_USE", "该图库图片已被其他内容任务使用")
+        if visual_material.get("cover_mode") == "builtin":
+            await require_builtin_cover_fact_fields(
+                template_id=visual_material.get("hycanvas_template_id"),
+                brief=brief,
+                cover_mode="builtin",
+                is_handwritten_quote_template=bool(visual_material.get("is_handwritten_quote_template")),
+            )
 
     model_spec = _validate_model_spec(payload.model_spec)
     viral_asset_id = str(payload.viral_asset_id or "").strip()

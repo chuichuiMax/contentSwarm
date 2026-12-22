@@ -1,4 +1,5 @@
 from yuxi.content.control.visual_template_fields import (
+    missing_required_cover_fact_fields,
     resolve_hycanvas_template_fields,
     template_fact_sources,
 )
@@ -254,3 +255,51 @@ def test_resolve_hycanvas_template_fields_infers_role_from_chinese_label():
     )
 
     assert fields == {"field_style": "法式奶油风", "field_community": "新芙蓉之都"}
+
+
+def test_missing_required_cover_fact_fields_reports_empty_project_name():
+    missing = missing_required_cover_fact_fields(
+        [
+            {
+                "kind": "text",
+                "key": "field_1",
+                "label": "——法式复古",
+                "semanticRole": "design_style",
+                "constraints": {"required": True, "maxChars": 6},
+            },
+            {
+                "kind": "text",
+                "key": "field_2",
+                "label": "236㎡",
+                "semanticRole": "project_area",
+                "constraints": {"required": True, "maxChars": 4},
+            },
+            {
+                "kind": "text",
+                "key": "field_3",
+                "label": "长沙润府",
+                "semanticRole": "project_name",
+                "constraints": {"required": True, "maxChars": 4},
+            },
+        ],
+        {"form_values": {"设计风格": "复合写意", "外框面积": "190", "楼盘信息": ""}},
+    )
+
+    assert missing == [{"field": "楼盘信息", "label": "楼盘信息"}]
+
+
+def test_missing_required_cover_fact_fields_accepts_filled_cover_facts():
+    missing = missing_required_cover_fact_fields(
+        [
+            {
+                "kind": "text",
+                "key": "field_3",
+                "label": "长沙润府",
+                "semanticRole": "project_name",
+                "constraints": {"required": True, "maxChars": 4},
+            }
+        ],
+        {"form_values": {"楼盘信息": "洋湖天序"}},
+    )
+
+    assert missing == []

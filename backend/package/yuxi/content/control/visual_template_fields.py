@@ -273,6 +273,61 @@ def _value_from_field_label(label: str, *, brief: dict[str, Any], sources: dict[
     return ""
 
 
+def missing_required_cover_fact_fields(
+    declarations: list[dict[str, Any]], brief: dict[str, Any]
+) -> list[dict[str, str]]:
+    """提交生成前检查封面模板必填事实字段，缺项时返回需用户补填的业务变量。"""
+
+    sources = template_fact_sources(brief)
+    missing: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for field in declarations:
+        if field.get("kind") != "text":
+            continue
+        constraints = field.get("constraints") or {}
+        if not constraints.get("required"):
+            continue
+        label = str(field.get("label") or "").strip()
+        if not label:
+            continue
+        field_key = str(field.get("key") or label).strip()
+        role = _infer_template_field_role(str(field.get("semanticRole") or "").strip(), label)
+        if role not in _FACT_ROLES:
+            continue
+        value = str(
+            _value_from_semantic_role(
+                role,
+                sources=sources,
+                brief=brief,
+                template_fields={},
+                field_key=field_key,
+                label=label,
+            )
+            or ""
+        ).strip()
+        if not value:
+            value = str(_value_from_field_label(label, brief=brief, sources=sources) or "").strip()
+        if role == "project_area" and not re.search(r"\d+(?:\.\d+)?", value):
+            value = ""
+        elif role == "completion_year" and not re.search(r"(?:19|20)\d{2}", value):
+            value = ""
+        if value:
+            continue
+        biz = next(
+            (
+                key
+                for key in SEMANTIC_ROLE_VARIABLE_KEYS.get(role, ())
+                if any("\u4e00" <= char <= "\u9fff" for char in key)
+            ),
+            business_variable_label_for_role(role),
+        )
+        if biz in seen:
+            continue
+        seen.add(biz)
+        missing.append({"field": biz, "label": biz})
+    return missing
+
+
 def missing_required_template_fields(
     declarations: list[dict[str, Any]], brief: dict[str, Any]
 ) -> dict[str, dict[str, int]]:
@@ -542,6 +597,7 @@ __all__ = [
     "compile_cover_narrative_fields",
     "is_decorative_cover_label",
     "is_ordinal_badge_template_field",
+    "missing_required_cover_fact_fields",
     "missing_required_template_fields",
     "normalize_semantic_role",
     "ordinal_badge_fill_value",
