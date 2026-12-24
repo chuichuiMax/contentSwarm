@@ -4,15 +4,23 @@ import pytest
 from fastapi import HTTPException
 
 from yuxi.video.own_voice import (
+    MAX_VOICE_SECONDS,
+    MIN_VOICE_SECONDS,
     MODE_CLONE_DRIVE,
     MODE_CLONE_MUX,
     MODE_REFERENCE_TIMBRE,
     delete_user_voice,
     own_voice_mode,
     resolve_own_voice,
+    save_user_voice,
     spoken_text,
     with_own_voice_prompt,
 )
+
+
+def test_own_voice_upload_limit_is_8_to_30_seconds():
+    assert MIN_VOICE_SECONDS == 8
+    assert MAX_VOICE_SECONDS == 30
 
 
 def test_spoken_text_reads_storyboard_lines():
@@ -181,3 +189,94 @@ async def test_delete_user_voice_blocks_when_job_is_running():
         await delete_user_voice(db, owner_uid="u1", voice_pk="vvoice_1")
     assert "正在用于生成中的视频" in str(exc.value.detail)
     assert db.deleted == []
+
+
+class _SaveDB:
+    def __init__(self):
+        self.added = []
+
+    def add(self, row):
+        self.added.append(row)
+
+    async def flush(self):
+        return None
+
+
+class _UploadStorage:
+    def __init__(self):
+        self.uploads = []
+
+    async def aupload_file(self, bucket_name, object_name, data, mime):
+        self.uploads.append((bucket_name, object_name, data, mime))
+        return True
+
+
+async def _stub_voice_save(monkeypatch, *, seconds, clipped=None):
+    storage = _UploadStorage()
+    calls = {"clip": 0, "clone_filename": None, "clone_audio": None}
+
+    async def _seconds(_data, _suffix):
+        if clipped is not None and calls["clip"]:
+            return clipped
+        return seconds
+
+    async def _clip(_data, _suffix, max_seconds):
+        calls["clip"] += 1
+        assert max_seconds == 30
+        return b"clipped-wav"
+
+    async def _creds(_db):
+        return ("key", "workspace", "cn-beijing")
+
+    async def _clone(**kwargs):
+        calls["clone_filename"] = kwargs["filename"]
+        calls["clone_audio"] = kwargs["audio"]
+        return "voice_cloned"
+
+    async def _ready(**_kwargs):
+        return None
+
+    monkeypatch.setattr("yuxi.video.own_voice._audio_seconds", _seconds)
+    monkeypatch.setattr("yuxi.video.own_voice._reference_wav", _clip)
+    monkeypatch.setattr("yuxi.video.own_voice._wan_credentials", _creds)
+    monkeypatch.setattr("yuxi.video.own_voice.create_cloned_voice", _clone)
+    monkeypatch.setattr("yuxi.video.own_voice.wait_cloned_voice_ready", _ready)
+    monkeypatch.setattr("yuxi.video.own_voice.get_minio_client", lambda: storage)
+    monkeypatch.setattr("yuxi.video.own_voice.browser_playback_url", lambda *_args: "/preview")
+    return storage, calls
+
+
+@pytest.mark.asyncio
+async def test_save_user_voice_rejects_recording_shorter_than_8_seconds(monkeypatch):
+    await _stub_voice_save(monkeypatch, seconds=7.9)
+    db = _SaveDB()
+    with pytest.raises(HTTPException) as exc:
+        await save_user_voice(db, owner_uid="u1", data=b"short", filename="talk.mp3")
+    assert exc.value.detail == "请上传 8 到 30 秒的本人说话录音"
+    assert db.added == []
+
+
+@pytest.mark.asyncio
+async def test_save_user_voice_keeps_recording_within_30_seconds(monkeypatch):
+    storage, calls = await _stub_voice_save(monkeypatch, seconds=20)
+    db = _SaveDB()
+    item = await save_user_voice(db, owner_uid="u1", data=b"ok-mp3", filename="talk.mp3")
+    assert calls["clip"] == 0
+    assert calls["clone_filename"] == "talk.mp3"
+    assert calls["clone_audio"] == b"ok-mp3"
+    assert item["duration_seconds"] == 20
+    assert storage.uploads[0][3] == "audio/mpeg"
+
+
+@pytest.mark.asyncio
+async def test_save_user_voice_clips_recording_longer_than_30_seconds(monkeypatch):
+    storage, calls = await _stub_voice_save(monkeypatch, seconds=45, clipped=30)
+    db = _SaveDB()
+    item = await save_user_voice(db, owner_uid="u1", data=b"long-m4a", filename="talk.m4a")
+    assert calls["clip"] == 1
+    assert calls["clone_filename"] == "talk.wav"
+    assert calls["clone_audio"] == b"clipped-wav"
+    assert item["duration_seconds"] == 30
+    assert item["name"] == "talk"
+    assert storage.uploads[0][2] == b"clipped-wav"
+    assert storage.uploads[0][3] == "audio/wav"

@@ -26,7 +26,7 @@ from yuxi.video.voice_clone import (
 
 MAX_VOICE_BYTES = 10 * 1024 * 1024
 MIN_VOICE_SECONDS = 8
-MAX_VOICE_SECONDS = 60
+MAX_VOICE_SECONDS = 30
 ALLOWED_SUFFIXES = {".wav", ".mp3", ".m4a"}
 WAN_CLONE_MAX_SECONDS = 15
 WAN_REFERENCE_MAX_SECONDS = 15
@@ -224,8 +224,15 @@ async def save_user_voice(
         raise HTTPException(status_code=400, detail="录音不能超过 10MB")
     suffix = _suffix(filename)
     seconds = await _audio_seconds(data, suffix)
-    if seconds < MIN_VOICE_SECONDS or seconds > MAX_VOICE_SECONDS:
-        raise HTTPException(status_code=400, detail="请上传 8 到 60 秒的本人说话录音")
+    if seconds < MIN_VOICE_SECONDS:
+        raise HTTPException(status_code=400, detail="请上传 8 到 30 秒的本人说话录音")
+    if seconds > MAX_VOICE_SECONDS:
+        data = await _reference_wav(data, suffix, MAX_VOICE_SECONDS)
+        suffix = ".wav"
+        filename = f"{Path(filename).stem or 'voice'}.wav"
+        seconds = await _audio_seconds(data, suffix)
+        if seconds < MIN_VOICE_SECONDS:
+            raise HTTPException(status_code=400, detail="请上传 8 到 30 秒的本人说话录音")
     api_key, workspace_id, region = await _wan_credentials(db)
     prefix = uuid.uuid4().hex[:8]
     try:
