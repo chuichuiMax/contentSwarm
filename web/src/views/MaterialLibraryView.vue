@@ -122,6 +122,13 @@ const categoryForm = reactive({
   design_style: '',
   building_name: '',
   area: '',
+  owner_name: '',
+  unit_layout: '',
+  basic_decoration: '',
+  wood_products: '',
+  main_materials: '',
+  designer_name: '',
+  designer_phone: '',
   audience_id: undefined
 })
 const materialAudiences = ref([])
@@ -254,6 +261,10 @@ const isDecorationGalleryChild = computed(() =>
     categoryMap.value[categoryParentId.value]?.industry_slug === 'decoration' ||
     isEnterpriseCaseGallery(categoryMap.value[categoryParentId.value])
   )
+)
+const categoryEditorParent = computed(() => categoryMap.value[categoryParentId.value] || null)
+const isCaseGalleryChildEditor = computed(() =>
+  isDecorationGalleryChild.value && isEnterpriseCaseGallery(categoryEditorParent.value)
 )
 const isCaseGalleryPage = computed(() =>
   materialType.value === 'image' &&
@@ -389,6 +400,13 @@ async function openCreateCategory(parentId = '') {
     design_style: '',
     building_name: '',
     area: '',
+    owner_name: '',
+    unit_layout: '',
+    basic_decoration: '',
+    wood_products: '',
+    main_materials: '',
+    designer_name: '',
+    designer_phone: '',
     audience_id: defaultAudience?.id
   })
   categoryEditorOpen.value = true
@@ -407,6 +425,13 @@ async function openEditCategory(category) {
     design_style: category.design_style || '',
     building_name: category.building_name || '',
     area: category.area || '',
+    owner_name: category.owner_name || '',
+    unit_layout: category.unit_layout || '',
+    basic_decoration: category.basic_decoration || '',
+    wood_products: category.wood_products || '',
+    main_materials: category.main_materials || '',
+    designer_name: category.designer_name || '',
+    designer_phone: category.designer_phone || '',
     audience_id: category.audience_id || undefined
   })
   categoryEditorOpen.value = true
@@ -426,6 +451,23 @@ async function saveCategory() {
   if (isDecorationGalleryChild.value && !categoryForm.area.trim()) {
     return message.warning('请输入面积')
   }
+  if (isCaseGalleryChildEditor.value) {
+    const caseRequired = [
+      ['owner_name', '业主姓名'],
+      ['unit_layout', '户型'],
+      ['basic_decoration', '基础装修'],
+      ['wood_products', '木制品'],
+      ['main_materials', '主材'],
+      ['designer_name', '设计师姓名'],
+      ['designer_phone', '设计师电话']
+    ]
+    for (const [key, label] of caseRequired) {
+      if (!String(categoryForm[key] || '').trim()) return message.warning(`请输入${label}`)
+    }
+    if (!/^1[3-9]\d{9}$/.test(String(categoryForm.designer_phone || '').trim())) {
+      return message.warning('请输入正确的11位设计师电话')
+    }
+  }
   if (showAudienceField.value && !categoryForm.audience_id) {
     return message.warning('请选择可见受众')
   }
@@ -442,6 +484,17 @@ async function saveCategory() {
           design_style: categoryForm.design_style,
           building_name: categoryForm.building_name.trim(),
           area: categoryForm.area.trim()
+        }
+      : {}),
+    ...(isCaseGalleryChildEditor.value
+      ? {
+          owner_name: categoryForm.owner_name.trim(),
+          unit_layout: categoryForm.unit_layout.trim(),
+          basic_decoration: categoryForm.basic_decoration.trim(),
+          wood_products: categoryForm.wood_products.trim(),
+          main_materials: categoryForm.main_materials.trim(),
+          designer_name: categoryForm.designer_name.trim(),
+          designer_phone: categoryForm.designer_phone.trim()
         }
       : {})
   }
@@ -1619,12 +1672,19 @@ onBeforeUnmount(() => {
         <label v-if="materialType === 'image' && !categoryParentId"><span>所属行业 <b>*</b></span><a-select v-model:value="categoryForm.industry_slug" placeholder="请选择一个行业">
           <a-select-option v-for="item in industries" :key="item.slug" :value="item.slug">{{ item.name }}</a-select-option>
         </a-select></label>
-        <label><span>{{ categoryParentId ? '二级图库名称' : (materialType === 'image' ? '图库名称' : '分类名称') }} <b>*</b></span><a-input v-model:value="categoryForm.name" maxlength="80" :placeholder="categoryParentId ? '例如：客厅案例' : (materialType === 'image' ? '例如：春季新品素材' : '例如：客户案例')" /></label>
+        <label><span>{{ categoryParentId ? '二级图库名称' : (materialType === 'image' ? '图库名称' : '分类名称') }} <b>*</b></span><a-input v-model:value="categoryForm.name" maxlength="80" :placeholder="categoryParentId ? '例如：楼盘+户型' : (materialType === 'image' ? '例如：春季新品素材' : '例如：客户案例')" /></label>
         <label v-if="isDecorationGalleryChild"><span>楼盘名称 <b>*</b></span><a-input v-model:value="categoryForm.building_name" maxlength="80" placeholder="请输入楼盘名称" /></label>
         <label v-if="isDecorationGalleryChild"><span>面积㎡ <b>*</b></span><a-input v-model:value="categoryForm.area" maxlength="32" placeholder="请输入面积" /></label>
         <label v-if="isDecorationGalleryChild"><span>设计风格 <b>*</b></span><a-select v-model:value="categoryForm.design_style" placeholder="请选择设计风格">
           <a-select-option v-for="style in DECORATION_GALLERY_STYLES" :key="style" :value="style">{{ style }}</a-select-option>
         </a-select></label>
+        <label v-if="isCaseGalleryChildEditor"><span>业主姓名 <b>*</b></span><a-input v-model:value="categoryForm.owner_name" maxlength="80" placeholder="请输入业主姓名" /></label>
+        <label v-if="isCaseGalleryChildEditor"><span>户型 <b>*</b></span><a-input v-model:value="categoryForm.unit_layout" maxlength="32" placeholder="请输入户型" /></label>
+        <label v-if="isCaseGalleryChildEditor"><span>基础装修 <b>*</b></span><a-input v-model:value="categoryForm.basic_decoration" maxlength="32" placeholder="请输入金额" /></label>
+        <label v-if="isCaseGalleryChildEditor"><span>木制品 <b>*</b></span><a-input v-model:value="categoryForm.wood_products" maxlength="32" placeholder="请输入金额" /></label>
+        <label v-if="isCaseGalleryChildEditor"><span>主材 <b>*</b></span><a-input v-model:value="categoryForm.main_materials" maxlength="32" placeholder="请输入金额" /></label>
+        <label v-if="isCaseGalleryChildEditor"><span>设计师姓名 <b>*</b></span><a-input v-model:value="categoryForm.designer_name" maxlength="80" placeholder="请输入设计师姓名" /></label>
+        <label v-if="isCaseGalleryChildEditor"><span>设计师电话 <b>*</b></span><a-input v-model:value="categoryForm.designer_phone" maxlength="11" placeholder="请输入联系方式" /></label>
         <label><span>说明</span><a-textarea v-model:value="categoryForm.description" :rows="3" maxlength="255" show-count :placeholder="materialType === 'image' ? '说明图库收纳的图片范围，方便团队快速判断' : '说明这个分类适用的封面场景'" /></label>
       </div>
     </a-modal>

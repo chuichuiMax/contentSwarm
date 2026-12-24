@@ -30,18 +30,42 @@ async def test_create_list_and_delete_estate_building(test_client, admin_headers
     assert item["name"] == name
     assert item["code"] == code
     assert item["district"] == "岳麓区"
-    assert item["designUnits"] == 2
-    assert item["buildingUnits"] == 3
-    assert item["completedUnits"] == 4
+    # 户数以 ERP project_informations 实时汇总；测试库无对应项目时为 0
+    assert item["designUnits"] == 0
+    assert item["buildingUnits"] == 0
+    assert item["completedUnits"] == 0
 
     try:
         listed = await test_client.get(
             "/api/estate-buildings",
             headers=admin_headers,
-            params={"keyword": name[2:6]},
+            params={"keyword": name[2:6], "page": 1, "page_size": 20},
         )
         assert listed.status_code == 200, listed.text
-        assert item_id in [row["id"] for row in listed.json()["buildings"]]
+        body = listed.json()
+        assert item_id in [row["id"] for row in body["buildings"]]
+        assert body.get("page") == 1
+        assert body.get("has_more") is False
+
+        detail = await test_client.get(f"/api/estate-buildings/{item_id}", headers=admin_headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["building"]["id"] == item_id
+
+        patched = await test_client.patch(
+            f"/api/estate-buildings/{item_id}",
+            headers=admin_headers,
+            json={"attr": "普通楼盘"},
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["building"]["attr"] == "普通楼盘"
+
+        key_again = await test_client.patch(
+            f"/api/estate-buildings/{item_id}",
+            headers=admin_headers,
+            json={"attr": "重点楼盘"},
+        )
+        assert key_again.status_code == 200, key_again.text
+        assert key_again.json()["building"]["attr"] == "重点楼盘"
 
         duplicate = await test_client.post(
             "/api/estate-buildings",

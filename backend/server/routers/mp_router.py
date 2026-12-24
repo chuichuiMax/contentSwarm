@@ -29,11 +29,17 @@ from yuxi.services.admin_platform_bundle_service import (
     list_unit_gallery_links_from_bundle,
     list_unit_galleries_from_bundle,
     append_unit_gallery_link_to_bundle,
+    update_unit_gallery_link_in_bundle,
 )
+from yuxi.services.estate_building_region_sort import region_key_from_branch
 from yuxi.services.estate_building_service import get_estate_building, list_estate_buildings
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
-from yuxi.storage.minio import public_storage_site_path, upload_unit_gallery_media_to_minio
+from yuxi.storage.minio import (
+    public_storage_site_path,
+    upload_building_news_media_to_minio,
+    upload_unit_gallery_media_to_minio,
+)
 from yuxi.services.requirement_list_service import (
     MpSharedSubmissionCreate,
     RequirementVisitorSessionCreate,
@@ -729,6 +735,8 @@ class UnitGalleryLinkBody(BaseModel):
     folder_id: str = Field(min_length=1, alias="folderId")
     building_id: str = Field(min_length=1, alias="buildingId")
     material_type: str = Field(default="毛坯图", max_length=32, alias="materialType")
+    design_style: str = Field(default="", max_length=64, alias="designStyle")
+    remark: str = Field(default="", max_length=200)
     url: str = Field(min_length=1, max_length=500)
 
     model_config = {"populate_by_name": True}
@@ -750,12 +758,50 @@ async def mp_create_unit_gallery_link(
             folder_id=body.folder_id,
             building_id=body.building_id,
             material_type=body.material_type,
+            design_style=body.design_style,
+            remark=body.remark,
             url=body.url,
             uploader=uploader or "小程序用户",
             updated_by=str(getattr(user, "uid", "") or ""),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class UnitGalleryLinkUpdateBody(BaseModel):
+    folder_id: str = Field(min_length=1, alias="folderId")
+    material_type: str = Field(default="毛坯图", max_length=32, alias="materialType")
+    design_style: str = Field(default="", max_length=64, alias="designStyle")
+    remark: str = Field(default="", max_length=200)
+    url: str = Field(min_length=1, max_length=500)
+
+    model_config = {"populate_by_name": True}
+
+
+@mp.put("/admin-platform/unit-gallery-links/{link_id}")
+async def mp_update_unit_gallery_link(
+    link_id: str,
+    body: UnitGalleryLinkUpdateBody,
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    await ensure_admin_platform_bundle_table(db)
+    user = getattr(ctx, "user", None)
+    try:
+        return await update_unit_gallery_link_in_bundle(
+            db,
+            link_id=link_id,
+            folder_id=body.folder_id,
+            material_type=body.material_type,
+            design_style=body.design_style,
+            remark=body.remark,
+            url=body.url,
+            updated_by=str(getattr(user, "uid", "") or ""),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status = 404 if "不存在" in msg else 422
+        raise HTTPException(status_code=status, detail=msg) from exc
 
 
 @mp.get("/estate-buildings/{building_id}/unit-galleries")
@@ -802,6 +848,21 @@ async def mp_put_admin_platform_bundle(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@mp.post("/estate-buildings/building-news-images/upload")
+async def mp_upload_building_news_image(
+    file: UploadFile = File(...),
+    ctx: MpContext = Depends(get_mp_context),
+):
+    """楼盘动态配图：写入 OSS/MinIO public，返回 /public/... 路径。"""
+    del ctx
+    try:
+        media_url, media_type = await upload_building_news_media_to_minio(file)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    public_path = public_storage_site_path(media_url)
+    return {"success": True, "image_url": public_path, "url": public_path, "mediaType": media_type}
+
+
 @mp.post("/estate-buildings/unit-gallery-images/upload")
 async def mp_upload_unit_gallery_image(
     file: UploadFile = File(...),
@@ -824,12 +885,13 @@ async def mp_list_estate_buildings(
     district: str | None = Query(default=None),
     attr: str | None = Query(default=None),
     building_type: str | None = Query(default=None, alias="type"),
-    page: int | None = Query(default=None, ge=1),
-    page_size: int | None = Query(default=None, ge=1, le=100),
-    _ctx: MpContext = Depends(get_mp_context),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    ctx: MpContext = Depends(get_mp_context),
     db: AsyncSession = Depends(get_db),
 ):
     """小程序与 PC 同源楼盘列表（PostgreSQL estate_buildings）。"""
+    branch_region = region_key_from_branch(ctx.employee.current_branch or "")
     return await list_estate_buildings(
         db,
         keyword,
@@ -837,6 +899,7 @@ async def mp_list_estate_buildings(
         district=district,
         attr=attr,
         building_type=building_type,
+        branch_region=branch_region or None,
         page=page,
         page_size=page_size,
     )

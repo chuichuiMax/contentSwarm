@@ -18,9 +18,23 @@ function itemKey(partIndex, groupIndex, itemIndex) {
   return `${partIndex}-${groupIndex}-${itemIndex}`
 }
 
+function sheetPath(url) {
+  return String(url || '').split('?')[0].split('#')[0]
+}
+
 function isImageSheet(url) {
-  const path = String(url || '').split('?')[0].split('#')[0]
-  return path.startsWith('/public/') || /\.(png|jpe?g|webp)$/i.test(path)
+  const path = sheetPath(url)
+  return path.startsWith('/public/') ? /\.(png|jpe?g|webp)$/i.test(path) : /\.(png|jpe?g|webp)$/i.test(path)
+}
+
+function sheetKind(sheet) {
+  const kind = String(sheet?.kind || '').toLowerCase()
+  if (kind === 'image' || kind === 'video' || kind === 'pdf' || kind === 'link') return kind
+  const path = sheetPath(sheet?.url)
+  if (/\.(mp4|mov|webm)$/i.test(path)) return 'video'
+  if (/\.pdf$/i.test(path)) return 'pdf'
+  if (isImageSheet(sheet?.url)) return 'image'
+  return 'link'
 }
 
 function toggleItem(partIndex, groupIndex, itemIndex) {
@@ -63,9 +77,20 @@ onMounted(async () => {
       </header>
       <section v-if="sheets.length" class="h5-sheets">
         <template v-for="(sheet, index) in sheets" :key="index">
-          <figure v-if="isImageSheet(sheet.url)">
+          <figure v-if="sheetKind(sheet) === 'image'">
             <img :src="assetUrl(sheet.url)" :alt="sheet.title || '材料图片'" />
             <figcaption>{{ sheet.title || '材料图片' }}</figcaption>
+          </figure>
+          <figure v-else-if="sheetKind(sheet) === 'video'">
+            <video controls playsinline preload="metadata" :src="assetUrl(sheet.url)" />
+            <figcaption>{{ sheet.title || '材料视频' }}</figcaption>
+          </figure>
+          <figure v-else-if="sheetKind(sheet) === 'pdf'" class="h5-pdf-sheet">
+            <iframe :src="assetUrl(sheet.url)" :title="sheet.title || 'PDF'" />
+            <figcaption>{{ sheet.title || 'PDF 文档' }}</figcaption>
+            <p class="h5-pdf-open">
+              <a :href="assetUrl(sheet.url)" target="_blank" rel="noopener noreferrer">打开 PDF</a>
+            </p>
           </figure>
           <p v-else class="h5-link">
             <a :href="sheet.url" target="_blank" rel="noopener noreferrer">{{ sheet.title || sheet.url }}</a>
@@ -168,9 +193,28 @@ onMounted(async () => {
     }
   }
 
-  img {
+  img,
+  video {
     display: block;
     width: 100%;
+  }
+
+  .h5-pdf-sheet iframe {
+    display: block;
+    width: 100%;
+    height: min(72vh, 640px);
+    border: 0;
+    background: #f6f7f9;
+  }
+
+  .h5-pdf-open {
+    margin: 0;
+    padding: 0 16px 14px;
+    font-size: 14px;
+
+    a {
+      color: #1677ff;
+    }
   }
 
   figcaption {

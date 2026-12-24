@@ -15,9 +15,12 @@ const keyword = ref('')
 const cityFilter = ref(undefined)
 const districtFilter = ref(undefined)
 const typeFilter = ref(undefined)
+const attrFilter = ref(undefined)
 const linkageFilter = ref('')
 const rows = ref([])
 const listTotal = ref(0)
+const listPage = ref(1)
+const pageSize = ref(10)
 
 const LINKAGE_FILTER_OPTIONS = [
   { label: '全部', value: '' },
@@ -72,6 +75,9 @@ const managerQualImages = ref([])
 
 const HOUSEHOLD_PHASES = ['设计', '在建', '竣工']
 const BUILDING_ATTRS = ['重点楼盘', '现盘', '期盘']
+const BUILDING_ATTR_FILTERS = ['重点楼盘', '普通楼盘', '现盘', '期盘']
+const KEY_BUILDING_ATTR = '重点楼盘'
+const NORMAL_BUILDING_ATTR = '普通楼盘'
 const BUILDING_TYPES = ['毛坯', '精装']
 const form = reactive({
   name: '',
@@ -103,7 +109,21 @@ function buildListParams() {
   if (cityFilter.value) params.city = cityFilter.value
   if (districtFilter.value) params.district = districtFilter.value
   if (typeFilter.value) params.type = typeFilter.value
+  if (attrFilter.value) params.attr = attrFilter.value
+  params.page = listPage.value
+  params.page_size = pageSize.value
   return params
+}
+
+function onSearchOrRefresh() {
+  listPage.value = 1
+  load()
+}
+
+function onTablePageChange(page, size) {
+  listPage.value = page
+  pageSize.value = size
+  load()
 }
 
 async function load() {
@@ -121,12 +141,35 @@ async function load() {
   }
 }
 
-watch([linkageFilter, cityFilter, districtFilter, typeFilter], () => {
+watch([linkageFilter, cityFilter, districtFilter, typeFilter, attrFilter], () => {
+  listPage.value = 1
   load()
 })
 
 function openDetail(row) {
   router.push({ name: 'AdminPlatformBuildingDetail', params: { id: String(row.id) } })
+}
+
+function businessHouseholdUnits(record) {
+  if (record == null) return 0
+  if (typeof record.totalUnits === 'number' && !Number.isNaN(record.totalUnits)) {
+    return record.totalUnits
+  }
+  const design = Number(record.designUnits) || 0
+  const building = Number(record.buildingUnits) || 0
+  const completed = Number(record.completedUnits) || 0
+  return design + building + completed
+}
+
+function estateHouseholdsText(record) {
+  const fromApi = String(record?.estateHouseholdsDisplay || '').trim()
+  if (fromApi) return fromApi
+  const text = String(record?.detailProfile?.households || '').trim()
+  return text || '—'
+}
+
+function householdUnitsDisplay(record) {
+  return `${estateHouseholdsText(record)}/${businessHouseholdUnits(record)}`
 }
 
 const householdCounts = computed(() => {
@@ -292,6 +335,29 @@ async function submitForm() {
   }
 }
 
+function isKeyBuilding(row) {
+  return String(row?.attr || '').trim() === KEY_BUILDING_ATTR
+}
+
+function toggleKeyAttr(row) {
+  const key = isKeyBuilding(row)
+  const nextAttr = key ? NORMAL_BUILDING_ATTR : KEY_BUILDING_ATTR
+  Modal.confirm({
+    title: key ? '取消重点' : '设为重点',
+    content: key
+      ? `将「${row.name}」改为普通楼盘？`
+      : `将「${row.name}」设为重点楼盘？`,
+    okText: key ? '取消重点' : '设为重点',
+    onOk: async () => {
+      const data = await estateBuildingApi.patchBuilding(row.id, { attr: nextAttr })
+      const updated = data?.building
+      if (updated?.attr) row.attr = updated.attr
+      else row.attr = nextAttr
+      message.success(key ? '已取消重点' : '已设为重点楼盘')
+    }
+  })
+}
+
 function remove(row) {
   Modal.confirm({
     title: '删除楼盘',
@@ -308,6 +374,17 @@ function remove(row) {
 function formatPrice(value) {
   const n = String(value ?? '').replace(/[^\d.]/g, '')
   return n ? `${n}元/㎡` : '—'
+}
+
+function showEstateManagerPhone(record) {
+  const name = String(record?.estateManagerName || '').trim()
+  if (!name) return
+  const phone = String(record?.estateManagerPhone || '').trim()
+  if (!phone) {
+    Modal.info({ title: `楼盘经理 · ${name}`, content: '未在花名册中匹配到手机号' })
+    return
+  }
+  Modal.info({ title: `楼盘经理 · ${name}`, content: phone })
 }
 
 function formatCreatedAt(value) {
@@ -339,7 +416,7 @@ onMounted(load)
           allow-clear
           placeholder="搜索楼盘名称 / 开发商 / 地址"
           class="search"
-          @press-enter="load"
+          @press-enter="onSearchOrRefresh"
         >
           <template #prefix><Search :size="16" /></template>
         </a-input>
@@ -369,7 +446,14 @@ onMounted(load)
           class="toolbar-filter"
           :options="BUILDING_TYPES.map((t) => ({ label: t, value: t }))"
         />
-        <a-button @click="load"><RefreshCw :size="15" /> 刷新</a-button>
+        <a-select
+          v-model:value="attrFilter"
+          allow-clear
+          placeholder="楼盘属性"
+          class="toolbar-filter"
+          :options="BUILDING_ATTR_FILTERS.map((a) => ({ label: a, value: a }))"
+        />
+        <a-button @click="onSearchOrRefresh"><RefreshCw :size="15" /> 刷新</a-button>
         <span class="hint">共 {{ listTotal }} 条 · 数据已落库</span>
       </div>
 
@@ -377,7 +461,15 @@ onMounted(load)
         :data-source="rows"
         :loading="loading"
         row-key="id"
-        :pagination="{ pageSize: 10, showTotal: (t) => `共 ${t} 条` }"
+        :pagination="{
+          current: listPage,
+          pageSize,
+          total: listTotal,
+          showSizeChanger: true,
+          pageSizeOptions: ['10', '20', '50'],
+          showTotal: (t) => `共 ${t} 条`,
+          onChange: onTablePageChange
+        }"
         :scroll="{ x: 2800 }"
       >
         <a-table-column title="序号" key="seq" :width="64" fixed="left">
@@ -402,11 +494,25 @@ onMounted(load)
         <a-table-column title="楼盘属性" data-index="attr" key="attr" :width="110">
           <template #default="{ record }">{{ record.attr || '—' }}</template>
         </a-table-column>
+        <a-table-column title="楼盘经理" key="estateManager" :width="120">
+          <template #default="{ record }">
+            <a-button
+              v-if="record.estateManagerName"
+              type="link"
+              class="link-name"
+              @click="showEstateManagerPhone(record)"
+            >{{ record.estateManagerName }}</a-button>
+            <span v-else class="muted">—</span>
+          </template>
+        </a-table-column>
         <a-table-column title="楼盘类型" data-index="type" key="type" :width="96">
           <template #default="{ record }">{{ record.type || '—' }}</template>
         </a-table-column>
         <a-table-column title="创建时间" key="createdAt" :width="168">
           <template #default="{ record }">{{ formatCreatedAt(record.createdAt) }}</template>
+        </a-table-column>
+        <a-table-column title="楼盘总户数/业务总户数" key="householdUnits" :width="168">
+          <template #default="{ record }">{{ householdUnitsDisplay(record) }}</template>
         </a-table-column>
         <a-table-column title="设计(户数)" key="designUnits" :width="100">
           <template #default="{ record }">
@@ -442,10 +548,16 @@ onMounted(load)
           <template #default="{ record }">{{ record.linkageLabel || record.source || '—' }}</template>
         </a-table-column>
         <a-table-column title="所属门店" data-index="company" key="company" :width="112" />
-        <a-table-column title="操作" key="action" fixed="right" :width="120">
+        <a-table-column title="操作" key="action" fixed="right" :width="200">
           <template #default="{ record }">
             <a-button type="link" size="small" @click="openDetail(record)">详情</a-button>
             <a-button type="link" size="small" danger @click="remove(record)">删除</a-button>
+            <a-button
+              type="link"
+              size="small"
+              :class="isKeyBuilding(record) ? 'action-key-cancel' : 'action-key-set'"
+              @click="toggleKeyAttr(record)"
+            >{{ isKeyBuilding(record) ? '取消重点' : '设为重点' }}</a-button>
           </template>
         </a-table-column>
       </a-table>
@@ -597,6 +709,13 @@ onMounted(load)
     color: var(--gray-500);
     font-size: 13px;
   }
+}
+
+.action-key-cancel {
+  color: #fa8c16 !important;
+}
+.action-key-set {
+  color: var(--gray-700) !important;
 }
 
 .link-name,

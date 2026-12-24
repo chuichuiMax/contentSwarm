@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost } from './base'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPut } from './base'
 
 const encodeQuery = (params = {}) => {
   const query = new URLSearchParams()
@@ -18,15 +18,27 @@ export const estateBuildingApi = {
     apiGet(
       `/api/estate-buildings/admin-platform/unit-gallery-links?folderId=${encodeURIComponent(folderId)}`
     ),
+  updateUnitGalleryLink: (linkId, payload) =>
+    apiPut(
+      `/api/estate-buildings/admin-platform/unit-gallery-links/${encodeURIComponent(linkId)}`,
+      payload
+    ),
   listUnitGalleries: (buildingId, params) =>
     apiGet(
       `/api/estate-buildings/${encodeURIComponent(buildingId)}/unit-galleries${encodeQuery(params)}`
     ),
   listBuildings: (params) => apiGet(`/api/estate-buildings${encodeQuery(params)}`),
+  getBuilding: (itemId) => apiGet(`/api/estate-buildings/${encodeURIComponent(itemId)}`),
   listBuildingProjects: (buildingId, params) =>
     apiGet(`/api/estate-buildings/${buildingId}/projects${encodeQuery(params)}`),
   getDesignerInfo: (params) => apiGet(`/api/estate-buildings/designer-info${encodeQuery(params)}`),
   createBuilding: (payload) => apiPost('/api/estate-buildings', payload),
+  patchBuilding: (itemId, payload) =>
+    apiPatch(`/api/estate-buildings/${encodeURIComponent(itemId)}`, payload),
+  patchEstateManager: (itemId, estateManager) =>
+    apiPatch(`/api/estate-buildings/${encodeURIComponent(itemId)}/estate-manager`, {
+      estateManager
+    }),
   deleteBuilding: (itemId) => apiDelete(`/api/estate-buildings/${itemId}`),
   uploadPlanFile: (file) => {
     const form = new FormData()
@@ -37,5 +49,22 @@ export const estateBuildingApi = {
     const form = new FormData()
     form.append('file', file)
     return apiPost('/api/estate-buildings/admin-platform/unit-gallery-media/upload', form)
-  }
+  },
+  uploadBuildingNewsMedia: (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiPost('/api/estate-buildings/admin-platform/building-news-media/upload', form)
+  },
+  uploadFloorPlanImage: (buildingId, file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiPost(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans/upload`,
+      form
+    )
+  },
+  putFloorPlans: (buildingId, floorPlans) =>
+    apiPut(`/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans`, {
+      floorPlans
+    })
 }

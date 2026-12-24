@@ -38,14 +38,30 @@ MAX_SOURCE_CHARS = 16000
 MAX_PARTS = 40
 MAX_GROUPS = 30
 MAX_ITEMS = 30
-MAX_GALLERY_IMAGES = 50
+MAX_GALLERY_ITEMS = 50
+MAX_GALLERY_IMAGES = MAX_GALLERY_ITEMS
 MAX_GALLERY_IMAGE_BYTES = 100 * 1024 * 1024
-GALLERY_IMAGE_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
+MAX_GALLERY_VIDEO_BYTES = 80 * 1024 * 1024
+MAX_GALLERY_DOC_BYTES = 300 * 1024 * 1024
+GALLERY_UPLOAD_TYPES: dict[str, tuple[str, str]] = {
+    ".png": ("image", "image/png"),
+    ".jpg": ("image", "image/jpeg"),
+    ".jpeg": ("image", "image/jpeg"),
+    ".webp": ("image", "image/webp"),
+    ".mp4": ("video", "video/mp4"),
+    ".mov": ("video", "video/quicktime"),
+    ".webm": ("video", "video/webm"),
+    ".pdf": ("pdf", "application/pdf"),
+    ".doc": ("word", "application/msword"),
+    ".docx": ("word", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ".xls": ("excel", "application/vnd.ms-excel"),
+    ".xlsx": ("excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ".ppt": ("ppt", "application/vnd.ms-powerpoint"),
+    ".pptx": ("ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+    ".dwg": ("cad", "application/acad"),
+    ".dxf": ("cad", "application/dxf"),
 }
+GALLERY_IMAGE_TYPES = {ext: ctype for ext, (kind, ctype) in GALLERY_UPLOAD_TYPES.items() if kind == "image"}
 
 
 def _encyclopedia_object_name(raw: str) -> str:
@@ -800,22 +816,64 @@ def encyclopedia_gallery_outline(name: str, description: str) -> dict:
     return {"title": title, "description": text, "images": []}
 
 
+def _gallery_upload_error() -> str:
+    return (
+        "支持图片、视频、PDF、Excel、Word、PPT、CAD"
+        "（png/jpg/webp、mp4/mov/webm、pdf、xls/xlsx、doc/docx、ppt/pptx、dwg/dxf）"
+    )
+
+
+def parse_gallery_upload(filename: str) -> tuple[str, str, str]:
+    suffix = Path(filename or "").suffix.lower()
+    meta = GALLERY_UPLOAD_TYPES.get(suffix)
+    if meta is None:
+        raise ValueError(_gallery_upload_error())
+    kind, content_type = meta
+    return kind, content_type, suffix
+
+
 def gallery_image_content_type(filename: str) -> str:
-    content_type = GALLERY_IMAGE_TYPES.get(Path(filename or "").suffix.lower())
-    if content_type is None:
+    """兼容单测：仅图片扩展名。"""
+    kind, content_type, _suffix = parse_gallery_upload(filename)
+    if kind != "image":
         raise ValueError("仅支持 PNG、JPG、WebP")
     return content_type
+
+
+def max_gallery_upload_bytes(kind: str) -> int:
+    if kind == "video":
+        return MAX_GALLERY_VIDEO_BYTES
+    if kind == "image":
+        return MAX_GALLERY_IMAGE_BYTES
+    return MAX_GALLERY_DOC_BYTES
+
+
+def gallery_storage_folder(kind: str) -> str:
+    if kind == "image":
+        return "images"
+    if kind == "video":
+        return "videos"
+    return "files"
 
 
 def append_gallery_image_refs(outline: dict, additions: list[dict]) -> dict:
     images = [item for item in (outline.get("images") or []) if isinstance(item, dict)]
     if not additions:
-        raise ValueError("请选择图片")
-    if len(images) + len(additions) > MAX_GALLERY_IMAGES:
-        raise ValueError("一个图库最多 50 张图片")
+        raise ValueError("请选择要上传的文件")
+    if len(images) + len(additions) > MAX_GALLERY_ITEMS:
+        raise ValueError(f"一个图库最多 {MAX_GALLERY_ITEMS} 项素材")
     next_outline = dict(outline)
     next_outline["images"] = [*images, *additions]
     return next_outline
+
+
+def _validate_gallery_external_url(url: str) -> str:
+    text = str(url or "").strip()
+    if not text.startswith(("http://", "https://")):
+        raise ValueError("链接须以 http:// 或 https:// 开头")
+    if len(text) > 2048:
+        raise ValueError("链接过长")
+    return text
 
 
 async def create_encyclopedia_gallery(db: AsyncSession, user: User, name: str, description: str) -> dict:
@@ -847,23 +905,73 @@ async def add_encyclopedia_gallery_images(
     item = await repo.get(item_id)
     if item is None or item.file_type != "gallery":
         raise ValueError("图库不存在")
-    prepared = []
+    prepared: list[tuple[str, bytes, str, str, str]] = []
     for filename, data in uploads:
-        content_type = gallery_image_content_type(filename)
+        kind, content_type, suffix = parse_gallery_upload(filename)
         if not data:
-            raise ValueError("图片内容为空")
-        if len(data) > MAX_GALLERY_IMAGE_BYTES:
-            raise ValueError("单张图片不能超过 100MB")
-        prepared.append((Path(filename).name, data, content_type, Path(filename).suffix.lower()))
-    additions = [{"name": filename[:80] or "图片", "url": "pending"} for filename, *_rest in prepared]
+            raise ValueError("文件内容为空")
+        limit = max_gallery_upload_bytes(kind)
+        if len(data) > limit:
+            label = "视频" if kind == "video" else "图片" if kind == "image" else "文件"
+            raise ValueError(f"单个{label}不能超过 {limit // (1024 * 1024)}MB")
+        prepared.append((Path(filename).name, data, kind, content_type, suffix))
+    default_names = {
+        "image": "图片",
+        "video": "视频",
+        "pdf": "PDF",
+        "word": "Word",
+        "excel": "Excel",
+        "ppt": "PPT",
+        "cad": "CAD",
+    }
+    additions = [
+        {
+            "name": (filename[:80] or default_names.get(kind, "文件")),
+            "url": "pending",
+            "kind": kind,
+        }
+        for filename, _data, kind, _ctype, _suffix in prepared
+    ]
     outline = append_gallery_image_refs(dict(item.outline or {}), additions)
     kept = outline["images"][: len(outline["images"]) - len(additions)]
     stored = []
-    for filename, data, content_type, suffix in prepared:
-        object_name = f"encyclopedia/{item.id}/images/{uuid.uuid4().hex}{suffix}"
+    for filename, data, kind, content_type, suffix in prepared:
+        folder = gallery_storage_folder(kind)
+        object_name = f"encyclopedia/{item.id}/{folder}/{uuid.uuid4().hex}{suffix}"
         url = await store_encyclopedia_object(object_name, data, content_type=content_type)
-        stored.append({"name": filename[:80] or "图片", "url": url})
+        stored.append(
+            {
+                "name": filename[:80] or default_names.get(kind, "文件"),
+                "url": url,
+                "kind": kind,
+            }
+        )
     outline["images"] = [*kept, *stored]
+    item.outline = outline
+    flag_modified(item, "outline")
+    await db.flush()
+    payload = item.to_dict()
+    payload["outline"] = await _resolve_outline_urls(payload.get("outline") or {})
+    return {"file": payload}
+
+
+async def add_encyclopedia_gallery_link(
+    db: AsyncSession,
+    item_id: str,
+    *,
+    url: str,
+    name: str = "",
+) -> dict:
+    repo = EncyclopediaFileRepository(db)
+    item = await repo.get(item_id)
+    if item is None or item.file_type != "gallery":
+        raise ValueError("图库不存在")
+    normalized = _validate_gallery_external_url(url)
+    display = str(name or "").strip() or normalized[:80]
+    if len(display) > 80:
+        display = display[:80]
+    addition = {"name": display, "url": normalized, "kind": "link"}
+    outline = append_gallery_image_refs(dict(item.outline or {}), [addition])
     item.outline = outline
     flag_modified(item, "outline")
     await db.flush()
@@ -935,25 +1043,75 @@ async def delete_encyclopedia_file(db: AsyncSession, item_id: str) -> dict:
     return {"ok": True}
 
 
-def _is_shareable_public_image_url(url: str) -> bool:
-    path = str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
-    if ".." in path:
-        return False
-    if not path.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+def _shareable_public_path(url: str) -> str:
+    return str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
+
+
+def _is_shareable_encyclopedia_asset(url: str, suffixes: tuple[str, ...]) -> bool:
+    path = _shareable_public_path(url)
+    if ".." in path or not path.lower().endswith(suffixes):
         return False
     if path.startswith("/public/encyclopedia/"):
         return True
-    if path.startswith("/public/images/"):
-        return True
+    if path.startswith("/public/images/") and suffixes[0].startswith("."):
+        # 历史百科图片可能落在 /public/images/
+        return suffixes[0] in (".png", ".jpg", ".jpeg", ".webp")
     if path.startswith("https://") and "/encyclopedia/" in path:
         return True
     return False
 
 
+def _is_shareable_unit_gallery_asset(url: str, suffixes: tuple[str, ...]) -> bool:
+    path = _shareable_public_path(url)
+    if ".." in path or not path.lower().endswith(suffixes):
+        return False
+    prefixes = (
+        "/public/images/estate-unit-gallery/",
+        "/public/videos/estate-unit-gallery/",
+        "/public/files/estate-unit-gallery/",
+    )
+    if any(path.startswith(prefix) for prefix in prefixes):
+        return True
+    if path.startswith("https://") and "estate-unit-gallery" in path:
+        return True
+    return False
+
+
+def _is_shareable_public_image_url(url: str) -> bool:
+    suffixes = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+    return _is_shareable_encyclopedia_asset(url, suffixes) or _is_shareable_unit_gallery_asset(url, suffixes)
+
+
+def _is_shareable_public_video_url(url: str) -> bool:
+    suffixes = (".mp4", ".mov", ".webm", ".m4v")
+    return _is_shareable_encyclopedia_asset(url, suffixes) or _is_shareable_unit_gallery_asset(url, suffixes)
+
+
+def _is_shareable_public_pdf_url(url: str) -> bool:
+    return _is_shareable_encyclopedia_asset(url, (".pdf",)) or _is_shareable_unit_gallery_asset(url, (".pdf",))
+
+
+def _normalize_sheet_kind(url: str, raw_kind: object | None) -> str:
+    kind = str(raw_kind or "").strip().lower()
+    if kind in ("image", "video", "pdf", "link"):
+        return kind
+    if _is_shareable_public_video_url(url):
+        return "video"
+    if _is_shareable_public_pdf_url(url):
+        return "pdf"
+    if _is_shareable_public_image_url(url):
+        return "image"
+    return "link"
+
+
 def _is_shareable_sheet_url(url: str) -> bool:
     if _is_shareable_public_image_url(url):
         return True
-    path = str(url or "").strip().split("?", 1)[0].split("#", 1)[0]
+    if _is_shareable_public_video_url(url):
+        return True
+    if _is_shareable_public_pdf_url(url):
+        return True
+    path = _shareable_public_path(url)
     if ".." in path:
         return False
     return path.lower().startswith(("http://", "https://"))
@@ -966,11 +1124,19 @@ def _clean_sheets(raw_sheets) -> list[dict]:
     for sheet in raw_sheets:
         if not isinstance(sheet, dict):
             continue
-        title = str(sheet.get("title") or "").strip()[:80] or "材料图片"
         url = str(sheet.get("url") or "").strip().split("?", 1)[0].split("#", 1)[0]
-        if not _is_shareable_sheet_url(url):
+        kind = _normalize_sheet_kind(url, sheet.get("kind"))
+        if kind == "image" and not _is_shareable_public_image_url(url):
             continue
-        sheets.append({"title": title, "url": url[:300]})
+        if kind == "video" and not _is_shareable_public_video_url(url):
+            continue
+        if kind == "pdf" and not _is_shareable_public_pdf_url(url):
+            continue
+        if kind == "link" and not _is_shareable_sheet_url(url):
+            continue
+        default_titles = {"image": "材料图片", "video": "材料视频", "pdf": "PDF 文档", "link": "链接"}
+        title = str(sheet.get("title") or "").strip()[:80] or default_titles[kind]
+        sheets.append({"title": title, "url": url[:300], "kind": kind})
         if len(sheets) >= 50:
             break
     return sheets
@@ -1065,10 +1231,22 @@ def _share_sheets_html(sheets) -> str:
         url = str(sheet.get("url") or "").strip()
         if not _is_shareable_sheet_url(url):
             continue
+        kind = _normalize_sheet_kind(url, sheet.get("kind"))
         title = html.escape(str(sheet.get("title") or "材料图片"))
         src = html.escape(url, quote=True)
-        if _is_shareable_public_image_url(url):
+        if kind == "image" and _is_shareable_public_image_url(url):
             blocks.append(f'<figure class="sheet"><img src="{src}" alt="{title}"><figcaption>{title}</figcaption></figure>')
+        elif kind == "video" and _is_shareable_public_video_url(url):
+            blocks.append(
+                f'<figure class="sheet"><video controls playsinline preload="metadata" src="{src}"></video>'
+                f"<figcaption>{title}</figcaption></figure>"
+            )
+        elif kind == "pdf" and _is_shareable_public_pdf_url(url):
+            blocks.append(
+                f'<figure class="sheet sheet-pdf"><iframe src="{src}" title="{title}"></iframe>'
+                f'<figcaption>{title}</figcaption>'
+                f'<p class="sheet-pdf-open"><a href="{src}" rel="noopener noreferrer" target="_blank">打开 PDF</a></p></figure>'
+            )
         else:
             blocks.append(f'<p class="sheet-link"><a href="{src}" rel="noopener noreferrer" target="_blank">{title}</a></p>')
     return "".join(blocks)
@@ -1124,8 +1302,14 @@ def render_encyclopedia_share_page(share: dict) -> str:
     p {{ margin: 0; color: #4e5969; font-size: 14px; line-height: 1.7; white-space: pre-wrap; }}
     p.advantage {{ padding: 0 16px 10px; font-size: 13px; }}
     figure.sheet {{ margin: 0; border-top: 8px solid #f6f7f9; }}
-    figure.sheet img {{ display: block; width: 100%; }}
+    figure.sheet img,
+    figure.sheet video {{ display: block; width: 100%; }}
+    figure.sheet.sheet-pdf iframe {{ display: block; width: 100%; height: min(72vh, 640px); border: 0; background: #f6f7f9; }}
     figure.sheet figcaption {{ padding: 10px 16px 14px; color: #4e5969; font-size: 13px; }}
+    p.sheet-pdf-open {{ padding: 0 16px 14px; font-size: 14px; }}
+    p.sheet-pdf-open a {{ color: #3370ff; }}
+    p.sheet-link {{ padding: 16px; font-size: 15px; }}
+    p.sheet-link a {{ color: #3370ff; word-break: break-all; }}
     .sharer {{ border-top: 8px solid #f6f7f9; }}
     .row {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; font-size: 16px; }}
     .row + .row {{ border-top: 1px solid #f0f1f3; }}

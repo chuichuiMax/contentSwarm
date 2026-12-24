@@ -12,7 +12,7 @@ export const ADMIN_PLATFORM_NAV_ITEMS = [
   },
   {
     key: 'product-solutions',
-    name: '产品整体方案',
+    name: '前期产品',
     path: '/admin-platform/product-solutions'
   }
 ]

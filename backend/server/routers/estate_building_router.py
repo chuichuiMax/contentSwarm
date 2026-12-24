@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from server.utils.auth_middleware import get_db, get_required_user
+from yuxi.services.employee_service import resolve_employee_for_user
+from yuxi.services.estate_building_region_sort import region_key_from_branch
 from yuxi.services.admin_platform_bundle_service import (
     AdminPlatformBundleBody,
     ensure_admin_platform_bundle_table,
@@ -10,23 +13,39 @@ from yuxi.services.admin_platform_bundle_service import (
     list_unit_gallery_images_from_bundle,
     list_unit_gallery_links_from_bundle,
     list_unit_galleries_from_bundle,
+    update_unit_gallery_link_in_bundle,
 )
 from yuxi.services.estate_building_service import (
+    DEFAULT_ESTATE_LIST_PAGE_SIZE,
+    MAX_ESTATE_LIST_PAGE_SIZE,
     EstateBuildingCreate,
+    EstateBuildingPatch,
+    EstateFloorPlansPut,
+    EstateBuildingManagerPatch,
     create_estate_building,
+    patch_estate_building_manager,
     delete_estate_building,
+    floor_plan_image_upload_target,
+    patch_estate_building,
+    get_estate_building,
     list_estate_buildings,
     plan_upload_target,
+    replace_estate_building_floor_plans,
 )
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.repositories.employee_repository import EmployeeRepository
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
-from yuxi.storage.minio import public_storage_site_path, upload_unit_gallery_media_to_minio
+from yuxi.storage.minio import (
+    public_storage_site_path,
+    upload_building_news_media_to_minio,
+    upload_unit_gallery_media_to_minio,
+)
 from yuxi.storage.minio.client import get_minio_client
 from yuxi.storage.postgres.models_business import User
 from yuxi.utils.upload_utils import read_upload_with_limit
 
 PLAN_FILE_MAX_BYTES = 300 * 1024 * 1024
+FLOOR_PLAN_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 
 estate_buildings = APIRouter(prefix="/estate-buildings", tags=["estate-buildings"])
 
@@ -53,6 +72,86 @@ async def list_unit_gallery_links_route(
     await ensure_admin_platform_bundle_table(db)
     links = await list_unit_gallery_links_from_bundle(db, folder_id)
     return {"links": links}
+
+
+class UnitGalleryLinkUpdateBody(BaseModel):
+    folder_id: str = Field(min_length=1, alias="folderId")
+    material_type: str = Field(default="毛坯图", max_length=32, alias="materialType")
+    design_style: str = Field(default="", max_length=64, alias="designStyle")
+    remark: str = Field(default="", max_length=200)
+    url: str = Field(min_length=1, max_length=500)
+
+    model_config = {"populate_by_name": True}
+
+
+@estate_buildings.put("/admin-platform/unit-gallery-links/{link_id}")
+async def update_unit_gallery_link_route(
+    link_id: str,
+    body: UnitGalleryLinkUpdateBody,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await ensure_admin_platform_bundle_table(db)
+    try:
+        return await update_unit_gallery_link_in_bundle(
+            db,
+            link_id=link_id,
+            folder_id=body.folder_id,
+            material_type=body.material_type,
+            design_style=body.design_style,
+            remark=body.remark,
+            url=body.url,
+            updated_by=str(current_user.uid),
+        )
+    except ValueError as exc:
+        msg = str(exc)
+        status = 404 if "不存在" in msg else 422
+        raise HTTPException(status_code=status, detail=msg) from exc
+
+
+@estate_buildings.put("/{building_id}/floor-plans")
+async def put_floor_plans_route(
+    building_id: str,
+    body: EstateFloorPlansPut,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    try:
+        return await replace_estate_building_floor_plans(db, building_id, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@estate_buildings.post("/{building_id}/floor-plans/upload")
+async def upload_floor_plan_image_route(
+    building_id: str,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    try:
+        await get_estate_building(db, building_id)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="楼盘不存在") from exc
+        raise
+    try:
+        _, object_name, content_type = floor_plan_image_upload_target(building_id, file.filename or "")
+        data = await read_upload_with_limit(
+            file,
+            max_size_bytes=FLOOR_PLAN_IMAGE_MAX_BYTES,
+            too_large_message="户型图不能超过 20MB",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not data:
+        raise HTTPException(status_code=422, detail="文件是空的")
+    await get_minio_client().aupload_file("public", object_name, data, content_type=content_type)
+    return {"url": f"/public/{object_name}"}
 
 
 @estate_buildings.get("/{building_id}/unit-galleries")
@@ -96,7 +195,7 @@ async def upload_plan_file(
     file: UploadFile = File(...),
     current_user: User = Depends(get_required_user),
 ):
-    """整体产品方案文件存到公开目录，PC 和小程序用返回的地址打开。"""
+    """前期产品附件（文档/图片）存到公开目录，PC 与小程序用返回地址打开。"""
     del current_user
     try:
         name, object_name, content_type = plan_upload_target(file.filename or "")
@@ -111,6 +210,26 @@ async def upload_plan_file(
         raise HTTPException(status_code=422, detail="文件是空的")
     await get_minio_client().aupload_file("public", object_name, data, content_type=content_type)
     return {"name": name, "url": f"/public/{object_name}"}
+
+
+@estate_buildings.post("/admin-platform/building-news-media/upload")
+async def upload_building_news_media_route(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_required_user),
+):
+    """楼盘动态配图：OSS public，小程序与 PC 通过 bundle 共用。"""
+    del current_user
+    try:
+        media_url, media_type = await upload_building_news_media_to_minio(file)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    public_path = public_storage_site_path(media_url)
+    return {
+        "success": True,
+        "image_url": public_path,
+        "url": public_path,
+        "mediaType": media_type,
+    }
 
 
 @estate_buildings.post("/admin-platform/unit-gallery-media/upload")
@@ -168,6 +287,16 @@ async def list_building_projects_route(
     return await list_estate_building_projects(db, item_id, phase=phase)
 
 
+@estate_buildings.get("/{item_id}")
+async def get_building(
+    item_id: str,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    return await get_estate_building(db, item_id)
+
+
 @estate_buildings.get("")
 async def list_buildings(
     keyword: str | None = Query(default=None),
@@ -176,12 +305,17 @@ async def list_buildings(
     attr: str | None = Query(default=None),
     building_type: str | None = Query(default=None, alias="type"),
     link_tab: str | None = Query(default=None),
-    page: int | None = Query(default=None, ge=1),
-    page_size: int | None = Query(default=None, ge=1, le=100),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(
+        default=DEFAULT_ESTATE_LIST_PAGE_SIZE,
+        ge=1,
+        le=MAX_ESTATE_LIST_PAGE_SIZE,
+    ),
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    del current_user
+    employee = await resolve_employee_for_user(db, current_user)
+    branch_region = region_key_from_branch(employee.current_branch if employee else "")
     try:
         return await list_estate_buildings(
             db,
@@ -191,6 +325,7 @@ async def list_buildings(
             attr=attr,
             building_type=building_type,
             link_tab=link_tab,
+            branch_region=branch_region or None,
             page=page,
             page_size=page_size,
         )
@@ -205,6 +340,28 @@ async def create_building(
     db: AsyncSession = Depends(get_db),
 ):
     return await create_estate_building(db, current_user, payload)
+
+
+@estate_buildings.patch("/{item_id}/estate-manager")
+async def patch_estate_manager_route(
+    item_id: str,
+    body: EstateBuildingManagerPatch,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    return await patch_estate_building_manager(db, item_id, body)
+
+
+@estate_buildings.patch("/{item_id}")
+async def patch_building(
+    item_id: str,
+    payload: EstateBuildingPatch,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    del current_user
+    return await patch_estate_building(db, item_id, payload)
 
 
 @estate_buildings.delete("/{item_id}")

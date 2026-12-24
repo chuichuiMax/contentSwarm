@@ -1,5 +1,6 @@
 # 未发布
 
+- 口播本人录音上限改为 30 秒。超过 30 秒的上传会截取前 30 秒再保存声纹；不足 8 秒仍拒绝。PC 口播提示同步改为 8 到 30 秒。
 - 小程序视频列表和详情显示用户选择的视频风格，以及该风格对应的标签名称和标签内容。
 - 小程序视频详情在生成过程中轮询时，案例图继续使用原来的预签名地址，避免图片反复重载闪烁。
 - 视频配置增加「视频字幕」开关，默认关闭。打开后，PC 和小程序的自由创作、口播页才显示字幕开关。关闭后两端都不展示，提交也不生成字幕。
@@ -47,6 +48,68 @@
 - 知识库编辑的内容类型下拉补上「开工」，绑定为 CT08。直生任务按 CT08 命中已绑定的开工知识库。
 - 直生文案限制去掉「写身体感受时要写清部位」，避免模型把条件说明理解成每篇都要写身体感受。
 - 装修案例分享直生提示词去掉「写居住感受和空间氛围，像人住进去后的体感」，正文改由创作风格和其余案例规则约束。
+- PC、小程序进入楼盘详情页默认展示 Tab「楼盘详情」（深链 `tab=` 仍可指定其它 Tab）。
+- PC 楼盘详情 Tab「楼盘详情」：右侧新增「团队成员」列，展示楼盘经理并可编辑；弹窗按姓名搜索花名册选员工，写入 `detail_profile.managerBusinessPlan2026.estateManager` 并同步列表。
+- PC 楼盘详情「户型」Tab：支持新增/编辑/删除户型（面积、几居、上传户型图至 OSS）；数据写入 `estate_buildings.floor_plans`，小程序与 PC 列表同源。
+- 房源动态：表单/列表「层高」改名为「楼层」；新建楼栋后网格灰格默认显示门牌（1 层 1 户起 101、102…，规则 `${楼层}${户号两位}`），点开填报自动带入门牌（PC、小程序）。
+- PC「房源动态记录」去掉工具栏「新增」；记录仅由楼栋网格填报产生，列表保留编辑/删除与导入导出。
+- 热更脚本 `scripts/hotfix/_deploy_listing_dynamics_pc.py`（test/prod/all）：PC 房源动态前端 + `buildingSweepBlocks` bundle API，并清空服务端 `buildingSweeps` 历史记录。
+- 移除房源动态（`buildingSweeps`）全部演示/历史种子数据；小程序不再用 `buildingId:0` 回退占位记录（PC、小程序同源空种子）。
+- 小程序房源动态 UI 对齐原型：楼栋列表卡片（标题/备注）、底部「新增楼栋」、记录列表入口；新增楼栋半屏弹层；网格白卡片。
+- 房源动态网格填报：装修方式为「未装修 / 已装修」；仅「已装修」展示现状选择（自装、鸿扬、点石等，「其他」需填名称）；从网格点开填报门牌号只读；网格红格规则同步（已装修红、未装修灰）；PC 与小程序一致。
+- 房源动态：新增楼栋（层高×单层户数）网格录入；灰格无门牌、填写门牌后展示，装修方式为「已选鸿扬/已装修」变红；确认写入房源动态记录列表；数据 `buildingSweepBlocks` + 扫楼记录 `blockId/floor/slot`（PC、小程序、bundle 同步）。
+- 楼盘详情 Tab「扫楼」改名为「房源动态」，进入楼盘默认展示该 Tab（PC、小程序）；小程序兼容 `tab=扫楼` 深链；新增/编辑文案同步。
+- 小程序户型图库「上传图片」弹窗与 PC 对齐：素材类型五选一单选、空间网格（毛坯/效果图）、按类型红色上传提示、漫游为链接（必填）+ 备注（选填）；提交命名仍走 `uploadMaterialType` 与 `nextUnitGallerySpaceFileNames`。
+- 户型图库「毛坯漫游/效果漫游」上传改为链接 + 选填备注（存 `unitGalleryImages`，`mediaType: link`），列表展示链接与备注；PC 弹窗与小程序一致。
+- 户型图库上传命名：毛坯图/效果图按「空间+序号」（客厅1…）；平面图按「平面1、平面2」同图库续编号（不需选空间）；PC 与小程序 `nextUnitGallerySpaceFileNames`。
+- 户型图库文件夹内 Tab：去掉「链接」，新增「毛坯漫游」「效果漫游」；漫游类上传走素材（视频/文件），无需选空间；PC 与小程序 Tab 定义见 `web/src/constants/unitGalleryMaterialTabs.js`。
+- PC 户型图库列表由文件夹卡片改为表格（图库名称、楼栋、门牌号、面积、创建人、创建时间、操作）；新建写入 `createdBy`/`createdAt`；图库名称格式 `X栋Y室·Z㎡`。
+- 楼盘动态新增必填「动态类型」（建筑进度/小区绿化/小区周边配套设施/楼栋内配套进度）；`buildingNews.newsType` 写入 bundle；PC 列表按原型展示（类型筛选下拉、类型标签→作者→时间→文案→缩略图、虚线分隔）；小程序对齐见 `docs/mp-reference/building-news/`。
+- PC 前期产品列表隐藏省/市/区列（数据仍随上传写入 bundle，仅不在表格展示）。
+- PC 前期产品：上传与列表支持 JPG/PNG/WebP/GIF 图片（与 Word/Excel/PDF/CAD 同源接口）；列表文件名列展示缩略图，可点击查看。
+- PC 侧栏与楼盘详情 Tab「整体产品方案/产品整体方案」统一为「前期产品」；上传弹窗必填「产品类型」（整体产品方案/客户画像描摹/竞品分析）、选填「备注」；独立列表页与楼盘详情列表增加产品类型筛选及列展示。
+- 脚本 `backend/scripts/export_estate_plans_and_unit_galleries.py`：从 `admin_platform_bundles` 导出已有「整体产品方案」与户型图库上传记录（楼盘名/编码/位置/时间/文件名/上传人）；生产一键 `scripts/hotfix/_export_plans_unit_gallery_prod.py`。
+- PC 楼盘详情「户型」Tab：户型卡片去掉左上角「户型图」角标与图下灰色「户型」横条；无具体户型名称时仅展示建面等副文案。
+- 楼盘列表默认隐藏已被房天下行关联的 ERP 编码行（如 `L00008555` 仅通过 `F2710192622` 展示）；库内 ERP 行保留供属性/户数叠加；实现改为一次加载关联编码后用 `NOT IN` 过滤，避免 correlated 子查询导致 `/api/mp/estate-buildings` 无响应。
+- 已关联 ERP 的房天下楼盘：列表/详情 API 继承 ERP 行 `attr` 与 `managerBusinessPlan2026`，楼盘经理匹配与重点属性在 F 编码行展示。
+- 楼盘相册（PC、小程序）移除「户型图」子 Tab；户型平面图仅在「户型」Tab 展示（`floorPlans`），相册仅保留总平面、总平图与房天下分类等。
+- 楼盘总户数展示：当房天下 `households` 数值小于业务总户数时，**重点楼盘**用规划表 `deliveryUnits` 替代；仍不足则展示「暂无资料」；API 字段 `estateHouseholdsDisplay`，PC 列表与小程序施工信息同源。
+- 小程序施工信息页标题下展示 `(楼盘总户数…/业务总户数…)`，与 PC 列表同源；加载时拉取楼盘详情以更新 `households` 与阶段户数。
+- PC 楼盘管理列表「楼盘总户数/业务总户数」：`detailProfile.households`（房天下）/ 设计+在建+竣工 ERP 业务项目数。
+- PC 楼盘管理操作列：重点楼盘可「取消重点」（改为普通楼盘），其他楼盘可「设为重点」；`PATCH /api/estate-buildings/{id}` 更新 `attr`。
+- 使用 `backend/data/2026-estate-manager-business-plan.xlsx`（来源：2026年规划楼盘经理业务统计表）重新导入测试/生产 `detail_profile.managerBusinessPlan2026`（按 `estate_informations.code` 关联）。
+- 楼盘列表「楼盘经理」：取自 `detail_profile.managerBusinessPlan2026.estateManager`，按姓名 + 规划表门店匹配员工花名册手机号；PC 列表列可点击姓名查看手机；小程序列表卡片右上角与详情页头「楼盘经理：XXX」点击可拨打。
+- 房天下楼盘动态售价：脚本 `scrape_fang_loupan_dongtai_price.py` 遍历 `hunan-loupan.json`（跳过 `deleted`），按动态时间从新到旧取首条可解析的大平层/住宅/毛坯单价，输出 JSON（`id`、`name`、`time`、`type`、`price`）；解析排除行业资讯/城市房价排行，并要求正文含「均价/在售/单价」等楼盘售价表述；逻辑 `yuxi.services.fang_loupan_dongtai_price`。
+- 楼盘列表（PC 楼盘管理、小程序楼盘页）按登录员工「当前分部」所在城市优先展示本地楼盘（匹配 `city` / `company` / `district`），同区域内优先「重点楼盘」，再按单价降序；PC 与小程序增加「楼盘属性」筛选（重点/普通/现盘/期盘）。
+- 2026 规划表 72 个楼盘 `estate_buildings.attr` 标记为「重点楼盘」，其余楼盘标记为「普通楼盘」；脚本 `mark_estate_plan_2026_building_attr.py`。
+- 房天下楼盘关联 ERP：`F2710193720`↔`L43010320191`、`F2710200292`↔`L43010319755`、`F2710203210`↔`L43011119539`、`F2710193554`↔`L43010419824`（写入 `_estate_fang_erp_map.json` 并同步生产）；规划表数据写入对应房天下 `estate_buildings.detail_profile.managerBusinessPlan2026`。
+- 导入「2026年规划楼盘经理业务统计表」：按楼盘编号关联 `estate_informations.code`，写入 `estate_buildings.detail_profile.managerBusinessPlan2026`（门店、经理、交房户数/时间、项目团队等）；脚本 `import_estate_manager_business_plan_2026.py`，样例数据 `backend/data/2026-estate-manager-business-plan.xlsx`。
+- 楼盘详情「户型」「楼盘相册」：PC 与小程序图片右上角增加预览按钮，点击弹窗/全屏查看大图；相册分类支持同 Tab 内左右切换。
+- 楼盘相册：PC 与小程序对所有楼盘固定展示子 Tab（总平面、总平图、户型图、航拍、效果图、实景图、交通图、配套图、活动现场、规划图、样板间及导入的其它分类）；无图分类显示「暂无图片」。
+- 楼盘动态：PC 与小程序新增页取消配图数量上限，支持多次添加图片/视频；小程序「新增动态」与 PC 弹窗文案对齐；动态列表展示视频预览。
+- 企业「案例图库」新建/编辑二级图库：除楼盘、面积、风格外，必填业主姓名、户型、基础装修/木制品/主材金额、设计师姓名与电话；小程序进入案例文件夹后展示信息卡片，并支持拨打设计师电话。
+- 本地脚本 `import_fang_loupan_photos_prod.py` + 一键 `run_import_loupan_photos_prod_remote.ps1`（SCP 至生产 `api-dev` 导入）：`loupan_photos` 户型 → `floor_plans`，相册 → `detail_profile.photoAlbum`；断点 `_import_loupan_photos_checkpoint.json`。户型布局从房天下 `photo/list_900.htm` 按 `d_house/d_other` 图片 id 匹配 manifest `detail_url`（支持 `1厨` 文案解析为室厅卫）。批量户型仅处理本地含 `户型`/`户型图` 图片的楼盘；断点修复单元素 JSON 数组。
+- 楼盘相册批量：`run_import_loupan_album_prod_remote.ps1`（`-Phase album`，跳过户型/证照；**效果图**内按文件名/manifest 标题优先 **鸟瞰图 → 楼栋分布图 → 大门效果图** 作总平面（否则取排序首图；无效果图时回退规划图/总平面/鸟瞰图），其余文件夹名→相册子 Tab）。PC 楼盘相册子 Tab 固定顺序：总平面、户型图、导入分类；小程序对齐见 `docs/mp-reference/building-photo-album/`。生产热更：`scripts/hotfix/_deploy_prod_building_photo_album.py`。
+- 户型图库「平面图」上传支持 CAD（`.dwg` / `.dxf`）与图片：PC 选平面图时不选空间、文件选择器含 CAD，列表展示 CAD 图标，点击下载原文件；后端 MinIO 分类与小程序平面图上传入口已对齐。
+- 修复户型图库链接**编辑后列表被旧数据覆盖**：本地先写入并打 `updatedAt`，立即同步 bundle；服务端 PUT 同步更新 `updatedAt`，合并时以较新版本为准。
+- 楼盘户型图库「链接」Tab：支持**编辑**链接（链接、备注、风格、素材类型）；PC 与小程序共用 `PUT .../unit-gallery-links/{linkId}` 更新 bundle。
+- 楼盘户型图库「链接」Tab：列表与上传弹窗增加**备注**字段（选填，≤200 字）；小程序链接卡片与上传同步展示/提交 `remark`。
+- 楼盘户型图库「链接」Tab：列表与上传弹窗增加**风格**字段（选填），选项与案例图库 `DECORATION_GALLERY_STYLES` 一致；小程序链接列表与上传同步。
+- 楼盘详情「基本信息」展示开盘时间、交房时间（取值 `detailProfile.openingTime` / `deliveryTime`，房天下同步已写入）；小程序楼盘详情同源展示，并合并 `detailProfile` 规划指标。
+- 楼盘动态保存：未填写文案时不再写入占位句「这里是一线更新动态时自定义录入的文案」，仅保存图片/视频与真实正文。
+- 整体产品方案：一次上传多个文件时列表按**每个文件一条记录**写入（列表页与楼盘详情 Tab 行为一致）；历史一条记录多附件的数据仍可查看。
+- 鸿扬百科图库文件夹支持上传 CAD（`.dwg` / `.dxf`，单文件≤300MB）；图库卡片展示 CAD 图标，预览为下载/新窗口打开；小程序图库列表同步 `cad` 类型与图标。
+- PC「整体产品方案」列表与楼盘详情 Tab 上传支持 CAD（`.dwg` / `.dxf`），与 Word/Excel/PDF 相同多文件上传与存储。
+- 户型图库 / 百科图库：点击 PPT、Word、Excel 在弹窗内用 Office 在线查看器预览（PDF 仍为页内 iframe）；超大文件可「下载原文件」。
+- 修复 `PUT /api/estate-buildings/admin-platform/bundle` 500：合并 bundle 时 `uploadedAt` 仅日期（无时分秒）导致 `_parse_loose_datetime` 抛错。
+- 修复户型图库上传成功但列表不展示：`mergeUnitGalleryImagesFromServer` 改为与 bundle 一致的按 id 合并本机与服务器记录，避免拉取列表时用旧 bundle 覆盖刚上传的 PPT/文档。
+- 户型图库文档（含 PPT）单文件上传上限由 300MB 调整为 **500MB**；Nginx 为 PC/小程序户型图库上传接口单独配置 **550MB** `client_max_body_size`，避免大 PPT 在网关层 413。
+- PC「整体产品方案」列表页与楼盘详情「整体产品方案」Tab：上传弹窗支持一次选择多个 Word/Excel/PDF/CAD（最多 20 个），每个文件生成列表一条记录；小程序楼盘详情展示并可分别打开各附件。
+- 楼盘户型图库文件夹支持上传图片、视频、PDF、Excel、Word、PPT（链接 Tab 不变）；列表展示彩色文档图标（与知识库文件类型图标同源）；分享支持勾选图片、视频、PDF（与鸿扬百科同源 H5）。
+- 鸿扬百科图库支持上传图片、视频、PDF、Excel、Word、PPT，并支持添加 http(s) 外链；图库内 PDF/Word/Excel/PPT 展示彩色文档图标（与户型图库同源）；分享页与 H5 支持展示已选图片、视频、PDF。
+- 楼盘列表 `GET /api/estate-buildings` 默认分页（`page=1`、`page_size=20`，最大 100），不再无参拉全量；新增 PC 同源 `GET /api/estate-buildings/{id}` 详情；楼盘管理页改为服务端分页。
+- 楼盘列表/详情/小程序同源接口：设计、在建、竣工户数仅统计已关联 ERP 的 `project_informations` 项目数；未关联 ERP 的房天下楼盘一律展示 0，与施工信息弹窗列表一致。房天下详情同步不再写入规划户数到 `design_units`/`building_units`。
+- 修复测试环境鸿扬百科图库分享 H5 无图：`get_encyclopedia_share` 从 DB `outline` 展开 `sheets`（兼容旧版 `to_public_dict`）；分享页前端回退读取 `outline.sheets`。
 - 内容生产仅在选择内置封面模板时，若模板必填业务信息未填，点击生成会提示补齐并阻止提交。AI 封面不受这项校验影响。
 - 正式环境已补齐口播视频：小程序 `POST /api/mp/video/talking/jobs` 和 PC 视频生产页的口播入口可用。自由创作仍按原来的时长积分加清晰度积分报价。
 - 口播分镜脚本字数上限改为 1800 字，不再按镜头数乘 160 计算。
@@ -124,6 +187,8 @@
 - PC 楼盘户型图库文件夹列表支持编辑栋/室/面积/备注与删除（同步 tombstone，并移除该文件夹下图片与链接记录）。
 - 楼盘详情「扫楼」Tab 支持导入标准扫楼表 Excel（.xls/.xlsx，左右双栏模板），识别户型/门牌/姓名/面积/装修方式并写入扫楼列表（与 bundle 同步）。
 - 扫楼列表「导出」下载 `.xlsx`（与导入模板同结构的左右双栏表，可按当前筛选结果导出）。
+- 扫楼列表支持关键词筛选（姓名/门牌/户型/填写人等）；PC 操作列支持编辑；小程序列表/卡片视图支持编辑并跳转编辑页（与 bundle 同步）。
+- 扫楼编辑跨端同步：bundle 合并时同一条记录按 `filledAt` 取较新版本（PC localStorage、小程序 storage、服务端 PUT 三方一致）；PC 扫楼 Tab 在页面重新可见时会拉取服务端 bundle。
 - 内容生产工艺类：具体做法、材料、参数只能来自已命中知识库（含爆款库）、用户提示词或业务数据；爆款库与其它库都没有的工艺细节禁止捏造，也不要用行业常识补全。
 - 内容生产直生标题改为「请严格按照提示词标示生成文章标题」。
 

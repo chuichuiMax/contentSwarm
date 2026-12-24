@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { Check, FileText, Folder, FolderPlus, Search, Trash2, Upload, X } from 'lucide-vue-next'
+import { Check, Folder, FolderPlus, Link2, Search, Trash2, Upload, X } from 'lucide-vue-next'
 import PageHeader from '@/components/shared/PageHeader.vue'
 import { encyclopediaApi } from '@/apis/encyclopedia_api'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { assetUrl } from '@/utils/assetUrl'
+import { resolveFileIconUrl } from '@/utils/file_icon'
+import { documentEmbedPreviewSrc, usesOfficeOnlinePreview } from '@/utils/officeDocumentPreview'
 import EncyclopediaOutlineView from '@/views/admin/EncyclopediaOutlineView.vue'
 
 const FILE_TYPE_OPTIONS = [
@@ -16,9 +18,32 @@ const FILE_TYPE_OPTIONS = [
   { value: 'image', label: '图片' },
   { value: 'video', label: '视频' }
 ]
-const IMAGE_NAME = /\.(png|jpe?g|webp)$/i
+const GALLERY_FILE_NAME = /\.(png|jpe?g|webp|mp4|mov|webm|pdf|xls|xlsx|docx?|pptx?|dwg|dxf)$/i
 const MAX_IMAGE_BYTES = 100 * 1024 * 1024
-const MAX_GALLERY_IMAGES = 50
+const MAX_VIDEO_BYTES = 80 * 1024 * 1024
+const MAX_DOC_BYTES = 300 * 1024 * 1024
+const MAX_GALLERY_ITEMS = 50
+const GALLERY_INPUT_ACCEPT =
+  '.png,.jpg,.jpeg,.webp,.mp4,.mov,.webm,.pdf,.xls,.xlsx,.doc,.docx,.ppt,.pptx,.dwg,.dxf,image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,application/pdf,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/acad,application/x-dwg,application/dxf'
+
+const GALLERY_KIND_LABELS = {
+  image: '图片',
+  video: '视频',
+  pdf: 'PDF',
+  word: 'Word',
+  excel: 'Excel',
+  ppt: 'PPT',
+  cad: 'CAD',
+  link: '链接'
+}
+
+const GALLERY_DOC_ICON_STUB = {
+  pdf: 'a.pdf',
+  word: 'a.docx',
+  excel: 'a.xlsx',
+  ppt: 'a.pptx',
+  cad: 'a.dwg'
+}
 
 const fileKeyword = ref('')
 const wikiFiles = ref([])
@@ -32,6 +57,9 @@ const selectedImages = ref([])
 const uploadingImages = ref(false)
 const uploadDragging = ref(false)
 const imageInputRef = ref(null)
+const linkUrl = ref('')
+const linkName = ref('')
+const linkSaving = ref(false)
 const previewImage = ref(null)
 const previewScale = ref(1)
 const previewOffset = ref({ x: 0, y: 0 })
@@ -100,9 +128,37 @@ function galleryImageList(file) {
   return Array.isArray(images) ? images : []
 }
 
+function galleryItemKind(item) {
+  const kind = item?.kind || 'image'
+  return GALLERY_KIND_LABELS[kind] ? kind : 'image'
+}
+
+function galleryItemLabel(item) {
+  return GALLERY_KIND_LABELS[galleryItemKind(item)] || '文件'
+}
+
+function isGalleryDocumentKind(kind) {
+  return kind === 'pdf' || kind === 'word' || kind === 'excel' || kind === 'ppt'
+}
+
+function isGalleryFileIconKind(kind) {
+  return isGalleryDocumentKind(kind) || kind === 'cad'
+}
+
+function galleryDocumentPreviewSrc(item) {
+  if (!item?.url) return ''
+  return documentEmbedPreviewSrc(item.url, galleryItemKind(item))
+}
+
+function galleryDocumentIconUrl(item) {
+  const kind = galleryItemKind(item)
+  const stub = GALLERY_DOC_ICON_STUB[kind]
+  return resolveFileIconUrl(stub || 'file.pdf')
+}
+
 function galleryCoverUrl(file) {
   const images = galleryImageList(file)
-  const first = images.find((image) => image?.url)
+  const first = images.find((image) => image?.url && galleryItemKind(image) === 'image')
   return first?.url ? assetUrl(first.url) : ''
 }
 
@@ -111,7 +167,7 @@ function galleryCardMeta(file) {
     const count = galleryImageList(file).length
     return {
       cover: galleryCoverUrl(file),
-      badge: `${count} 张`,
+      badge: `${count} 项`,
       description: file.outline?.description || '暂未填写图库说明'
     }
   }
@@ -162,8 +218,26 @@ async function saveGallery() {
 function openImageUpload() {
   uploadGalleryId.value = openedFile.value?.id || ''
   selectedImages.value = []
+  linkUrl.value = ''
+  linkName.value = ''
   uploadDragging.value = false
   imageUploadOpen.value = true
+}
+
+function maxBytesForGalleryFile(file) {
+  const name = (file?.name || '').toLowerCase()
+  if (/\.(mp4|mov|webm)$/.test(name)) return MAX_VIDEO_BYTES
+  if (/\.(png|jpe?g|webp)$/.test(name)) return MAX_IMAGE_BYTES
+  return MAX_DOC_BYTES
+}
+
+function isAllowedGalleryFile(file) {
+  const name = file?.name || ''
+  const type = file?.type || ''
+  if (GALLERY_FILE_NAME.test(name)) return true
+  return /^(image\/(png|jpeg|webp)|video\/(mp4|quicktime|webm)|application\/pdf|application\/(acad|x-dwg|dxf)|application\/.*(word|excel|spreadsheet|powerpoint|presentation))/i.test(
+    type
+  )
 }
 
 function formatSize(bytes) {
@@ -173,9 +247,9 @@ function formatSize(bytes) {
 
 function rememberImages(files) {
   const target = wikiFiles.value.find((item) => item.id === uploadGalleryId.value)
-  const room = MAX_GALLERY_IMAGES - galleryImageList(target).length - selectedImages.value.length
+  const room = MAX_GALLERY_ITEMS - galleryImageList(target).length - selectedImages.value.length
   if (room <= 0) {
-    message.warning('一个图库最多 50 张图片')
+    message.warning(`一个图库最多 ${MAX_GALLERY_ITEMS} 项素材`)
     return
   }
   const incoming = Array.from(files || [])
@@ -183,25 +257,28 @@ function rememberImages(files) {
   let skippedType = false
   let skippedSize = false
   for (const file of incoming) {
-    const imageType = /^image\/(png|jpeg|webp)$/i.test(file.type || '')
-    if (!IMAGE_NAME.test(file.name || '') && !imageType) {
+    if (!isAllowedGalleryFile(file)) {
       skippedType = true
       continue
     }
-    if (file.size > MAX_IMAGE_BYTES) {
+    const limit = maxBytesForGalleryFile(file)
+    if (file.size > limit) {
       skippedSize = true
       continue
     }
     accepted.push(file)
     if (accepted.length >= room) break
   }
-  if (skippedSize) message.warning('单张图片不能超过 100MB')
+  if (skippedSize) message.warning('部分文件超过大小限制（图片 100MB、视频 80MB、文档 300MB）')
   if (!accepted.length) {
-    if (skippedType) message.warning('请选择 PNG、JPG 或 WebP')
+    if (skippedType) message.warning('支持图片、视频、PDF、Excel、Word、PPT、CAD（dwg/dxf）')
     return
   }
-  if (accepted.length < incoming.filter((file) => (IMAGE_NAME.test(file.name || '') || /^image\/(png|jpeg|webp)$/i.test(file.type || '')) && file.size <= MAX_IMAGE_BYTES).length) {
-    message.warning('一个图库最多 50 张图片，已保留可上传的部分')
+  if (
+    accepted.length <
+    incoming.filter((file) => isAllowedGalleryFile(file) && file.size <= maxBytesForGalleryFile(file)).length
+  ) {
+    message.warning(`一个图库最多 ${MAX_GALLERY_ITEMS} 项，已保留可上传的部分`)
   }
   selectedImages.value = [...selectedImages.value, ...accepted]
 }
@@ -261,7 +338,7 @@ async function submitImages() {
     return Promise.reject(new Error('gallery'))
   }
   if (!selectedImages.value.length) {
-    message.warning('请选择图片')
+    message.warning('请选择文件')
     return Promise.reject(new Error('files'))
   }
   uploadingImages.value = true
@@ -270,13 +347,51 @@ async function submitImages() {
     if (saved?.file) replaceFile(saved.file)
     else await loadFiles()
     selectedImages.value = []
-    message.success('图片已上传')
+    message.success('素材已上传')
   } catch (err) {
-    message.error(err?.message || '上传图片失败')
+    message.error(err?.message || '上传失败')
     return Promise.reject(err)
   } finally {
     uploadingImages.value = false
   }
+}
+
+async function submitGalleryLink() {
+  if (!uploadGalleryId.value) {
+    message.warning('请选择图库')
+    return Promise.reject(new Error('gallery'))
+  }
+  const url = linkUrl.value.trim()
+  if (!url) {
+    message.warning('请输入链接地址')
+    return Promise.reject(new Error('url'))
+  }
+  linkSaving.value = true
+  try {
+    const saved = await encyclopediaApi.addGalleryLink(uploadGalleryId.value, {
+      url,
+      name: linkName.value.trim()
+    })
+    if (saved?.file) replaceFile(saved.file)
+    else await loadFiles()
+    linkUrl.value = ''
+    linkName.value = ''
+    message.success('链接已添加')
+  } catch (err) {
+    message.error(err?.message || '添加链接失败')
+    return Promise.reject(err)
+  } finally {
+    linkSaving.value = false
+  }
+}
+
+function openGalleryItem(item) {
+  previewImage.value = item
+}
+
+function openGalleryItemExternal(item) {
+  const href = assetUrl(item?.url)
+  if (href) window.open(href, '_blank', 'noopener,noreferrer')
 }
 
 function imageSelected(url) {
@@ -309,8 +424,8 @@ async function deleteGalleryImageRecord(image) {
 
 function removeGalleryImage(image) {
   Modal.confirm({
-    title: '删除图片',
-    content: `确认删除「${image.name || '图片'}」？`,
+    title: '删除素材',
+    content: `确认删除「${image.name || galleryItemLabel(image)}」？`,
     okType: 'danger',
     onOk: async () => {
       await deleteGalleryImageRecord(image)
@@ -322,28 +437,34 @@ function removeGalleryImage(image) {
 function removeSelectedGalleryImages() {
   const picked = galleryImages.value.filter((img) => imageSelected(img.url))
   if (!picked.length) {
-    message.warning('请先勾选要删除的图片')
+    message.warning('请先勾选要删除的素材')
     return
   }
   Modal.confirm({
-    title: '删除所选图片',
-    content: `确认删除选中的 ${picked.length} 张图片？`,
+    title: '删除所选素材',
+    content: `确认删除选中的 ${picked.length} 项？`,
     okType: 'danger',
     onOk: async () => {
       for (const image of picked) {
         await deleteGalleryImageRecord(image)
       }
-      message.success(`已删除 ${picked.length} 张图片`)
+      message.success(`已删除 ${picked.length} 项`)
     }
   })
 }
 
+const SHAREABLE_GALLERY_KINDS = new Set(['image', 'video', 'pdf'])
+
 async function shareGalleryImages() {
   const sheets = galleryImages.value
-    .filter((image) => image.url && imageSelected(image.url))
-    .map((image) => ({ title: image.name || '图片', url: String(image.url).split('?')[0] }))
+    .filter((image) => image.url && imageSelected(image.url) && SHAREABLE_GALLERY_KINDS.has(galleryItemKind(image)))
+    .map((image) => ({
+      title: image.name || galleryItemLabel(image),
+      url: String(image.url).split('?')[0],
+      kind: galleryItemKind(image)
+    }))
   if (!sheets.length) {
-    message.warning('请选择要分享的图片')
+    message.warning('请选择要分享的图片、视频或 PDF')
     return
   }
   sharingImages.value = true
@@ -452,7 +573,7 @@ onMounted(loadFiles)
       <template #actions>
         <a-button @click="openedFileId = null">返回</a-button>
         <a-button class="lucide-icon-btn" @click="openImageUpload">
-          <Upload :size="15" />上传图片
+          <Upload :size="15" />上传素材
         </a-button>
         <a-button
           v-if="selectedImageUrls.length"
@@ -471,12 +592,37 @@ onMounted(loadFiles)
           v-for="image in galleryImages"
           :key="image.url"
           class="image-card"
-          :class="{ selected: imageSelected(image.url) }"
-          @click="previewImage = image"
+          :class="{ selected: imageSelected(image.url), 'is-file': galleryItemKind(image) !== 'image' }"
+          @click="openGalleryItem(image)"
         >
-          <img :src="assetUrl(image.url)" :alt="image.name">
+          <img v-if="galleryItemKind(image) === 'image'" :src="assetUrl(image.url)" :alt="image.name">
+          <video
+            v-else-if="galleryItemKind(image) === 'video'"
+            :src="assetUrl(image.url)"
+            muted
+            preload="metadata"
+            class="gallery-thumb-video"
+          />
+          <div v-else class="gallery-file-thumb">
+            <img
+              v-if="isGalleryFileIconKind(galleryItemKind(image))"
+              class="gallery-doc-icon"
+              :src="galleryDocumentIconUrl(image)"
+              :alt="galleryItemLabel(image)"
+            >
+            <Link2 v-else-if="galleryItemKind(image) === 'link'" :size="36" />
+            <span>{{ galleryItemLabel(image) }}</span>
+          </div>
           <div class="image-card-meta">
             <span class="image-name" :title="image.name">{{ image.name }}</span>
+            <button
+              v-if="galleryItemKind(image) !== 'image'"
+              type="button"
+              class="image-del-link"
+              @click.stop="openGalleryItemExternal(image)"
+            >
+              打开
+            </button>
             <button type="button" class="image-del-link" @click.stop="removeGalleryImage(image)">
               删除
             </button>
@@ -501,9 +647,9 @@ onMounted(loadFiles)
           </button>
         </div>
       </div>
-      <a-empty v-else description="图库还没有图片">
+      <a-empty v-else description="图库还没有素材">
         <a-button type="primary" class="lucide-icon-btn" @click="openImageUpload">
-          <Upload :size="15" />上传图片
+          <Upload :size="15" />上传素材
         </a-button>
       </a-empty>
     </div>
@@ -591,14 +737,21 @@ onMounted(loadFiles)
   </div>
   <a-modal
     v-model:open="imageUploadOpen"
-    title="上传图片"
+    title="上传素材"
     ok-text="开始上传"
     cancel-text="取消"
     :confirm-loading="uploadingImages"
     @ok="submitImages"
   >
     <div class="upload-form">
-      <input ref="imageInputRef" type="file" multiple accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden-input" @change="onImagePicked">
+      <input
+        ref="imageInputRef"
+        type="file"
+        multiple
+        :accept="GALLERY_INPUT_ACCEPT"
+        class="hidden-input"
+        @change="onImagePicked"
+      >
       <div
         class="upload-drop"
         :class="{ dragging: uploadDragging }"
@@ -612,10 +765,10 @@ onMounted(loadFiles)
         @drop.prevent="onImageDrop"
       >
         <Upload :size="22" />
-        <span>{{ selectedImages.length ? `已选择 ${selectedImages.length} 个文件，共 ${formatSize(selectedImageBytes)}` : '点击选择图片，或将图片拖到此处' }}</span>
-        <small>可一次多选 PNG、JPG、WebP；单张不超过 100 MB；一个图库最多 50 张</small>
+        <span>{{ selectedImages.length ? `已选择 ${selectedImages.length} 个文件，共 ${formatSize(selectedImageBytes)}` : '点击或拖拽上传文件' }}</span>
+        <small>图片 / 视频 / PDF / Excel / Word / PPT / CAD；图片≤100MB、视频≤80MB、文档与 CAD≤300MB；每库最多 50 项</small>
         <button type="button" class="upload-folder-action" @click.stop="chooseImages">
-          <Upload :size="14" />选择图片
+          <Upload :size="14" />选择文件
         </button>
       </div>
       <ul v-if="selectedImages.length" class="upload-file-list">
@@ -626,9 +779,19 @@ onMounted(loadFiles)
         </li>
       </ul>
       <label class="upload-field">
-        <span class="upload-label required">分类</span>
+        <span class="upload-label required">图库</span>
         <a-select v-model:value="uploadGalleryId" :options="galleryChoices" placeholder="请选择图库" class="full-width" />
       </label>
+      <h4 class="upload-section-title">添加链接</h4>
+      <label class="upload-field">
+        <span class="upload-label required">链接地址</span>
+        <a-input v-model:value="linkUrl" placeholder="https://..." />
+      </label>
+      <label class="upload-field">
+        <span class="upload-label">显示名称</span>
+        <a-input v-model:value="linkName" maxlength="80" placeholder="可选，不填则用链接前缀" />
+      </label>
+      <a-button type="dashed" block :loading="linkSaving" @click="submitGalleryLink">保存链接到当前图库</a-button>
     </div>
   </a-modal>
   <a-modal
@@ -639,7 +802,7 @@ onMounted(loadFiles)
     destroy-on-close
     @cancel="closePreview"
   >
-    <div class="preview-stage" @wheel.prevent="onPreviewWheel">
+    <div v-if="previewImage && galleryItemKind(previewImage) === 'image'" class="preview-stage" @wheel.prevent="onPreviewWheel">
       <div
         class="preview-viewport"
         :class="{ dragging: previewDragging }"
@@ -649,7 +812,6 @@ onMounted(loadFiles)
         @pointercancel="onPreviewPointerUp"
       >
         <img
-          v-if="previewImage"
           class="large-preview"
           :src="assetUrl(previewImage.url)"
           :alt="previewImage.name"
@@ -658,6 +820,33 @@ onMounted(loadFiles)
         >
       </div>
       <p class="preview-hint">滚轮缩放 · 拖动平移 · 当前 {{ Math.round(previewScale * 100) }}%</p>
+    </div>
+    <video
+      v-else-if="previewImage && galleryItemKind(previewImage) === 'video'"
+      class="gallery-preview-video"
+      :src="assetUrl(previewImage.url)"
+      controls
+      playsinline
+    />
+    <iframe
+      v-else-if="previewImage && galleryItemKind(previewImage) === 'pdf'"
+      class="gallery-preview-iframe"
+      :src="galleryDocumentPreviewSrc(previewImage)"
+      title="PDF 预览"
+    />
+    <template v-else-if="previewImage && isGalleryDocumentKind(galleryItemKind(previewImage))">
+      <p v-if="usesOfficeOnlinePreview(galleryItemKind(previewImage))" class="gallery-preview-hint">
+        Office 在线预览；超大 PPT 可能无法加载，请用卡片「打开」下载后本地查看。
+      </p>
+      <iframe
+        class="gallery-preview-iframe"
+        :src="galleryDocumentPreviewSrc(previewImage)"
+        :title="previewImage.name || '文档预览'"
+      />
+    </template>
+    <div v-else-if="previewImage" class="gallery-preview-fallback">
+      <p>{{ galleryItemLabel(previewImage) }} · 暂不支持内嵌预览</p>
+      <a-button type="primary" @click="openGalleryItemExternal(previewImage)">在新窗口打开</a-button>
     </div>
   </a-modal>
   </div>
@@ -880,12 +1069,65 @@ onMounted(loadFiles)
     border-color: var(--main-color);
   }
 
-  img {
+  img,
+  .gallery-thumb-video {
     width: 100%;
     height: 140px;
     object-fit: cover;
     background: var(--gray-50);
   }
+
+  &.is-file .gallery-file-thumb {
+    height: 140px;
+  }
+}
+
+.gallery-file-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 140px;
+  padding: 12px;
+  color: var(--gray-600);
+  background: var(--gray-50);
+  font-size: 13px;
+}
+
+.gallery-doc-icon {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+
+.upload-section-title {
+  margin: 8px 0 0;
+  color: var(--gray-800);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.gallery-preview-video,
+.gallery-preview-iframe {
+  width: 100%;
+  max-height: min(72vh, 760px);
+  border: none;
+  border-radius: 8px;
+  background: var(--gray-25);
+}
+
+.gallery-preview-iframe {
+  min-height: min(72vh, 760px);
+}
+
+.gallery-preview-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+  color: var(--gray-600);
 }
 
 .image-card-meta {
@@ -1117,6 +1359,13 @@ onMounted(loadFiles)
   margin: 0;
   color: var(--gray-500);
   font-size: 12px;
+}
+
+.gallery-preview-hint {
+  margin: 0 0 10px;
+  color: var(--gray-600);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 @media (max-width: 720px) {

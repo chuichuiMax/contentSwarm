@@ -59,8 +59,41 @@ def test_prepare_share_outline_keeps_selected_sheet_image():
 
 def test_prepare_share_outline_keeps_gallery_images():
     url = "/public/encyclopedia/gallery-1/images/room.jpg"
-    outline = prepare_share_outline("测试图库", [], [{"title": "200x150 (1).jpg", "url": url}])
-    assert outline["sheets"] == [{"title": "200x150 (1).jpg", "url": url}]
+    outline = prepare_share_outline("测试图库", [], [{"title": "200x150 (1).jpg", "url": url, "kind": "image"}])
+    assert outline["sheets"] == [{"title": "200x150 (1).jpg", "url": url, "kind": "image"}]
+
+
+def test_prepare_share_outline_accepts_unit_gallery_video_and_pdf():
+    from yuxi.services.encyclopedia_recognize_service import prepare_share_outline, render_encyclopedia_share_page
+
+    video = "/public/videos/estate-unit-gallery/clip.mp4"
+    pdf = "/public/files/estate-unit-gallery/plan.pdf"
+    outline = prepare_share_outline(
+        "户型分享",
+        [],
+        [{"title": "漫游", "url": video, "kind": "video"}, {"title": "方案", "url": pdf, "kind": "pdf"}],
+    )
+    assert len(outline["sheets"]) == 2
+    page = render_encyclopedia_share_page({"title": "户型分享", "parts": [], "sheets": outline["sheets"]})
+    assert video in page and pdf in page
+
+
+def test_prepare_share_outline_keeps_gallery_video_and_pdf():
+    video = "/public/encyclopedia/gallery-1/videos/demo.mp4"
+    pdf = "/public/encyclopedia/gallery-1/files/manual.pdf"
+    outline = prepare_share_outline(
+        "素材库",
+        [],
+        [
+            {"title": "样片", "url": video, "kind": "video"},
+            {"title": "手册", "url": pdf, "kind": "pdf"},
+        ],
+    )
+    assert outline["sheets"][0]["kind"] == "video"
+    assert outline["sheets"][1]["kind"] == "pdf"
+    page = render_encyclopedia_share_page({"title": "素材库", "parts": [], "sheets": outline["sheets"]})
+    assert "<video" in page and video in page
+    assert "<iframe" in page and pdf in page
 
 
 def test_prepare_share_outline_accepts_http_link_sheet():
@@ -378,6 +411,17 @@ def test_gallery_accepts_image_suffix_and_caps_at_fifty():
         assert "PNG" in str(exc)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_parse_gallery_upload_supports_documents_and_video():
+    from yuxi.services.encyclopedia_recognize_service import parse_gallery_upload
+
+    assert parse_gallery_upload("手册.pdf")[0] == "pdf"
+    assert parse_gallery_upload("清单.xlsx")[0] == "excel"
+    assert parse_gallery_upload("路演.pptx")[0] == "ppt"
+    assert parse_gallery_upload("平面.dwg")[0] == "cad"
+    assert parse_gallery_upload("导出.dxf")[0] == "cad"
+    assert parse_gallery_upload("介绍.mp4")[0] == "video"
     outline = encyclopedia_gallery_outline("春季新品", "")
     outline["images"] = [{"name": f"{index}.png", "url": f"/public/{index}.png"} for index in range(49)]
     merged = append_gallery_image_refs(outline, [{"name": "50.png", "url": "/public/50.png"}])

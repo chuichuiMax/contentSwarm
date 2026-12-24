@@ -33,6 +33,8 @@ def test_estate_update_maps_core_fields():
         "总户数": "1114户",
         "物业公司": "金茂物业",
         "占地面积": "53790㎡",
+        "开盘时间": "2024年12月开盘",
+        "交房时间": "2026年12月交房",
     }
     payload = estate_update_from_housedetail(row)
     assert payload is not None
@@ -40,8 +42,10 @@ def test_estate_update_maps_core_fields():
     assert payload["attr"] == "现盘"
     assert payload["type"] == "毛坯"
     assert payload["price_per_sqm"] == "价格待定"
-    assert payload["design_units"] == 1114
+    assert "design_units" not in payload
     assert payload["detail_profile"]["landArea"] == "53790㎡"
+    assert payload["detail_profile"]["openingTime"] == "2024年12月开盘"
+    assert payload["detail_profile"]["deliveryTime"] == "2026年12月交房"
 
 
 def test_empty_skeleton_returns_none():

@@ -231,12 +231,19 @@ export const SWEEP_LAYOUT_OPTIONS = [
   '其他'
 ]
 
+export const SWEEP_DECOR_DECORATED = 'X (已装修)'
+
 export const SWEEP_DECOR_OPTIONS = [
   '√ (已选鸿扬)',
   '跟进中（有资源）',
   '跟进中（无资源）',
-  'X (已装修)'
+  SWEEP_DECOR_DECORATED
 ]
+
+/** 仅「已装修」需选择竞品公司 */
+export function sweepDecorRequiresCompetitor(decorStatus) {
+  return String(decorStatus || '').trim() === SWEEP_DECOR_DECORATED
+}
 
 export const SWEEP_COMPETITOR_OPTIONS = ['点石', '名匠', '千思', '创意', '丽尔曼顿', '其他']
 
@@ -247,64 +254,26 @@ export const SWEEP_DEFAULT_SITUATION = {
   'X (已装修)': '竞品名称'
 }
 
-export const BUILDING_SWEEP_SEED = [
+export const BUILDING_SWEEP_BLOCK_SEED = [
   {
-    id: 1,
-    buildingId: 4,
-    estate: '洋湖天序',
-    layout: '1房1厅',
-    doorNo: '101',
-    customerName: '黄总',
-    area: '89',
-    decorStatus: '√ (已选鸿扬)',
-    situation: '鸿扬',
-    competitor: '点石',
-    filler: '张三',
-    filledAt: '2026.11.24 11:11:12'
-  },
-  {
-    id: 2,
-    buildingId: 4,
-    estate: '洋湖天序',
-    layout: '2房一厅',
-    doorNo: '102',
-    customerName: '陈总',
-    area: '112',
-    decorStatus: '跟进中（有资源）',
-    situation: '未装修',
-    competitor: '名匠',
-    filler: '张三',
-    filledAt: '2026.11.24 11:11:12'
-  },
-  {
-    id: 3,
-    buildingId: 4,
-    estate: '洋湖天序',
-    layout: '3房两厅',
-    doorNo: '103',
-    customerName: '刘总',
-    area: '128',
-    decorStatus: '跟进中（无资源）',
-    situation: '未装修',
-    competitor: '千思',
-    filler: '张三',
-    filledAt: '2026.11.24 11:11:12'
-  },
-  {
-    id: 4,
-    buildingId: 4,
-    estate: '洋湖天序',
-    layout: '4房两厅',
-    doorNo: '104',
-    customerName: '周总',
-    area: '143',
-    decorStatus: 'X (已装修)',
-    situation: '竞品名称',
-    competitor: '创意',
-    filler: '张三',
-    filledAt: '2026.11.24 11:11:12'
+    id: 'bsb-1',
+    buildingId: 2,
+    estate: '中海·寰宇未来',
+    buildingNo: '1栋',
+    unitNo: '1单元',
+    floorCount: 2,
+    unitsPerFloor: 4,
+    floorCountDisplay: '2层',
+    unitsPerFloorDisplay: '4',
+    remark: '',
+    createdBy: '张三',
+    createdAt: '2026.12.22 15:34:48',
+    filledAt: '2026.12.22 15:34:48'
   }
 ]
+
+/** 房源动态记录（无演示种子，由业务录入） */
+export const BUILDING_SWEEP_SEED = []
 
 export const BUILDING_NEWS_SEED = [
   {
@@ -312,7 +281,7 @@ export const BUILDING_NEWS_SEED = [
     buildingId: 0,
     author: '张三 · 长沙芙蓉店 · 家装顾问',
     publishedAt: '2026-11-06 14:20:20',
-    content: '这里是一线更新动态时自定义录入的文案',
+    content: '',
     hasMedia: true
   },
   {

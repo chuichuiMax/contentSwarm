@@ -1,12 +1,16 @@
+=== test 172.16.103.15 ===
 {
-  "buildings": 2944,
-  "mapped": 1222,
-  "updated": 1222,
+  "buildings": 9564,
+  "mapped": 7830,
+  "updated": 60,
+  "skipped_no_erp": 1734
+}
+
+=== prod 172.16.103.17 ===
+{
+  "buildings": 9553,
+  "mapped": 7831,
+  "updated": 1,
   "skipped_no_erp": 1722
 }
-{
-  "buildings": 2944,
-  "mapped": 1222,
-  "updated": 1222,
-  "skipped_no_erp": 1722
-}
+
