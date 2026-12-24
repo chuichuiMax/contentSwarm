@@ -396,14 +396,13 @@ import { materialLibraryApi } from '@/apis/material_library_api'
 import { videoApi } from '@/apis/video_api'
 import { isCaseGalleryChild, isEnterpriseCaseGallery } from '@/utils/caseGallery'
 import { prepareVideoUploadImage } from '@/utils/materialUploadImage'
-import { durationForImageCount } from '@/utils/videoDuration'
+import { durationForImageCount, maxImagesForDurationOptions } from '@/utils/videoDuration'
 
 const props = defineProps({
   seedCases: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['created'])
 
-const maxCases = 6
 const talkingSecondsPerImage = 4
 const voiceReadText =
   '这套新家进门就是客餐厅，浅色墙面把白天的光留在屋里。客厅连着餐厅，走路很顺。主卧靠窗，拉开窗帘床头就亮。卫生间干湿分开，台面还能收纳。整体干净，住起来轻松。'
@@ -445,6 +444,11 @@ const points = ref({})
 const thumbs = ref({})
 
 const durationOptions = computed(() => catalog.value.options?.duration || [])
+const maxCases = computed(() => {
+  const configured = Number(catalog.value.talking_max_cases)
+  if (Number.isFinite(configured) && configured > 0) return configured
+  return maxImagesForDurationOptions(durationOptions.value, talkingSecondsPerImage)
+})
 const clarityOptions = computed(() => catalog.value.options?.clarity || [])
 const tagCombos = computed(() => catalog.value.tag_combos || [])
 const ownVoiceEnabled = computed(() => catalog.value.own_voice_enabled === true)
@@ -578,7 +582,7 @@ async function uploadFiles(files) {
 async function onUpload(event) {
   const files = Array.from(event.target.files || [])
   event.target.value = ''
-  const room = maxCases - cases.value.length
+  const room = maxCases.value - cases.value.length
   if (!files.length || room <= 0) return
   const chosen = files.slice(0, room)
   const locals = chosen.map((file) => ({
@@ -632,7 +636,7 @@ async function onPortrait(event) {
 }
 async function onLibraryCases(items) {
   for (const item of items || []) {
-    if (cases.value.length >= maxCases) break
+    if (cases.value.length >= maxCases.value) break
     if (cases.value.some((row) => row.id === item.id)) continue
     cases.value = [...cases.value, await toImage(item)]
   }
@@ -874,7 +878,7 @@ async function onOwnVoice(event) {
 function applySeedCases() {
   const seeded = (props.seedCases || [])
     .filter((item) => item && item.id)
-    .slice(0, maxCases)
+    .slice(0, maxCases.value)
     .map((item) => ({
       id: item.id,
       name: item.name || '图片',
@@ -888,8 +892,8 @@ defineExpose({
 })
 
 onMounted(async () => {
-  applySeedCases()
   catalog.value = await videoApi.catalog()
+  applySeedCases()
   const durationList = catalog.value.options?.duration || []
   const clarityList = catalog.value.options?.clarity || []
   duration.value =

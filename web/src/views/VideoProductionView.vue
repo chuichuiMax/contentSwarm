@@ -903,9 +903,8 @@ import { videoApi } from '@/apis/video_api'
 import { isCaseGalleryChild, isEnterpriseCaseGallery } from '@/utils/caseGallery'
 import { prepareVideoUploadImage } from '@/utils/materialUploadImage'
 import { formatRelative } from '@/utils/time'
-import { durationForImageCount } from '@/utils/videoDuration'
+import { durationForImageCount, maxImagesForDurationOptions } from '@/utils/videoDuration'
 
-const maxMaterials = 8
 const catalog = reactive({
   models: [],
   tag_groups: [],
@@ -913,6 +912,11 @@ const catalog = reactive({
   options: {},
   audios: [],
   default_prompt: ''
+})
+const maxMaterials = computed(() => {
+  const configured = Number(catalog.max_images)
+  if (Number.isFinite(configured) && configured > 0) return configured
+  return maxImagesForDurationOptions(catalog.options?.duration || [], 3)
 })
 const form = reactive({
   model_id: '',
@@ -1372,7 +1376,7 @@ function syncImageIds() {
 function applySharedCases(items) {
   selectedImages.value = (items || [])
     .filter((item) => item && item.id)
-    .slice(0, maxMaterials)
+    .slice(0, maxMaterials.value)
     .map((item) => ({
       id: item.id,
       name: item.name || '图片',
@@ -1782,7 +1786,7 @@ async function rememberImage(item, role = 'reference') {
       { id: item.id, name: materialLabel(item), preview, role: item.role || 'reference' }
     ]
   }
-  if (!form.image_ids.includes(item.id) && form.image_ids.length < maxMaterials)
+  if (!form.image_ids.includes(item.id) && form.image_ids.length < maxMaterials.value)
     form.image_ids = [...form.image_ids, item.id]
 }
 function pickUpload() {
@@ -1792,9 +1796,9 @@ async function onUpload(event) {
   const files = Array.from(event.target.files || [])
   event.target.value = ''
   if (!files.length) return
-  const room = maxMaterials - selectedImages.value.length
+  const room = maxMaterials.value - selectedImages.value.length
   if (room <= 0) {
-    message.warning(`最多选择 ${maxMaterials} 个参考素材`)
+    message.warning(`最多选择 ${maxMaterials.value} 个参考素材`)
     return
   }
   if (!uploadCategoryId.value) await loadUploadCategory()
@@ -1835,16 +1839,16 @@ async function onUpload(event) {
   }
 }
 function openLibrary() {
-  if (selectedImages.value.length >= maxMaterials) {
-    message.warning(`最多选择 ${maxMaterials} 个参考素材`)
+  if (selectedImages.value.length >= maxMaterials.value) {
+    message.warning(`最多选择 ${maxMaterials.value} 个参考素材`)
     return
   }
   libraryOpen.value = true
 }
 async function onLibrarySelectBatch(items) {
   for (const item of items || []) {
-    if (selectedImages.value.length >= maxMaterials) {
-      message.warning(`最多选择 ${maxMaterials} 个参考素材`)
+    if (selectedImages.value.length >= maxMaterials.value) {
+      message.warning(`最多选择 ${maxMaterials.value} 个参考素材`)
       break
     }
     await rememberImage(item)

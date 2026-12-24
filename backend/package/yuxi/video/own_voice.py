@@ -30,6 +30,7 @@ MAX_VOICE_SECONDS = 30
 ALLOWED_SUFFIXES = {".wav", ".mp3", ".m4a"}
 WAN_CLONE_MAX_SECONDS = 15
 WAN_REFERENCE_MAX_SECONDS = 15
+HAPPYWAN_CLONE_MAX_SECONDS = 45
 HAPPYWAN_REFERENCE_MAX_SECONDS = 45
 MODE_CLONE_MUX = "clone_mux"
 MODE_CLONE_DRIVE = "clone_drive"
@@ -41,11 +42,15 @@ def is_happywan_model(model_name: str) -> bool:
     return "happywan" in str(model_name or "").strip().lower()
 
 
+def clone_drive_max_seconds(model_name: str) -> int:
+    return HAPPYWAN_CLONE_MAX_SECONDS if is_happywan_model(model_name) else WAN_CLONE_MAX_SECONDS
+
+
 def own_voice_mode(*, model_name: str, duration_seconds: int, use_likeness: bool) -> str:
-    """画外音始终克隆后混音；本人形象 15 秒以内克隆驱动，超过 15 秒用参考音色。"""
+    """画外音始终克隆后混音；本人形象在模型克隆上限内驱动口型，超出后用参考音色。"""
     if not use_likeness:
         return MODE_CLONE_MUX
-    if int(duration_seconds or 0) <= WAN_CLONE_MAX_SECONDS:
+    if int(duration_seconds or 0) <= clone_drive_max_seconds(model_name):
         return MODE_CLONE_DRIVE
     return MODE_REFERENCE_TIMBRE
 
@@ -410,11 +415,13 @@ async def ensure_job_own_voice_audio(job_id: str) -> dict:
         seconds = await _audio_seconds(audio, ".wav")
         video_seconds = float((request.get("options") or {}).get("duration") or 0)
         if mode == MODE_CLONE_DRIVE:
-            minimum = 2 if is_happywan_model(str(request.get("model_name") or "")) else 1
-            if seconds < minimum or seconds > WAN_CLONE_MAX_SECONDS:
+            model_name = str(request.get("model_name") or "")
+            minimum = 2 if is_happywan_model(model_name) else 1
+            maximum = clone_drive_max_seconds(model_name)
+            if seconds < minimum or seconds > maximum:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"本人配音需要在 {minimum} 到 15 秒内，请缩短旁白后再生成",
+                    detail=f"本人配音需要在 {minimum} 到 {maximum} 秒内，请缩短旁白后再生成",
                 )
         elif video_seconds > 0 and seconds > video_seconds + 1:
             raise HTTPException(status_code=400, detail="本人配音超过视频时长，请缩短旁白后再生成")

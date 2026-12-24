@@ -46,6 +46,9 @@ from yuxi.video.talking_prompts import active_talking_prompt, render_talking_pro
 TALKING_ASPECT = "9:16"
 SCRIPT_CHAR_LIMIT = 1800
 MAX_TALKING_CASES = 6
+TALKING_SECONDS_PER_IMAGE = 4
+WAN_REFERENCE_IMAGE_MAX = 10
+HAPPYWAN_REFERENCE_IMAGE_MAX = 50
 CHAT_TIMEOUT_SECONDS = 180
 CHAT_TIMEOUT_ATTEMPTS = 2
 
@@ -66,6 +69,50 @@ async def own_voice_requested(db: AsyncSession, payload: dict) -> bool:
     if not bool(getattr(setting, "own_voice_enabled", True)):
         raise HTTPException(status_code=400, detail="本人声音未开启")
     return True
+
+
+def talking_max_cases_for_durations(seconds: list[int], *, model_name: str = "") -> int:
+    """口播按最长时长每张 4 秒计算可选案例图，且不超过模型一次能收的参考图。"""
+    longest = max((int(item) for item in seconds), default=0)
+    limit = max(1, longest // TALKING_SECONDS_PER_IMAGE) if longest else MAX_TALKING_CASES
+    if model_name:
+        limit = min(limit, model_reference_image_max(model_name))
+    return limit
+
+
+def model_reference_image_max(model_name: str) -> int:
+    from yuxi.video.own_voice import is_happywan_model
+
+    return HAPPYWAN_REFERENCE_IMAGE_MAX if is_happywan_model(model_name) else WAN_REFERENCE_IMAGE_MAX
+
+
+def require_model_reference_images(model_name: str, image_count: int) -> None:
+    maximum = model_reference_image_max(model_name)
+    if int(image_count) > maximum:
+        raise HTTPException(status_code=400, detail=f"当前模型一次最多接收 {maximum} 张参考图")
+
+
+async def talking_case_limit(db: AsyncSession) -> int:
+    await ensure_video_defaults(db)
+    rows = (await db.execute(select(VideoOption).where(VideoOption.group_code == "duration"))).scalars().all()
+    seconds = []
+    for row in rows:
+        if not row.enabled:
+            continue
+        try:
+            seconds.append(int(str(row.value)))
+        except (TypeError, ValueError):
+            continue
+    model = (
+        (
+            await db.execute(
+                select(VideoModel).where(VideoModel.enabled.is_(True)).order_by(VideoModel.sort_order).limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return talking_max_cases_for_durations(seconds, model_name=str(getattr(model, "model_name", "") or ""))
 
 
 def talking_narration_limit(seconds: int, *, own_voice: bool = False) -> int:
@@ -496,8 +543,9 @@ async def _chat_text(system: str, user: str) -> str:
 
 async def _case_images(db: AsyncSession, *, owner_uid: str, image_ids: list[str]) -> list[dict]:
     ids = [str(item).strip() for item in image_ids if str(item).strip()]
-    if not 1 <= len(ids) <= MAX_TALKING_CASES:
-        raise HTTPException(status_code=400, detail=f"请选择 1 到 {MAX_TALKING_CASES} 张案例图")
+    maximum = await talking_case_limit(db)
+    if not 1 <= len(ids) <= maximum:
+        raise HTTPException(status_code=400, detail=f"请选择 1 到 {maximum} 张案例图")
     if len(ids) != len(set(ids)):
         raise HTTPException(status_code=400, detail="案例图不能重复")
     return await _load_video_images(db, owner_uid=owner_uid, image_ids=ids, roles={item: "reference" for item in ids})
@@ -552,13 +600,14 @@ async def create_narration(db: AsyncSession, *, owner_uid: str, payload: dict) -
     }
 
 
-def _shot_count(value: object) -> int:
+async def _shot_count(db: AsyncSession, value: object) -> int:
     try:
         count = int(str(value))
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="请按案例图数量生成分镜") from exc
-    if not 1 <= count <= MAX_TALKING_CASES:
-        raise HTTPException(status_code=400, detail=f"分镜数量需在 1 到 {MAX_TALKING_CASES} 个")
+    maximum = await talking_case_limit(db)
+    if not 1 <= count <= maximum:
+        raise HTTPException(status_code=400, detail=f"分镜数量需在 1 到 {maximum} 个")
     return count
 
 
@@ -567,7 +616,7 @@ async def create_script(db: AsyncSession, payload: dict) -> dict:
     narration = str(payload.get("narration") or "").strip()
     if not narration:
         raise HTTPException(status_code=400, detail="请先生成或填写旁白")
-    room_count = _shot_count(payload.get("image_count"))
+    room_count = await _shot_count(db, payload.get("image_count"))
     use_likeness = bool(payload.get("use_likeness"))
     shot_count = room_count + (1 if use_likeness else 0)
     limit = talking_script_limit(seconds, shot_count)
@@ -827,6 +876,7 @@ async def create_talking_job(db: AsyncSession, *, owner_uid: str, payload: dict)
     cases, portrait, images = await _talking_assets(db, owner_uid=owner_uid, payload=payload)
     clarity = await _clarity(db, payload.get("clarity"))
     model = await _enabled_model(db, clarity)
+    require_model_reference_images(model.model_name, len(images))
     cover, cover_points = await _talking_cover(db, payload, cases)
     points = await _freeze_talking_points(
         db, owner_uid=owner_uid, model=model, seconds=seconds, clarity=clarity, cover_points=cover_points
@@ -900,6 +950,7 @@ async def create_talking_job_auto(db: AsyncSession, *, owner_uid: str, payload: 
     cases, portrait, images = await _talking_assets(db, owner_uid=owner_uid, payload=payload)
     clarity = await _clarity(db, payload.get("clarity"))
     model = await _enabled_model(db, clarity)
+    require_model_reference_images(model.model_name, len(images))
     cover, cover_points = await _talking_cover(db, payload, cases)
     points = await _freeze_talking_points(
         db, owner_uid=owner_uid, model=model, seconds=seconds, clarity=clarity, cover_points=cover_points

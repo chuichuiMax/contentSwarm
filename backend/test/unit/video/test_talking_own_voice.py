@@ -57,10 +57,13 @@ def test_wan_likeness_uses_timbre_after_15_seconds():
     assert own_voice_mode(model_name="wan3.0-video", duration_seconds=25, use_likeness=True) == MODE_REFERENCE_TIMBRE
 
 
-def test_happywan_likeness_clones_within_15_seconds_and_references_after():
+def test_happywan_likeness_clones_up_to_45_seconds():
     assert own_voice_mode(model_name="happywan", duration_seconds=10, use_likeness=True) == MODE_CLONE_DRIVE
     assert own_voice_mode(model_name="happywan", duration_seconds=12, use_likeness=True) == MODE_CLONE_DRIVE
-    assert own_voice_mode(model_name="HappyWan-prime", duration_seconds=45, use_likeness=True) == MODE_REFERENCE_TIMBRE
+    assert own_voice_mode(model_name="happywan", duration_seconds=25, use_likeness=True) == MODE_CLONE_DRIVE
+    assert own_voice_mode(model_name="happywan", duration_seconds=35, use_likeness=True) == MODE_CLONE_DRIVE
+    assert own_voice_mode(model_name="HappyWan-prime", duration_seconds=45, use_likeness=True) == MODE_CLONE_DRIVE
+    assert own_voice_mode(model_name="happywan", duration_seconds=46, use_likeness=True) == MODE_REFERENCE_TIMBRE
 
 
 def test_own_voice_prompt_marks_clone_and_timbre():

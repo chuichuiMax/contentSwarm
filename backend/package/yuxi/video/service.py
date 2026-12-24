@@ -57,6 +57,7 @@ TAG_GROUPS = (
 VISUAL_TAG_GROUP_CODES = ("camera", "rhythm", "light", "mood")
 OPTION_GROUPS = ("duration", "aspect", "clarity", "count")
 MAX_IMAGES = 8
+FREE_SECONDS_PER_IMAGE = 3
 AUDIO_BUCKET = "content-covers"
 
 
@@ -939,8 +940,66 @@ async def get_catalog(db: AsyncSession, *, include_disabled: bool = False) -> di
         "tag_groups": list(grouped_tags.values()),
         "tag_combos": [item.to_dict() for item in combos],
         "options": grouped_options,
+        "max_images": _max_images(options, models),
+        "talking_max_cases": _talking_max_cases(options, models),
         "audios": await _audio_dicts(db, audios),
     }
+
+
+def _enabled_duration_seconds(options: Sequence[VideoOption]) -> list[int]:
+    seconds = []
+    for option in options:
+        if option.group_code != "duration" or not option.enabled:
+            continue
+        try:
+            seconds.append(int(str(option.value)))
+        except (TypeError, ValueError):
+            continue
+    return seconds
+
+
+def _enabled_model_name(models: Sequence[VideoModel]) -> str:
+    enabled = [item for item in models if item.enabled]
+    return str(enabled[0].model_name) if enabled else ""
+
+
+def max_images_for_durations(seconds: list[int], *, model_name: str = "") -> int:
+    """自由创作按最长时长每张 3 秒计算可选参考图，且不超过模型一次能收的参考图。"""
+    from yuxi.video.talking import model_reference_image_max
+
+    longest = max((int(item) for item in seconds), default=0)
+    limit = max(1, longest // FREE_SECONDS_PER_IMAGE) if longest else MAX_IMAGES
+    if model_name:
+        limit = min(limit, model_reference_image_max(model_name))
+    return limit
+
+
+def _max_images(options: Sequence[VideoOption], models: Sequence[VideoModel]) -> int:
+    return max_images_for_durations(_enabled_duration_seconds(options), model_name=_enabled_model_name(models))
+
+
+def _talking_max_cases(options: Sequence[VideoOption], models: Sequence[VideoModel]) -> int:
+    from yuxi.video.talking import talking_max_cases_for_durations
+
+    return talking_max_cases_for_durations(_enabled_duration_seconds(options), model_name=_enabled_model_name(models))
+
+
+async def video_image_limit(db: AsyncSession) -> int:
+    await ensure_video_defaults(db)
+    options = (await db.execute(select(VideoOption).where(VideoOption.group_code == "duration"))).scalars().all()
+    model = (
+        (
+            await db.execute(
+                select(VideoModel).where(VideoModel.enabled.is_(True)).order_by(VideoModel.sort_order).limit(1)
+            )
+        )
+        .scalars()
+        .first()
+    )
+    return max_images_for_durations(
+        _enabled_duration_seconds(list(options)),
+        model_name=str(getattr(model, "model_name", "") or ""),
+    )
 
 
 async def update_settings(db: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
@@ -1469,8 +1528,9 @@ async def create_jobs(db: AsyncSession, *, owner_uid: str, payload: dict[str, An
     await ensure_video_defaults(db)
     catalog_quote = await quote_request(db, payload)
     image_ids = [str(item) for item in (payload.get("image_ids") or []) if str(item).strip()]
-    if not 1 <= len(image_ids) <= MAX_IMAGES:
-        raise HTTPException(status_code=400, detail=f"请选择 1 到 {MAX_IMAGES} 个参考素材")
+    maximum = await video_image_limit(db)
+    if not 1 <= len(image_ids) <= maximum:
+        raise HTTPException(status_code=400, detail=f"请选择 1 到 {maximum} 个参考素材")
     prompt = str(payload.get("prompt") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="请填写画面描述")
