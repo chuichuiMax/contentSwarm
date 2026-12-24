@@ -205,7 +205,7 @@ async def mp_pricing(frame_area: str = Query(...), _ctx: MpContext = Depends(get
 
 @mp.get("/content/viral-assets")
 async def mp_viral_assets(
-    content_type_code: str | None = Query(default=None, pattern=r"^CT0[1-7]$"),
+    content_type_code: str | None = Query(default=None, pattern=r"^CT0[1-8]$"),
     industry_slug: str | None = None,
     ready_only: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=100),

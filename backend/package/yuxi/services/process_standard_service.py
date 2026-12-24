@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yuxi.repositories.process_standard_repository import ProcessStandardRepository
+from yuxi.services.project_stage_service import ensure_default_project_stages, list_project_stage_names
 from yuxi.storage.postgres.models_business import User
 
 # 鸿扬 15 大高标准工艺系统配置表；仅写入缺失的 (工艺名称, 工艺详情)，删除自定义项不受影响。
@@ -88,12 +89,14 @@ DEFAULT_PROCESS_STANDARDS: tuple[tuple[str, str, bool], ...] = (
 class ProcessStandardCreate(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     detail: str = Field(min_length=1, max_length=255)
+    project_stages: list[str] = Field(default_factory=list)
     enabled: bool = True
 
 
 class ProcessStandardUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=64)
     detail: str | None = Field(default=None, min_length=1, max_length=255)
+    project_stages: list[str] | None = None
     enabled: bool | None = None
 
 
@@ -108,6 +111,14 @@ def _normalize_text(value: str, *, field: str) -> str:
     return normalized
 
 
+def normalize_project_stages(values: list[str] | None, available_stages: list[str] | tuple[str, ...]) -> list[str]:
+    selected = {str(item or "").strip() for item in (values or []) if str(item or "").strip()}
+    unknown = sorted(selected - set(available_stages))
+    if unknown:
+        raise _error(422, "PROCESS_STANDARD_INVALID_STAGE", f"项目阶段无效：{'、'.join(unknown)}")
+    return [stage for stage in available_stages if stage in selected]
+
+
 async def ensure_default_process_standards(db: AsyncSession) -> None:
     """补齐导入表中缺失的 (工艺名称, 工艺详情)。表内已有同键则跳过；删除导入表条目后再次加载会补回。"""
     repo = ProcessStandardRepository(db)
@@ -119,6 +130,7 @@ async def ensure_default_process_standards(db: AsyncSession) -> None:
                 "id": str(uuid.uuid4()),
                 "name": name,
                 "detail": detail,
+                "project_stages": [],
                 "enabled": enabled,
                 "created_by": "system",
             }
@@ -126,18 +138,24 @@ async def ensure_default_process_standards(db: AsyncSession) -> None:
 
 
 async def list_process_standards(
-    db: AsyncSession, keyword: str | None = None, name: str | None = None
+    db: AsyncSession,
+    keyword: str | None = None,
+    name: str | None = None,
+    project_stage: str | None = None,
 ) -> dict[str, Any]:
     await ensure_default_process_standards(db)
+    await ensure_default_project_stages(db)
     repo = ProcessStandardRepository(db)
     items = await repo.list_items(
         keyword=keyword.strip() if keyword else None,
         name=name.strip() if name else None,
+        project_stage=project_stage.strip() if project_stage else None,
     )
     names = await repo.list_names()
     return {
         "process_standards": [item.to_dict() for item in items],
         "names": names,
+        "project_stage_options": await list_project_stage_names(db),
         "total": len(items),
     }
 
@@ -152,13 +170,31 @@ async def list_enabled_process_names_by_type(db: AsyncSession) -> dict[str, list
     return await ProcessStandardRepository(db).list_enabled_names_by_type()
 
 
-async def create_process_standard(
-    db: AsyncSession, user: User, payload: ProcessStandardCreate
-) -> dict[str, Any]:
+async def list_enabled_process_catalog(db: AsyncSession) -> list[dict[str, Any]]:
+    await ensure_default_process_standards(db)
+    available_stages = await list_project_stage_names(db)
+    catalog: list[dict[str, Any]] = []
+    for item in await ProcessStandardRepository(db).list_enabled_catalog():
+        selected = {str(stage or "").strip() for stage in (item.project_stages or []) if str(stage or "").strip()}
+        stages = [stage for stage in available_stages if stage in selected]
+        if not stages:
+            continue
+        catalog.append(
+            {
+                "name": item.name,
+                "detail": item.detail,
+                "project_stages": stages,
+            }
+        )
+    return catalog
+
+
+async def create_process_standard(db: AsyncSession, user: User, payload: ProcessStandardCreate) -> dict[str, Any]:
     await ensure_default_process_standards(db)
     repo = ProcessStandardRepository(db)
     name = _normalize_text(payload.name, field="工艺名称")
     detail = _normalize_text(payload.detail, field="工艺详情")
+    project_stages = normalize_project_stages(payload.project_stages, await list_project_stage_names(db))
     if await repo.get_by_name_detail(name, detail):
         raise _error(409, "PROCESS_STANDARD_EXISTS", "该工艺标准已存在")
     try:
@@ -167,6 +203,7 @@ async def create_process_standard(
                 "id": str(uuid.uuid4()),
                 "name": name,
                 "detail": detail,
+                "project_stages": project_stages,
                 "enabled": payload.enabled,
                 "created_by": str(user.uid),
             }
@@ -176,9 +213,7 @@ async def create_process_standard(
     return {"process_standard": item.to_dict()}
 
 
-async def update_process_standard(
-    db: AsyncSession, item_id: str, payload: ProcessStandardUpdate
-) -> dict[str, Any]:
+async def update_process_standard(db: AsyncSession, item_id: str, payload: ProcessStandardUpdate) -> dict[str, Any]:
     repo = ProcessStandardRepository(db)
     item = await repo.get(item_id)
     if item is None:
@@ -188,6 +223,8 @@ async def update_process_standard(
         data["name"] = _normalize_text(data["name"], field="工艺名称")
     if "detail" in data:
         data["detail"] = _normalize_text(data["detail"], field="工艺详情")
+    if "project_stages" in data:
+        data["project_stages"] = normalize_project_stages(data["project_stages"], await list_project_stage_names(db))
     next_name = data.get("name", item.name)
     next_detail = data.get("detail", item.detail)
     if next_name != item.name or next_detail != item.detail:

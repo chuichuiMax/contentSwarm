@@ -17,7 +17,9 @@ const CONTENT_TYPE_TO_CODE = {
   装修知识科普: 'CT06',
   知识科普: 'CT06',
   人设自荐: 'CT07',
-  装修人设自荐: 'CT07'
+  装修人设自荐: 'CT07',
+  开工: 'CT08',
+  开工记录: 'CT08'
 }
 const STAGE_CRAFT_TOPICS = {
   水电阶段: '水电施工与隐蔽验收',
@@ -37,12 +39,17 @@ const regionText = (value) => {
 }
 
 const compactList = (...values) => {
-  const items = values.flatMap((value) => (Array.isArray(value) ? value : [value])).map(text).filter(Boolean)
+  const items = values
+    .flatMap((value) => (Array.isArray(value) ? value : [value]))
+    .map(text)
+    .filter(Boolean)
   return items.length ? [...new Set(items)] : undefined
 }
 
 const compactFacts = (facts) =>
-  Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined && value !== ''))
+  Object.fromEntries(
+    Object.entries(facts).filter(([, value]) => value !== undefined && value !== '')
+  )
 
 const lockFrameArea = (raw, seed) => {
   const value = text(raw)
@@ -138,20 +145,30 @@ const buildFacts = (typeName, persona, businessVariables, audienceTags = null) =
       : `看懂${processType || style || '装修工艺'}该怎么判断`
   } else if (isPersona) {
     process = compactList(job ? `${job}服务` : `${BRAND_POSITIONING}服务`)
-    result = [region && job ? `${region}${job}` : job || region, years ? `从业${years}` : '', '可对接咨询']
+    result = [
+      region && job ? `${region}${job}` : job || region,
+      years ? `从业${years}` : '',
+      '可对接咨询'
+    ]
       .filter(Boolean)
       .join('，')
   } else if (isCraft) {
     process = craftParts
-    result = [projectStage, processName ? `按工艺规范落实${processName}` : ''].filter(Boolean).join('')
+    result = [projectStage, processName ? `按工艺规范落实${processName}` : '']
+      .filter(Boolean)
+      .join('')
   } else {
     process = compactList(style, frameArea) || compactList(`${BRAND_POSITIONING}交付`)
-    result = [community, lockedArea || frameArea, style, `施工${CONSTRUCTION_BRAND}`].filter(Boolean).join(' ')
+    result = [community, lockedArea || frameArea, style, `施工${CONSTRUCTION_BRAND}`]
+      .filter(Boolean)
+      .join(' ')
   }
   const personaFact = buildPersonaFact(persona, isPersona ? { job, years, region } : {})
   const audience =
     Array.isArray(audienceTags) && audienceTags.length
-      ? compactList(household, ...audienceTags) || [...new Set(audienceTags.map(text).filter(Boolean))]
+      ? compactList(household, ...audienceTags) || [
+          ...new Set(audienceTags.map(text).filter(Boolean))
+        ]
       : compactList(household, audienceTarget) || compactList('装修业主')
   return compactFacts({
     persona_fact: personaFact ? `${personaFact}。` : undefined,
@@ -161,7 +178,9 @@ const buildFacts = (typeName, persona, businessVariables, audienceTags = null) =
     product: isPersona
       ? `${BRAND_NAME}${job || BRAND_POSITIONING}服务`
       : isKnowledge
-        ? processName || processType || (community ? `${community}${BRAND_POSITIONING}项目` : `${BRAND_POSITIONING}项目`)
+        ? processName ||
+          processType ||
+          (community ? `${community}${BRAND_POSITIONING}项目` : `${BRAND_POSITIONING}项目`)
         : community
           ? `${community}${BRAND_POSITIONING}项目`
           : `${BRAND_POSITIONING}项目`,

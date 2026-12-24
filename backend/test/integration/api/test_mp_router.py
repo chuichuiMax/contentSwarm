@@ -168,6 +168,14 @@ async def test_mp_sms_login_me_schema_and_pc_token_isolation(test_client, admin_
         assert viral_assets.status_code == 200, viral_assets.text
         assert "items" in viral_assets.json()
 
+        start_work_viral = await test_client.get(
+            "/api/mp/content/viral-assets",
+            headers=mp_headers,
+            params={"content_type_code": "CT08", "ready_only": True},
+        )
+        assert start_work_viral.status_code == 200, start_work_viral.text
+        assert "items" in start_work_viral.json()
+
         profile = await test_client.get("/api/mp/auth/profile", headers=mp_headers)
         assert profile.status_code == 200, profile.text
         assert profile.json()["employee"]["login_account"] == phone

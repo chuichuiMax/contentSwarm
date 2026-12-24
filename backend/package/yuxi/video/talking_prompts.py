@@ -47,8 +47,19 @@ REQUIRED_TOKENS = {
     },
 }
 
-_NARRATION_RULE = "直接对观众说。不要写图1、第一张、这张图片、参考图这类字，序号只用于排序。不要标题，不要分点，不要解释。"
+_NARRATION_RULE = (
+    "直接对观众说。不要写图1、第一张、这张图片、参考图这类字，序号只用于排序。"
+    "不要标题，不要分点，不要解释。"
+    "开场直接介绍空间、风格或亮点，"
+    "不要使用「推开这扇门」「推开门走进去」这类说法。"
+)
 _SCRIPT_RULE = "每个镜头单独成段，格式固定为三行：镜N｜约X秒、画面、台词。不要并成一整段口播稿。不要写图1、第一张、这张图片、参考图。"
+LIKENESS_CLEAR_PATH_SCRIPT = "人物只在空地上站立或走动，绕开沙发、茶几、桌椅和柜子，不要坐下，不要从家具或墙里穿过去。"
+LIKENESS_CLEAR_PATH_VIDEO = (
+    "人物只走空地，绕开沙发、茶几、桌椅和柜子。"
+    "身体不能穿过家具、墙面或台面。不要坐下，不要从沙发上走过。脚始终踩在地面上。"
+)
+LIKENESS_SPEECH_PACE_VIDEO = "讲解语速稍快、连贯，不要拖腔，不要把一句台词拆开慢慢说。"
 
 SEED_NARRATION = {
     PRESENCE_LIKENESS: (
@@ -70,6 +81,7 @@ SEED_SCRIPT = {
         "你写设计师探家分镜。全片只有同一个出镜人，每一个镜头都由这个人在对应房屋空间里亲自讲解，"
         "不要画外音，不要没有人的空镜。"
         "人物自然站立、行走、转身或抬手介绍，并看向镜头。人物融入房间，不要用形象照原来的背景。"
+        f"{LIKENESS_CLEAR_PATH_SCRIPT}"
         "镜1是这个人在第一个房屋空间里的开场，台词用一句话开始介绍这套房子，不要做自我介绍。"
         "从镜2起仍是同一个人在对应空间里讲解，画面写该空间、人物动作和镜头运动，台词继续介绍房屋。"
         f"{_SCRIPT_RULE}"
@@ -91,12 +103,14 @@ SEED_VIDEO = {
         "{镜头对应}\n"
         "人物自然站立、行走、转身、抬手介绍空间，与镜头保持自然的眼神交流。\n"
         "人物真实融入室内环境，光影方向一致，身体比例自然，脚部与地面真实接触，不要抠图贴边。\n"
+        f"{LIKENESS_CLEAR_PATH_VIDEO}\n"
         "全程使用同一位{声线}，普通话，语气专业、亲切、自然，有真实设计师讲解的感觉。\n"
+        f"{LIKENESS_SPEECH_PACE_VIDEO}\n"
         "每一句台词均由画面中的人物亲口说出，嘴唇动作与中文台词精准同步，说完即停，不要另加一句。\n"
         "使用提供的住宅照片作为对应场景参考，严格保持原有室内装修、家具、空间布局、材质、木纹、灯光及软装陈设，不要改成另一套风格。\n"
         "采用专业稳定器跟拍，人物中景为主，结合缓慢推进、横向移动和跟随运镜。保持真实家装纪录片摄影质感。\n"
         "禁止人物换脸、服装变化、声线变化、额外人物、画外旁白、纯空间空镜、嘴型不同步、"
-        "家具变形、空间结构改变、手指异常和镜头剧烈晃动、字幕和水印。\n"
+        "人物穿模、身体穿过家具、家具变形、空间结构改变、手指异常和镜头剧烈晃动、字幕和水印。\n"
         "{分镜}"
     ),
     PRESENCE_VOICEOVER: (
@@ -221,6 +235,23 @@ async def ensure_talking_prompts(db: AsyncSession) -> None:
                 sort_order=seed["sort_order"],
             )
         )
+    opening_rule = "开场直接介绍空间、风格或亮点，不要使用「推开这扇门」「推开门走进去」这类说法。"
+    rows = (await db.execute(select(TalkingPrompt))).scalars().all()
+    for row in rows:
+        prompt = row.narration_prompt or ""
+        if opening_rule not in prompt:
+            row.narration_prompt = f"{prompt.rstrip()}{opening_rule}"
+        if row.presence != PRESENCE_LIKENESS:
+            continue
+        script = row.script_prompt or ""
+        if LIKENESS_CLEAR_PATH_SCRIPT not in script:
+            row.script_prompt = f"{script.rstrip()}{LIKENESS_CLEAR_PATH_SCRIPT}"
+        video = row.video_prompt or ""
+        if LIKENESS_CLEAR_PATH_VIDEO not in video:
+            row.video_prompt = f"{video.rstrip()}\n{LIKENESS_CLEAR_PATH_VIDEO}"
+            video = row.video_prompt
+        if LIKENESS_SPEECH_PACE_VIDEO not in video:
+            row.video_prompt = f"{video.rstrip()}\n{LIKENESS_SPEECH_PACE_VIDEO}"
     await db.flush()
 
 
@@ -238,8 +269,10 @@ def _with_preview(row: TalkingPrompt) -> dict[str, Any]:
 async def list_talking_prompts(db: AsyncSession) -> list[dict[str, Any]]:
     await ensure_talking_prompts(db)
     rows = (
-        await db.execute(select(TalkingPrompt).order_by(TalkingPrompt.sort_order, TalkingPrompt.created_at))
-    ).scalars().all()
+        (await db.execute(select(TalkingPrompt).order_by(TalkingPrompt.sort_order, TalkingPrompt.created_at)))
+        .scalars()
+        .all()
+    )
     return [_with_preview(row) for row in rows]
 
 
@@ -247,13 +280,17 @@ async def active_talking_prompt(db: AsyncSession, *, use_likeness: bool) -> Talk
     await ensure_talking_prompts(db)
     presence = PRESENCE_LIKENESS if use_likeness else PRESENCE_VOICEOVER
     row = (
-        await db.execute(
-            select(TalkingPrompt)
-            .where(TalkingPrompt.presence == presence, TalkingPrompt.enabled.is_(True))
-            .order_by(TalkingPrompt.sort_order, TalkingPrompt.created_at)
-            .limit(1)
+        (
+            await db.execute(
+                select(TalkingPrompt)
+                .where(TalkingPrompt.presence == presence, TalkingPrompt.enabled.is_(True))
+                .order_by(TalkingPrompt.sort_order, TalkingPrompt.created_at)
+                .limit(1)
+            )
         )
-    ).scalars().first()
+        .scalars()
+        .first()
+    )
     if row is None:
         label = PRESENCE_LABELS[presence]
         raise HTTPException(status_code=400, detail=f"请先在视频配置启用一条{label}的口播提示词")
@@ -269,14 +306,20 @@ def _clean_name(value: object) -> str:
     return name
 
 
-async def save_talking_prompt(db: AsyncSession, payload: dict[str, Any], prompt_id: str | None = None) -> dict[str, Any]:
+async def save_talking_prompt(
+    db: AsyncSession, payload: dict[str, Any], prompt_id: str | None = None
+) -> dict[str, Any]:
     await ensure_talking_prompts(db)
     row = await db.get(TalkingPrompt, prompt_id) if prompt_id else None
     if prompt_id and row is None:
         raise HTTPException(status_code=404, detail="口播提示词不存在")
     presence = str(payload.get("presence") or (row.presence if row else "")).strip()
-    narration_prompt = str(payload.get("narration_prompt") if "narration_prompt" in payload else (row.narration_prompt if row else ""))
-    script_prompt = str(payload.get("script_prompt") if "script_prompt" in payload else (row.script_prompt if row else ""))
+    narration_prompt = str(
+        payload.get("narration_prompt") if "narration_prompt" in payload else (row.narration_prompt if row else "")
+    )
+    script_prompt = str(
+        payload.get("script_prompt") if "script_prompt" in payload else (row.script_prompt if row else "")
+    )
     video_prompt = str(payload.get("video_prompt") if "video_prompt" in payload else (row.video_prompt if row else ""))
     validate_talking_prompt(
         presence=presence,
@@ -297,7 +340,9 @@ async def save_talking_prompt(db: AsyncSession, payload: dict[str, Any], prompt_
     elif not prompt_id:
         row.enabled = True
     try:
-        row.sort_order = int(payload.get("sort_order") if payload.get("sort_order") is not None else row.sort_order or 0)
+        row.sort_order = int(
+            payload.get("sort_order") if payload.get("sort_order") is not None else row.sort_order or 0
+        )
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="排序需要是数字") from exc
     row.updated_at = utc_now_naive()
@@ -315,7 +360,9 @@ async def delete_talking_prompt(db: AsyncSession, prompt_id: str) -> None:
     await db.flush()
 
 
-async def upload_talking_example(db: AsyncSession, prompt_id: str, *, data: bytes, filename: str, content_type: str) -> dict[str, Any]:
+async def upload_talking_example(
+    db: AsyncSession, prompt_id: str, *, data: bytes, filename: str, content_type: str
+) -> dict[str, Any]:
     row = await db.get(TalkingPrompt, prompt_id)
     if row is None:
         raise HTTPException(status_code=404, detail="口播提示词不存在")

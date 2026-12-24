@@ -12,17 +12,41 @@
           <span>封面附加积分</span>
           <a-input-number v-model:value="settings.cover_points" :min="0" />
         </div>
+        <div class="field">
+          <span>本人声音</span>
+          <a-switch
+            v-model:checked="settings.own_voice_enabled"
+            checked-children="开"
+            un-checked-children="关"
+          />
+        </div>
+        <p class="hint">打开后，PC 和小程序口播页才显示本人声音开关。</p>
         <a-button type="primary" @click="saveSettings">保存</a-button>
       </a-tab-pane>
 
       <a-tab-pane key="subtitle" tab="字幕">
-        <p class="hint">成片压字幕时全站共用一套。前三套是思源黑体粗体加描边。居中点题是思源黑体白字、黑色投影，左右居中，离底部 35%，出现和消失都渐变透明度。左浅右深只是预览。停用的样式不能再被选中。</p>
+        <div class="field">
+          <span>视频字幕</span>
+          <a-switch
+            v-model:checked="settings.subtitle_switch_enabled"
+            checked-children="开"
+            un-checked-children="关"
+          />
+        </div>
+        <p class="hint">打开后，PC 和小程序生产页才显示字幕开关。</p>
+        <p class="hint">
+          成片压字幕时全站共用一套。前三套是思源黑体粗体加描边。居中点题是思源黑体白字、黑色投影，左右居中，离底部
+          35%，出现和消失都渐变透明度。左浅右深只是预览。停用的样式不能再被选中。
+        </p>
         <div class="style-grid">
           <div
             v-for="item in subtitleStyles"
             :key="item.id"
             class="style-card"
-            :class="{ selected: settings.subtitle_style === item.id, disabled: item.enabled === false }"
+            :class="{
+              selected: settings.subtitle_style === item.id,
+              disabled: item.enabled === false
+            }"
             @click="selectSubtitleStyle(item)"
           >
             <div class="style-head">
@@ -35,10 +59,14 @@
                 @change="onSubtitleStyleEnabled(item)"
               />
             </div>
-            <span class="style-sample" :style="sampleStyle(item)">{{ item.sample || '藤编吊灯暖木桌椅' }}</span>
+            <span class="style-sample" :style="sampleStyle(item)">{{
+              item.sample || '藤编吊灯暖木桌椅'
+            }}</span>
           </div>
         </div>
-        <p class="hint">上半段给识图写字幕。打开生成字幕后，成片按上面选中的样式压字，不再把下半段发给视频模型。</p>
+        <p class="hint">
+          上半段给识图写字幕。打开生成字幕后，成片按上面选中的样式压字，不再把下半段发给视频模型。
+        </p>
         <a-textarea v-model:value="settings.subtitle_prompt" :rows="12" />
         <a-button type="primary" class="save-subtitle" @click="saveSettings">保存</a-button>
       </a-tab-pane>
@@ -53,7 +81,11 @@
             </a-select>
           </label>
           <p class="hint">
-            {{ item.provider === 'keenlight' ? '走网关地址，模型名填 wan3.0-video 或 wan3.0-video-prime。不使用业务空间。' : '走阿里云业务空间域名。现有北京万相保持这一套。' }}
+            {{
+              item.provider === 'keenlight'
+                ? '走网关地址，模型名填 wan3.0-video 或 wan3.0-video-prime。不使用业务空间。'
+                : '走阿里云业务空间域名。现有北京万相保持这一套。'
+            }}
           </p>
           <label>
             <span>显示名称</span>
@@ -61,7 +93,11 @@
           </label>
           <label>
             <span>模型名</span>
-            <a-input v-model:value="item.model_name" placeholder="wan3.0-video" @change="onModelNameChange(item)" />
+            <a-input
+              v-model:value="item.model_name"
+              placeholder="wan3.0-video"
+              @change="onModelNameChange(item)"
+            />
           </label>
           <div class="rate-block">
             <span>每秒积分</span>
@@ -69,7 +105,10 @@
               <span>{{ level }}</span>
               <a-input-number v-model:value="item.point_rates[level]" :min="0" :step="0.001" />
             </div>
-            <p class="hint">按秒计费。模型名是 wan3.0-video 或 wan3.0-video-prime 时，会带出平台对应售价。音乐和封面仍另加。</p>
+            <p class="hint">
+              按秒计费。模型名是 wan3.0-video 或 wan3.0-video-prime
+              时，会带出平台对应售价。音乐和封面仍另加。
+            </p>
           </div>
           <label v-if="item.provider === 'keenlight'">
             <span>网关地址</span>
@@ -90,7 +129,11 @@
             <a-input-password v-model:value="item.api_key" placeholder="留空则不修改密钥" />
           </label>
           <div class="model-actions">
-            <a-switch v-model:checked="item.enabled" checked-children="启用" un-checked-children="停用" />
+            <a-switch
+              v-model:checked="item.enabled"
+              checked-children="启用"
+              un-checked-children="停用"
+            />
             <a-button type="primary" @click="saveModel(item)">保存</a-button>
           </div>
         </div>
@@ -115,7 +158,9 @@
             <span>API Key</span>
             <a-input-password
               v-model:value="settings.cover_api_key"
-              :placeholder="catalog.cover_api_key_configured ? '已配置，留空则保留原密钥' : '请输入 API Key'"
+              :placeholder="
+                catalog.cover_api_key_configured ? '已配置，留空则保留原密钥' : '请输入 API Key'
+              "
             />
           </label>
           <div class="model-actions">
@@ -126,12 +171,44 @@
       </a-tab-pane>
 
       <a-tab-pane key="tags" tab="标签">
+        <h3 class="combo-title">标签组合</h3>
+        <p class="pane-hint">
+          每个组合需要同时包含运镜、节奏、光影和氛围。生产页以「视频风格」显示，点风格名后会选中该组合里的标签。画面描述和运镜标签默认收起，点「修改」再展开。可改名称和包含的标签，也可新增组合。
+        </p>
+        <div v-for="item in tagCombos" :key="item.id" class="block combo-block">
+          <a-input v-model:value="item.name" placeholder="组合名" />
+          <a-select
+            v-model:value="item.tag_ids"
+            mode="multiple"
+            :options="visualTagOptions"
+            placeholder="选择运镜、节奏、光影和氛围标签"
+          />
+          <a-input-number v-model:value="item.sort_order" :min="0" />
+          <a-switch
+            v-model:checked="item.enabled"
+            checked-children="启用"
+            un-checked-children="停用"
+          />
+          <a-button type="primary" @click="saveTagCombo(item)">保存</a-button>
+          <a-button v-if="!String(item.id).startsWith('new-')" danger @click="removeTagCombo(item)"
+            >删除</a-button
+          >
+        </div>
+        <a-button @click="addTagCombo">新增组合</a-button>
         <a-tabs v-model:activeKey="tagGroup">
           <a-tab-pane v-for="group in tagGroups" :key="group.code" :tab="group.name">
             <div v-for="item in tagsOf(group.code)" :key="item.id" class="block">
               <a-input v-model:value="item.name" placeholder="标签名" />
-              <a-input v-model:value="item.prompt_text" class="tag-sentence" placeholder="写入画面描述的句子，音频标签留空" />
-              <a-switch v-model:checked="item.enabled" checked-children="启用" un-checked-children="停用" />
+              <a-input
+                v-model:value="item.prompt_text"
+                class="tag-sentence"
+                placeholder="写入画面描述的句子，音频标签留空"
+              />
+              <a-switch
+                v-model:checked="item.enabled"
+                checked-children="启用"
+                un-checked-children="停用"
+              />
               <a-button type="primary" @click="saveTag(item)">保存</a-button>
             </div>
             <a-button @click="addTag(group.code)">新增标签</a-button>
@@ -140,24 +217,38 @@
       </a-tab-pane>
 
       <a-tab-pane v-for="group in optionGroups" :key="group.code" :tab="group.name">
-        <p v-if="group.code === 'duration'" class="pane-hint">时长这里的积分不再计入价格。视频价格按模型的每秒积分乘以秒数。</p>
+        <p v-if="group.code === 'duration'" class="pane-hint">
+          时长这里的积分不再计入价格。视频价格按模型的每秒积分乘以秒数。
+        </p>
         <p class="pane-hint">排序数字越小越靠前。生产页按这个顺序显示选项。</p>
         <div v-for="item in optionsOf(group.code)" :key="item.id" class="block">
           <a-input v-model:value="item.value" placeholder="值" />
           <a-input v-model:value="item.label" placeholder="显示名" />
           <a-input-number v-model:value="item.points" :min="0" placeholder="积分" />
           <a-input-number v-model:value="item.sort_order" :min="0" placeholder="排序" />
-          <a-switch v-model:checked="item.enabled" checked-children="启用" un-checked-children="停用" />
-          <a-switch v-model:checked="item.is_default" checked-children="默认" un-checked-children="非默认" />
+          <a-switch
+            v-model:checked="item.enabled"
+            checked-children="启用"
+            un-checked-children="停用"
+          />
+          <a-switch
+            v-model:checked="item.is_default"
+            checked-children="默认"
+            un-checked-children="非默认"
+          />
         </div>
         <div class="pane-save">
           <a-button @click="addOption(group.code)">新增选项</a-button>
-          <a-button type="primary" :loading="savingOptions" @click="saveOptionGroup(group.code)">保存</a-button>
+          <a-button type="primary" :loading="savingOptions" @click="saveOptionGroup(group.code)"
+            >保存</a-button
+          >
         </div>
       </a-tab-pane>
 
       <a-tab-pane key="talking" tab="口播提示词">
-        <p class="hint">有人物和没有人物分开保存。花括号里的词会在生成时换成当次的时长、声线、镜头和分镜，不要写死青年男声或西装。</p>
+        <p class="hint">
+          有人物和没有人物分开保存。花括号里的词会在生成时换成当次的时长、声线、镜头和分镜，不要写死青年男声或西装。
+        </p>
         <a-button type="primary" @click="openTalkingPrompt()">新增</a-button>
         <div v-for="item in talkingPrompts" :key="item.id" class="talking-prompt-row">
           <div class="talking-prompt-main">
@@ -166,14 +257,24 @@
               <span>{{ item.presence === 'likeness' ? '有人物' : '没有人物' }}</span>
               <span>{{ item.enabled ? '启用' : '停用' }}</span>
             </div>
-            <video v-if="item.preview_url" class="talking-example" :src="item.preview_url" controls preload="metadata" />
+            <video
+              v-if="item.preview_url"
+              class="talking-example"
+              :src="item.preview_url"
+              controls
+              preload="metadata"
+            />
             <span v-else class="hint">还没有案例视频</span>
           </div>
           <div class="model-actions">
             <a-button type="primary" size="small" @click="openTalkingPrompt(item)">编辑</a-button>
             <label class="upload-example">
               上传案例视频
-              <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" @change="uploadTalkingExample(item, $event)" />
+              <input
+                type="file"
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                @change="uploadTalkingExample(item, $event)"
+              />
             </label>
             <a-button size="small" @click="removeTalkingPrompt(item)">删除</a-button>
           </div>
@@ -185,7 +286,12 @@
           <a-input v-model:value="audioName" placeholder="音频名称" />
           <label class="upload-tag">
             <span>标签</span>
-            <a-select v-model:value="audioTagNames" mode="tags" :options="audioTagOptions" placeholder="选择或输入，如轻音乐" />
+            <a-select
+              v-model:value="audioTagNames"
+              mode="tags"
+              :options="audioTagOptions"
+              placeholder="选择或输入，如轻音乐"
+            />
           </label>
           <input ref="audioInput" type="file" accept="audio/*" @change="onAudio" />
           <a-button type="primary" @click="uploadAudio">上传</a-button>
@@ -206,19 +312,33 @@
           </div>
           <label class="audio-field">
             <span>标签</span>
-            <a-select v-model:value="record.tag_names" mode="tags" :options="audioTagOptions" placeholder="填写标签" />
+            <a-select
+              v-model:value="record.tag_names"
+              mode="tags"
+              :options="audioTagOptions"
+              placeholder="填写标签"
+            />
           </label>
           <div class="audio-meta">
             <span>{{ record.uploader_name || '—' }}</span>
             <span>{{ formatDateTime(record.created_at) }}</span>
           </div>
-          <a-switch v-model:checked="record.enabled" checked-children="启用" un-checked-children="停用" />
+          <a-switch
+            v-model:checked="record.enabled"
+            checked-children="启用"
+            un-checked-children="停用"
+          />
           <a-button type="primary" size="small" @click="saveAudio(record)">保存</a-button>
         </div>
       </a-tab-pane>
     </a-tabs>
 
-    <a-modal v-model:open="talkingModalOpen" :title="talkingForm.id ? '编辑口播提示词' : '新增口播提示词'" :footer="null" width="760px">
+    <a-modal
+      v-model:open="talkingModalOpen"
+      :title="talkingForm.id ? '编辑口播提示词' : '新增口播提示词'"
+      :footer="null"
+      width="760px"
+    >
       <div class="talking-form">
         <label>
           <span>名称</span>
@@ -237,7 +357,11 @@
         </label>
         <div class="field">
           <span>状态</span>
-          <a-switch v-model:checked="talkingForm.enabled" checked-children="启用" un-checked-children="停用" />
+          <a-switch
+            v-model:checked="talkingForm.enabled"
+            checked-children="启用"
+            un-checked-children="停用"
+          />
         </div>
         <div v-for="field in talkingFields" :key="field.key">
           <div class="talking-field-head">
@@ -255,7 +379,9 @@
           <a-textarea v-model:value="talkingForm[field.key]" :rows="field.rows" />
         </div>
         <div class="model-actions">
-          <a-button type="primary" :loading="talkingSaving" @click="saveTalkingPrompt">保存</a-button>
+          <a-button type="primary" :loading="talkingSaving" @click="saveTalkingPrompt"
+            >保存</a-button
+          >
         </div>
       </div>
     </a-modal>
@@ -278,6 +404,8 @@ const settings = reactive({
   subtitle_style: 'white-black',
   audio_points: 0,
   cover_points: 8,
+  own_voice_enabled: true,
+  subtitle_switch_enabled: false,
   cover_model_name: 'qwen-image-3.0',
   cover_workspace_id: '',
   cover_api_key: '',
@@ -377,6 +505,17 @@ function sampleStyle(item) {
 function tagsOf(code) {
   return (catalog.value.tag_groups || []).find((item) => item.code === code)?.tags || []
 }
+const tagCombos = computed(() => catalog.value.tag_combos || [])
+const visualTagOptions = computed(() =>
+  tagGroups
+    .filter((group) => group.code !== 'audio')
+    .map((group) => ({
+      label: group.name,
+      options: tagsOf(group.code)
+        .filter((item) => item.id && !String(item.id).startsWith('new-'))
+        .map((item) => ({ label: item.name, value: item.id }))
+    }))
+)
 function optionsOf(code) {
   return catalog.value.options?.[code] || []
 }
@@ -475,7 +614,12 @@ async function load() {
   stopPreview()
   catalog.value = await videoApi.config()
   for (const item of catalog.value.models || []) {
-    item.point_rates = { '480P': 3.024, '720P': 6.552, '1080P': 14.112, ...(item.point_rates || {}) }
+    item.point_rates = {
+      '480P': 3.024,
+      '720P': 6.552,
+      '1080P': 14.112,
+      ...(item.point_rates || {})
+    }
   }
   settings.default_prompt = catalog.value.default_prompt || ''
   settings.subtitle_prompt = catalog.value.subtitle_prompt || ''
@@ -485,6 +629,8 @@ async function load() {
   }
   settings.audio_points = catalog.value.audio_points || 0
   settings.cover_points = catalog.value.cover_points ?? 8
+  settings.own_voice_enabled = catalog.value.own_voice_enabled !== false
+  settings.subtitle_switch_enabled = catalog.value.subtitle_switch_enabled === true
   settings.cover_model_name = catalog.value.cover_model_name || 'qwen-image-3.0'
   settings.cover_workspace_id = catalog.value.cover_workspace_id || ''
   settings.cover_region = catalog.value.cover_region || 'cn-beijing'
@@ -503,10 +649,14 @@ async function saveSettings() {
       (catalog.value.subtitle_styles || []).map((item) => [item.id, item.enabled !== false])
     ),
     audio_points: settings.audio_points,
-    cover_points: settings.cover_points
+    cover_points: settings.cover_points,
+    own_voice_enabled: settings.own_voice_enabled,
+    subtitle_switch_enabled: settings.subtitle_switch_enabled
   }
   catalog.value = await videoApi.updateSettings(payload)
   settings.subtitle_style = catalog.value.subtitle_style || settings.subtitle_style
+  settings.own_voice_enabled = catalog.value.own_voice_enabled !== false
+  settings.subtitle_switch_enabled = catalog.value.subtitle_switch_enabled === true
   message.success('已保存')
 }
 async function saveCoverModel() {
@@ -540,7 +690,13 @@ function addModel() {
     workspace_id: '',
     region: 'cn-beijing',
     base_url: 'http://8.136.134.29:18080/wan',
-    point_rates: { ...(catalog.value.point_rate_presets?.['wan3.0-video'] || { '480P': 3.024, '720P': 6.552, '1080P': 14.112 }) },
+    point_rates: {
+      ...(catalog.value.point_rate_presets?.['wan3.0-video'] || {
+        '480P': 3.024,
+        '720P': 6.552,
+        '1080P': 14.112
+      })
+    },
     api_key: '',
     enabled: true
   })
@@ -576,7 +732,10 @@ async function saveModel(item) {
   await load()
 }
 async function saveTag(item) {
-  await videoApi.saveTag({ ...item, group_code: item.group_code || tagGroup.value }, String(item.id).startsWith('new-') ? null : item.id)
+  await videoApi.saveTag(
+    { ...item, group_code: item.group_code || tagGroup.value },
+    String(item.id).startsWith('new-') ? null : item.id
+  )
   message.success('标签已保存')
   await load()
 }
@@ -598,10 +757,45 @@ async function saveOptionGroup(code) {
     savingOptions.value = false
   }
 }
+async function saveTagCombo(item) {
+  await videoApi.saveTagCombo(
+    {
+      name: item.name,
+      tag_ids: item.tag_ids || [],
+      enabled: item.enabled !== false,
+      sort_order: item.sort_order || 0
+    },
+    String(item.id).startsWith('new-') ? null : item.id
+  )
+  message.success('组合已保存')
+  await load()
+}
+async function removeTagCombo(item) {
+  await videoApi.deleteTagCombo(item.id)
+  message.success('组合已删除')
+  await load()
+}
+function addTagCombo() {
+  catalog.value.tag_combos = catalog.value.tag_combos || []
+  catalog.value.tag_combos.push({
+    id: `new-${Date.now()}`,
+    name: '',
+    tag_ids: [],
+    enabled: true,
+    sort_order: (catalog.value.tag_combos.length || 0) + 1
+  })
+}
 function addTag(code) {
   const group = (catalog.value.tag_groups || []).find((item) => item.code === code)
   if (!group) return
-  group.tags.push({ id: `new-${Date.now()}`, group_code: code, name: '', prompt_text: '', enabled: true, sort_order: 99 })
+  group.tags.push({
+    id: `new-${Date.now()}`,
+    group_code: code,
+    name: '',
+    prompt_text: '',
+    enabled: true,
+    sort_order: 99
+  })
 }
 function addOption(code) {
   catalog.value.options = catalog.value.options || {}
@@ -675,8 +869,15 @@ h2 {
 .block :deep(.tag-sentence) {
   width: 560px;
 }
-.upload-tag { display: flex; align-items: center; gap: 8px; color: var(--gray-700); }
-.upload-tag :deep(.ant-select) { width: 240px; }
+.upload-tag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--gray-700);
+}
+.upload-tag :deep(.ant-select) {
+  width: 240px;
+}
 .audio-row {
   display: flex;
   flex-wrap: wrap;
@@ -775,7 +976,9 @@ h2 {
   gap: 8px;
   color: var(--gray-700);
 }
-.audio-field :deep(.ant-select) { width: 220px; }
+.audio-field :deep(.ant-select) {
+  width: 220px;
+}
 .audio-meta {
   display: flex;
   flex-direction: column;
@@ -840,7 +1043,8 @@ h2 {
   padding: 8px;
   border-radius: 6px;
   background: linear-gradient(90deg, #e6d3b3 0 50%, #2c2c2c 50% 100%);
-  font-family: 'Source Han Sans SC', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  font-family:
+    'Source Han Sans SC', 'Noto Sans CJK SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   font-size: 18px;
   font-weight: 700;
   line-height: 1.3;
@@ -894,6 +1098,13 @@ h2 {
   color: var(--gray-600);
   font-size: 13px;
   line-height: 1.5;
+}
+.combo-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.combo-block :deep(.ant-select) {
+  min-width: 360px;
 }
 .pane-save {
   display: flex;

@@ -113,6 +113,8 @@ async def test_bootstrap_marks_single_blueprint_as_auto_direction_entry(monkeypa
     monkeypatch.setattr(content_service, "list_enabled_resident_population_names", AsyncMock(return_value=[]))
     monkeypatch.setattr(content_service, "list_enabled_process_type_names", AsyncMock(return_value=[]))
     monkeypatch.setattr(content_service, "list_enabled_process_names_by_type", AsyncMock(return_value={}))
+    monkeypatch.setattr(content_service, "list_enabled_process_catalog", AsyncMock(return_value=[]))
+    monkeypatch.setattr(content_service, "list_project_stage_names", AsyncMock(return_value=[]))
     monkeypatch.setattr(content_service, "list_business_variables", AsyncMock(return_value={"business_variables": []}))
     monkeypatch.setattr(
         "yuxi.content.model.strategy.load_selection_policy",

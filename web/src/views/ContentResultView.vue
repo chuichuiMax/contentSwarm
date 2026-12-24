@@ -45,9 +45,13 @@ const review = computed(() => artifact.value?.review_snapshot || task.value?.rev
 const reviewChecks = computed(() => review.value.checks || [])
 const evidenceItems = computed(() => artifact.value?.evidence_snapshot?.items || [])
 const strategy = computed(() => artifact.value?.strategy_snapshot || task.value?.strategy || {})
-const generationLog = computed(() => artifact.value?.runtime_config_snapshot?.generation_log || null)
+const generationLog = computed(
+  () => artifact.value?.runtime_config_snapshot?.generation_log || null
+)
 const reviewStatus = computed(() => review.value.status || 'pending')
-const historicalOriginal = computed(() => task.value?.runtime_config_snapshot?.creation_mode !== 'viral_rewrite')
+const historicalOriginal = computed(
+  () => task.value?.runtime_config_snapshot?.creation_mode !== 'viral_rewrite'
+)
 const matchDecision = computed(() => runAudit.value?.match_decision || {})
 const titleFormula = computed(() => buildFormulaPresentation(strategy.value, 'title'))
 const bodyFormula = computed(() => buildFormulaPresentation(strategy.value, 'body'))
@@ -57,7 +61,10 @@ const skillEvents = computed(() =>
   (runAudit.value?.events || []).filter((item) => item.event_type === 'content.skill.activated')
 )
 const canDistribute = computed(
-  () => !historicalOriginal.value && artifact.value && ['passed', 'warning'].includes(reviewStatus.value)
+  () =>
+    !historicalOriginal.value &&
+    artifact.value &&
+    ['passed', 'warning'].includes(reviewStatus.value)
 )
 
 const taskStatusLabels = {
@@ -157,7 +164,10 @@ onBeforeUnmount(() => {
           <a-button v-if="!historicalOriginal" @click="router.push(`/content/tasks/${task.id}`)">
             <FilePenLine :size="16" />继续编辑
           </a-button>
-          <a-tooltip v-if="!historicalOriginal && !canDistribute" title="内容审核未通过，修订并重新审核后才能分发">
+          <a-tooltip
+            v-if="!historicalOriginal && !canDistribute"
+            title="内容审核未通过，修订并重新审核后才能分发"
+          >
             <a-button type="primary" disabled><Send :size="16" />分发到小红书</a-button>
           </a-tooltip>
           <a-button v-else-if="!historicalOriginal" type="primary" @click="distributionOpen = true">
@@ -171,7 +181,9 @@ onBeforeUnmount(() => {
           <div v-if="coverUrl" class="selected-cover">
             <img :src="coverUrl" alt="当前内容封面" />
             <div><strong>当前分发封面</strong><span>小红书分发将优先使用这张封面</span></div>
-            <button @click="router.push({ path: '/content/covers', query: { task: taskId } })">重新生成</button>
+            <button @click="router.push({ path: '/content/covers', query: { task: taskId } })">
+              重新生成
+            </button>
           </div>
           <div class="content-meta">
             <span>{{ template?.name || '通用内容' }}</span>
@@ -186,7 +198,10 @@ onBeforeUnmount(() => {
           <div class="content-body">
             <MarkdownPreview :content="artifact.body" />
           </div>
-          <button class="cover-link" @click="router.push({ path: '/content/covers', query: { task: taskId } })">
+          <button
+            class="cover-link"
+            @click="router.push({ path: '/content/covers', query: { task: taskId } })"
+          >
             <ImagePlus :size="15" />{{ artifact.cover_asset_id ? '管理封面' : '生成专属封面' }}
           </button>
         </article>
@@ -241,20 +256,29 @@ onBeforeUnmount(() => {
               <dt>工具事件</dt>
               <dd>{{ auditSummary.tool_event_count ?? 0 }} 条</dd>
               <dt>知识库检索</dt>
-              <dd>{{ auditSummary.knowledge_retrieval_count ?? 0 }} 次 / {{ auditSummary.knowledge_result_count ?? 0 }} 条引用</dd>
+              <dd>
+                {{ auditSummary.knowledge_retrieval_count ?? 0 }} 次 /
+                {{ auditSummary.knowledge_result_count ?? 0 }} 条引用
+              </dd>
             </dl>
             <div v-if="delegatedAgents.length" class="agent-trace-list">
               <div v-for="item in delegatedAgents" :key="item.run_id" class="agent-trace-item">
                 <Bot :size="15" />
                 <div>
                   <strong>{{ item.agent_slug }} · {{ item.node_id }}</strong>
-                  <span>{{ item.status }} · {{ item.runtime_config_snapshot?.model || '默认模型' }}</span>
+                  <span
+                    >{{ item.status }} ·
+                    {{ item.runtime_config_snapshot?.model || '默认模型' }}</span
+                  >
                 </div>
               </div>
             </div>
             <div v-else class="empty-detail">本次运行没有 Agent 子运行记录</div>
             <div v-if="skillEvents.length" class="skill-trace-list">
-              <span v-for="(item, index) in skillEvents" :key="`${item.run_id}-${item.payload.skill_slug}-${index}`">
+              <span
+                v-for="(item, index) in skillEvents"
+                :key="`${item.run_id}-${item.payload.skill_slug}-${index}`"
+              >
                 {{ item.payload.skill_slug }}@{{ item.payload.skill_version }}
               </span>
             </div>
@@ -323,7 +347,10 @@ onBeforeUnmount(() => {
         <FileClock :size="28" />
         <h2>内容结果尚未生成</h2>
         <p>返回工作台继续执行生成流程，完成后即可在这里查看。</p>
-        <a-button v-if="!historicalOriginal" type="primary" @click="router.push(`/content/tasks/${task.id}`)"
+        <a-button
+          v-if="!historicalOriginal"
+          type="primary"
+          @click="router.push(`/content/tasks/${task.id}`)"
           >返回任务</a-button
         >
       </div>
@@ -334,7 +361,14 @@ onBeforeUnmount(() => {
       <a-button @click="router.push('/content/new')">返回内容生产</a-button>
     </div>
 
-    <a-modal v-model:open="callLogOpen" title="发给模型的数据" :width="760" centered destroy-on-close>
+    <a-modal
+      v-model:open="callLogOpen"
+      title="发给模型的数据"
+      :width="760"
+      centered
+      destroy-on-close
+      wrap-class-name="generation-call-log-modal"
+    >
       <GenerationCallLog :log="generationLog" :task-id="task?.id || ''" />
       <template #footer><a-button @click="callLogOpen = false">关闭</a-button></template>
     </a-modal>
@@ -462,10 +496,26 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: var(--main-30);
 
-  img { width: 90px; height: 112px; border-radius: 7px; object-fit: cover; }
-  div { display: grid; gap: 4px; }
-  span { color: var(--color-text-secondary); font-size: 12px; }
-  button { border: 0; background: transparent; color: var(--main-700); cursor: pointer; }
+  img {
+    width: 90px;
+    height: 112px;
+    border-radius: 7px;
+    object-fit: cover;
+  }
+  div {
+    display: grid;
+    gap: 4px;
+  }
+  span {
+    color: var(--color-text-secondary);
+    font-size: 12px;
+  }
+  button {
+    border: 0;
+    background: transparent;
+    color: var(--main-700);
+    cursor: pointer;
+  }
 }
 
 .cover-link {
@@ -673,8 +723,14 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 3px;
 
-  strong { color: var(--color-text); font-size: 12px; }
-  span { color: var(--color-text-secondary); line-height: 1.55; }
+  strong {
+    color: var(--color-text);
+    font-size: 12px;
+  }
+  span {
+    color: var(--color-text-secondary);
+    line-height: 1.55;
+  }
 }
 
 .agent-trace-list {
@@ -690,9 +746,19 @@ onBeforeUnmount(() => {
   gap: 8px;
   color: var(--main-700);
 
-  svg { flex: 0 0 auto; margin-top: 2px; }
-  strong, span { display: block; font-size: 11px; }
-  span { margin-top: 2px; color: var(--color-text-tertiary); }
+  svg {
+    flex: 0 0 auto;
+    margin-top: 2px;
+  }
+  strong,
+  span {
+    display: block;
+    font-size: 11px;
+  }
+  span {
+    margin-top: 2px;
+    color: var(--color-text-tertiary);
+  }
 }
 
 .skill-trace-list {
@@ -779,6 +845,38 @@ onBeforeUnmount(() => {
   .header-actions {
     align-items: flex-end;
     flex-direction: column;
+  }
+}
+</style>
+
+<style lang="less">
+.generation-call-log-modal {
+  overflow: hidden;
+
+  .ant-modal {
+    top: 0;
+    max-width: calc(100vw - 32px);
+    max-height: 100dvh;
+    padding-bottom: 0;
+  }
+
+  .ant-modal-content {
+    display: flex;
+    flex-direction: column;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+
+  .ant-modal-header,
+  .ant-modal-footer {
+    flex: none;
+  }
+
+  .ant-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
   }
 }
 </style>

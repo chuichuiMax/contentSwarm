@@ -10,5 +10,7 @@ def test_video_production_allows_eight_reference_images():
     assert not 1 <= 9 <= MAX_IMAGES
 
 
-def test_talking_case_images_stay_at_five():
-    assert MAX_TALKING_CASES == 5
+def test_talking_case_images_allow_six():
+    assert MAX_TALKING_CASES == 6
+    assert 1 <= 6 <= MAX_TALKING_CASES
+    assert not 1 <= 7 <= MAX_TALKING_CASES

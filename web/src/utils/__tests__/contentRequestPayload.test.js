@@ -266,4 +266,13 @@ describe('buildContentRequestPayload', () => {
     assert.ok(!payload.facts.quote_type)
     assert.ok(!payload.facts.quote_block)
   })
+
+  it('maps start-work content type to CT08', () => {
+    const payload = buildContentRequestPayload({
+      employee: { name: '朱穆', employee_code: 'H06380' },
+      contentType: { id: '12994d21-c9ce-4b18-a917-0afc9c075bda', name: '开工' },
+      businessVariables: { 楼盘信息: '邦泰观宸', 所在区域: '长沙' }
+    })
+    assert.equal(payload.contentType.contentTypeCode, 'CT08')
+  })
 })

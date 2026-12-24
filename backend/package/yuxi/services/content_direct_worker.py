@@ -13,6 +13,7 @@ from yuxi.content.generation import (
     append_topics_within_limit,
     avoid_recent_image_topics,
     generate_direct_content,
+    is_start_work_content,
 )
 from yuxi.utils.line_breaks import normalize_escaped_newlines
 from yuxi.content_cover.ai_cover_prompt import (
@@ -123,6 +124,8 @@ def bound_content_type_knowledge_names(
     """知识库编辑里绑定了当前内容类型时，用这些库写文案。"""
 
     tokens = {item for item in (str(content_type_code or "").strip(), str(content_type_name or "").strip()) if item}
+    if is_start_work_content(content_type_code, content_type_name):
+        tokens.add("CT08")
     if not tokens:
         return []
     already_tried = set(content_type_knowledge_names(content_type_name))

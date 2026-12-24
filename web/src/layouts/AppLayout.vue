@@ -134,6 +134,11 @@ const activeConversationThreadId = computed(() => {
   return route.path.startsWith('/agent') ? currentThreadId.value : null
 })
 const isContentRoute = computed(() => route.path.startsWith('/content'))
+const isVideoProductionRoute = (path) =>
+  path.startsWith('/content/videos') || path.startsWith('/content/talking-videos')
+const showsRecentContent = computed(
+  () => isContentRoute.value && !isVideoProductionRoute(route.path)
+)
 const activeContentTaskId = computed(() => {
   if (!isContentRoute.value) return null
   return typeof route.params.taskId === 'string' ? route.params.taskId : null
@@ -156,7 +161,14 @@ const mainList = computed(() => {
   items.push({
     name: '内容生产',
     path: '/content/new',
-    activePaths: ['/content/new', '/content/tasks', '/content/history', '/content/results', '/content/accounts', '/content/admin'],
+    activePaths: [
+      '/content/new',
+      '/content/tasks',
+      '/content/history',
+      '/content/results',
+      '/content/accounts',
+      '/content/admin'
+    ],
     icon: FilePenLine,
     activeIcon: FilePenLine,
     permissionAny: ['content.generate', 'content.copy']
@@ -317,21 +329,36 @@ const mainList = computed(() => {
         path: '/config-manage/permissions',
         icon: ShieldCheck,
         activeIcon: ShieldCheck,
-        permissionAny: ['permission.view_list', 'permission.create', 'permission.view', 'permission.delete']
+        permissionAny: [
+          'permission.view_list',
+          'permission.create',
+          'permission.view',
+          'permission.delete'
+        ]
       },
       {
         name: '内容类型配置',
         path: '/config-manage/content-types',
         icon: Layers,
         activeIcon: Layers,
-        permissionAny: ['content_type.view_list', 'content_type.create', 'content_type.view', 'content_type.delete']
+        permissionAny: [
+          'content_type.view_list',
+          'content_type.create',
+          'content_type.view',
+          'content_type.delete'
+        ]
       },
       {
         name: '创作风格管理',
         path: '/config-manage/creative-styles',
         icon: Palette,
         activeIcon: Palette,
-        permissionAny: ['content_type.view_list', 'content_type.create', 'content_type.view', 'content_type.delete']
+        permissionAny: [
+          'content_type.view_list',
+          'content_type.create',
+          'content_type.view',
+          'content_type.delete'
+        ]
       },
       {
         name: '企业图库受众',
@@ -345,14 +372,24 @@ const mainList = computed(() => {
         path: '/config-manage/target-audiences',
         icon: UsersRound,
         activeIcon: UsersRound,
-        permissionAny: ['target_audience.view_list', 'target_audience.create', 'target_audience.view', 'target_audience.delete']
+        permissionAny: [
+          'target_audience.view_list',
+          'target_audience.create',
+          'target_audience.view',
+          'target_audience.delete'
+        ]
       },
       {
         name: '居住人口配置',
         path: '/config-manage/resident-populations',
         icon: House,
         activeIcon: House,
-        permissionAny: ['resident_population.view_list', 'resident_population.create', 'resident_population.view', 'resident_population.delete']
+        permissionAny: [
+          'resident_population.view_list',
+          'resident_population.create',
+          'resident_population.view',
+          'resident_population.delete'
+        ]
       },
       {
         name: '业务参数配置',
@@ -366,14 +403,24 @@ const mainList = computed(() => {
         path: '/config-manage/business-variables',
         icon: ListTree,
         activeIcon: ListTree,
-        permissionAny: ['business_variable.view_list', 'business_variable.create', 'business_variable.view', 'business_variable.delete']
+        permissionAny: [
+          'business_variable.view_list',
+          'business_variable.create',
+          'business_variable.view',
+          'business_variable.delete'
+        ]
       },
       {
         name: '工艺类型列表',
         path: '/config-manage/process-standards',
         icon: Hammer,
         activeIcon: Hammer,
-        permissionAny: ['process_standard.view_list', 'process_standard.create', 'process_standard.view', 'process_standard.delete']
+        permissionAny: [
+          'process_standard.view_list',
+          'process_standard.create',
+          'process_standard.view',
+          'process_standard.delete'
+        ]
       },
       {
         name: '视频配置',
@@ -457,10 +504,15 @@ const initAgentNavigation = async () => {
 }
 
 const loadRecentContent = async () => {
-  if (!isContentRoute.value || recentContentLoading.value) return
+  if (!showsRecentContent.value || recentContentLoading.value) return
   recentContentLoading.value = true
   try {
-    const response = await contentApi.listTasks({ page: 1, page_size: 100 })
+    const response = await contentApi.listTasks({
+      page: 1,
+      page_size: 10,
+      current_stage: 'review',
+      statuses: 'review_required,reviewed,review_blocked,completed'
+    })
     recentContentTasks.value = (response.items || [])
       .filter(
         (item) =>
@@ -539,7 +591,7 @@ watch(
     contentStudioStore.artifact?.updated_at
   ],
   ([path]) => {
-    if (path.startsWith('/content')) void loadRecentContent()
+    if (path.startsWith('/content') && !isVideoProductionRoute(path)) void loadRecentContent()
   },
   { immediate: true }
 )
@@ -554,7 +606,11 @@ provide('settingsModal', {
   <div class="app-layout" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <div class="header">
       <div class="sidebar-brand" @click.stop>
-        <router-link v-if="!sidebarCollapsed" :to="userStore.isPermissionScoped ? userStore.homePath : '/'" class="brand-link">
+        <router-link
+          v-if="!sidebarCollapsed"
+          :to="userStore.isPermissionScoped ? userStore.homePath : '/'"
+          class="brand-link"
+        >
           <img src="/contentflow-logo.svg" alt="ContentFlow" class="brand-logo" />
         </router-link>
         <button
@@ -649,7 +705,11 @@ provide('settingsModal', {
             <span class="nav-text">{{ item.name }}</span>
           </RouterLink>
           <div
-            v-if="item.children?.length && !sidebarCollapsed && (!isNavGroup(item) || isGroupExpanded(item))"
+            v-if="
+              item.children?.length &&
+              !sidebarCollapsed &&
+              (!isNavGroup(item) || isGroupExpanded(item))
+            "
             class="nav-children"
           >
             <RouterLink
@@ -689,7 +749,11 @@ provide('settingsModal', {
           @load-more-chats="() => chatThreadsStore.loadMoreThreads()"
         />
         <RecentContentNavSection
-          v-else-if="!sidebarCollapsed && userStore.canAny(['content.generate', 'content.copy'])"
+          v-else-if="
+            !sidebarCollapsed &&
+            showsRecentContent &&
+            userStore.canAny(['content.generate', 'content.copy'])
+          "
           class="sidebar-conversations"
           :current-task-id="activeContentTaskId"
           :items="recentContentTasks"

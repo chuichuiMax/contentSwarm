@@ -11,7 +11,7 @@ BRAND_POSITIONING = "定制化家装"
 DECORATION_QUOTE_KEYS = ("基础", "木制品", "主材")
 LAYOUT_FIELD_KEYS = ("房屋布局", "户型布局", "户型")
 # PC / 小程序业务变量表单：存在则固定排在最前（其余保持原相对顺序）
-FORM_FIELD_PRIORITY_KEYS = ("外框面积", "基础", "木制品", "主材")
+FORM_FIELD_PRIORITY_KEYS = ("外框面积", "基础", "木制品", "主材", "项目阶段", "工艺类型", "工艺名称")
 REVIEW_NOTE_ROLE_KEYS = ("设计师", "预算师", "项目经理", "客户经理", "工匠")
 REVIEW_NOTES_WRITING_INSTRUCTION = (
     "站在业主角度，用第一人称写好评笔记；"
@@ -68,8 +68,7 @@ QUOTATION_LIST_WRITING_INSTRUCTION = (
     "引流只用同城咨询、留言、评论区等安全表达，不得出现「私信」「报价」等表内问题词；词库原文含问题词时须改写后再写入；"
     "费用称谓一律写「预算价」，禁止写「合同价」（证据原文是合同价时只改称谓、数字保持原样）；"
     "成品不要出现「口径」；禁止把鸿扬写成整装或标准化整装；仍须写清小区、面积（锁定的具体㎡，禁止区间）、风格、项目施工鸿扬家装等信息卡点，并正确挂载 Evidence ID；"
-    "不展开某套房案例故事，不编造数字与改造情节。"
-    + DECORATION_NO_EMPLOYEE_IDENTITY
+    "不展开某套房案例故事，不编造数字与改造情节。" + DECORATION_NO_EMPLOYEE_IDENTITY
 )
 CRAFT_SHOWCASE_TYPE_NAMES = frozenset({"工艺施工展示", "工艺展示"})
 # 工厂规则 CT05=施工报价（需锁定报价字段）；工艺展示对应 CT06。
@@ -89,6 +88,8 @@ CONTENT_TYPE_NAME_TO_DIRECTION = {
     "知识科普": "CT06",
     "人设自荐": "CT07",
     "装修人设自荐": "CT07",
+    "开工": "CT08",
+    "开工记录": "CT08",
 }
 LEGACY_QUOTE_TYPE_NAME = "施工报价"
 MANAGED_CONTENT_TYPE_NAMES = frozenset(CONTENT_TYPE_NAME_TO_DIRECTION)
@@ -295,12 +296,15 @@ def catalog_select_options(
     resident_populations: list[str] | None = None,
     process_types: list[str] | None = None,
     process_names_by_type: dict[str, list[str]] | None = None,
+    project_stages: list[str] | None = None,
 ) -> dict[str, list[str]] | None:
     options: dict[str, list[str]] = {}
     if target_audiences:
         options["目标人群"] = list(target_audiences)
     if resident_populations:
         options["居住人口"] = list(resident_populations)
+    if project_stages:
+        options["项目阶段"] = list(project_stages)
     if process_types:
         options["工艺类型"] = list(process_types)
     if process_names_by_type:

@@ -8,10 +8,11 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from yuxi.content.generation import DEFAULT_DIRECT_GENERATION_PROMPT
+from yuxi.content.generation import DEFAULT_DIRECT_GENERATION_PROMPT, is_start_work_content
 from yuxi.content.service_entry_form import CONTENT_TYPE_NAME_TO_DIRECTION
 from yuxi.content_cover.ai_cover_prompt import format_case_share_title_parts
 from yuxi.services.content_viral_assets import list_viral_assets
+from yuxi.services.creative_style_service import list_creative_styles
 from yuxi.storage.postgres.models_business import User
 from yuxi.storage.postgres.models_content import ContentEmployee
 
@@ -379,7 +380,9 @@ def build_content_request_payload(
         for key, value in business_variables.items()
         if (isinstance(value, list) and any(_text(item) for item in value)) or _text(value)
     }
-    type_code = CONTENT_TYPE_NAME_TO_DIRECTION.get(content_type_name) or content_type_code
+    type_code = CONTENT_TYPE_NAME_TO_DIRECTION.get(content_type_name) or (
+        "CT08" if is_start_work_content(content_type_code, content_type_name) else content_type_code
+    )
     return {
         "contentType": {
             "typeName": content_type_name,
@@ -421,6 +424,25 @@ async def pick_random_ready_viral_asset_id(
     return str(random.choice(items)["id"])
 
 
+async def _pick_managed_creative_style(db: AsyncSession, content_type_id: str) -> dict[str, str] | None:
+    if db is None or not _text(content_type_id):
+        return None
+    result = await list_creative_styles(db, content_type_id=content_type_id, enabled_only=True)
+    options: list[dict[str, str]] = []
+    for item in result.get("creative_styles") or []:
+        name = _text(item.get("name"))
+        if not name:
+            continue
+        style = {"name": name, "instruction": _text(item.get("description")) or name}
+        prompt = _text(item.get("prompt"))
+        if prompt:
+            style["prompt"] = prompt
+        options.append(style)
+    if not options:
+        return None
+    return random.choice(options)
+
+
 def build_mp_review_notes_direct_defaults(
     employee: ContentEmployee,
     user: User,
@@ -455,13 +477,25 @@ async def build_mp_decoration_direct_defaults(
     business_variables: dict[str, Any],
     industry_slug: str = "decoration",
 ) -> dict[str, Any]:
-    creative_style = pick_random_creative_style(content_type_code, content_type_name)
-    viral_asset_id = await pick_random_ready_viral_asset_id(
-        db,
-        user,
-        industry_slug=industry_slug,
-        content_type_code=content_type_code,
-    )
+    try:
+        creative_style = pick_random_creative_style(content_type_code, content_type_name)
+    except ValueError as exc:
+        if str(exc) != "no creative styles for content type":
+            raise
+        creative_style = await _pick_managed_creative_style(db, content_type_id)
+        if creative_style is None:
+            raise
+    try:
+        viral_asset_id = await pick_random_ready_viral_asset_id(
+            db,
+            user,
+            industry_slug=industry_slug,
+            content_type_code=content_type_code,
+        )
+    except LookupError:
+        if not is_start_work_content(content_type_code, content_type_name):
+            raise
+        viral_asset_id = ""
     from yuxi.services.target_audience_tag_service import enrich_studio_user_request_json
 
     user_request = format_content_request_json(

@@ -35,6 +35,7 @@ CREATION_TYPE_NAMES = {
     "CT05": "施工报价",
     "CT06": "工艺施工展示",
     "CT07": "人设自荐",
+    "CT08": "开工",
 }
 CRAFT_KB_EXCLUDED_VARIABLE_CODES = frozenset(
     {"quote_block", "quote_type", "title_price", "title_price_label", "price", "cost_explanation"}

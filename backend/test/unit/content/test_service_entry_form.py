@@ -39,6 +39,15 @@ def test_resolve_task_content_type_code_locks_studio_type():
     )
     assert resolve_task_content_type_code(SimpleNamespace(content_type_code="", brief_json={})) is None
     assert content_direction_from_brief({"form_values": {"mp_content_type_name": "人设自荐"}}) == "CT07"
+    assert (
+        resolve_task_content_type_code(
+            SimpleNamespace(
+                content_type_code=None,
+                brief_json={"form_values": {"mp_content_type_name": "开工"}},
+            )
+        )
+        == "CT08"
+    )
 
 
 def test_content_type_names_match_configured_catalog():
@@ -50,6 +59,7 @@ def test_content_type_names_match_configured_catalog():
         "装修案例分享",
         "装修知识科普",
         "人设自荐",
+        "开工",
     ):
         assert is_managed_content_type_name(name)
     assert is_quote_content_type_name("装修报价清单")
@@ -235,9 +245,9 @@ def test_prioritize_form_fields_puts_frame_and_quote_keys_first():
         "基础",
         "木制品",
         "主材",
+        "项目阶段",
         "目标人群",
         "楼盘信息",
-        "项目阶段",
     ]
 
 
@@ -247,6 +257,7 @@ def test_catalog_select_options_merges_audience_and_resident_population():
     assert catalog_select_options(target_audiences=["毛坯"]) == {"目标人群": ["毛坯"]}
     assert catalog_select_options(resident_populations=["三口之家"]) == {"居住人口": ["三口之家"]}
     assert catalog_select_options(process_types=["安全用电系统"]) == {"工艺类型": ["安全用电系统"]}
+    assert catalog_select_options(project_stages=["水电阶段", "验收阶段"]) == {"项目阶段": ["水电阶段", "验收阶段"]}
     assert catalog_select_options(
         process_names_by_type={
             "暖通舒适系统": ["HYB-地暖高流地坪工艺", "HYB-冷凝水管安装工艺"],

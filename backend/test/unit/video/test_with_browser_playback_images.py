@@ -92,3 +92,29 @@ def test_with_browser_playback_skips_failed_image_url():
         payload = with_browser_playback(job)
     assert "playback_url" not in payload["images"][0]
     assert payload["images"][1]["playback_url"] == "https://cdn/image/ok.webp"
+
+
+def test_with_browser_playback_adds_talking_case_image_urls():
+    job = {
+        "id": "vjob_talking",
+        "case_images": [
+            {
+                "id": "img_case",
+                "bucket_name": "image",
+                "object_name": "case.webp",
+            }
+        ],
+        "portrait": {
+            "id": "img_face",
+            "bucket_name": "image",
+            "object_name": "face.webp",
+        },
+        "result": {},
+    }
+    with patch(
+        "yuxi.video.service.browser_playback_url",
+        side_effect=lambda bucket, obj, days=7: f"https://cdn/{bucket}/{obj}",
+    ):
+        payload = with_browser_playback(job)
+    assert payload["case_images"][0]["playback_url"] == "https://cdn/image/case.webp"
+    assert payload["portrait"]["playback_url"] == "https://cdn/image/face.webp"

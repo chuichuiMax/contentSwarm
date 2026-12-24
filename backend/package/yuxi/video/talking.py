@@ -20,7 +20,10 @@ from yuxi.storage.postgres.models_video import (
     VideoOption,
     VideoPointAccount,
     VideoPointLedger,
+    VideoTag,
+    VideoTagCombo,
 )
+from yuxi.utils import logger
 from yuxi.utils.datetime_utils import utc_now_naive
 from yuxi.video.pricing import quote_video_points
 from yuxi.video.service import (
@@ -33,14 +36,18 @@ from yuxi.video.service import (
     _setting,
     ensure_image2_for_cover,
     ensure_video_defaults,
+    match_combo_name,
     require_subtitle_style_enabled,
+    require_subtitle_switch,
 )
 from yuxi.video.subtitles import _jpeg_data_url, _response_text, subtitle_char_count, subtitle_style
 from yuxi.video.talking_prompts import active_talking_prompt, render_talking_prompt, shot_mapping
 
 TALKING_ASPECT = "9:16"
 SCRIPT_CHAR_LIMIT = 1800
-MAX_TALKING_CASES = 5
+MAX_TALKING_CASES = 6
+CHAT_TIMEOUT_SECONDS = 180
+CHAT_TIMEOUT_ATTEMPTS = 2
 
 
 def talking_script_limit(seconds: int, shot_count: int = 1) -> int:
@@ -49,9 +56,35 @@ def talking_script_limit(seconds: int, shot_count: int = 1) -> int:
     return SCRIPT_CHAR_LIMIT
 
 
-def talking_narration_limit(seconds: int) -> int:
-    """旁白比口播稿宽松，留给后面收成脚本。"""
-    return int(seconds) * 8
+OWN_VOICE_CHARS_PER_SECOND = 4
+
+
+async def own_voice_requested(db: AsyncSession, payload: dict) -> bool:
+    if not payload.get("use_own_voice"):
+        return False
+    setting = await _setting(db)
+    if not bool(getattr(setting, "own_voice_enabled", True)):
+        raise HTTPException(status_code=400, detail="本人声音未开启")
+    return True
+
+
+def talking_narration_limit(seconds: int, *, own_voice: bool = False) -> int:
+    """旁白比口播稿宽松，留给后面收成脚本。本人声音按可朗读时长收紧。"""
+    seconds = int(seconds)
+    if not own_voice:
+        return seconds * 8
+    speakable = max(2, seconds - 2)
+    return speakable * OWN_VOICE_CHARS_PER_SECOND
+
+
+def require_own_voice_text_limit(text: str, seconds: int) -> None:
+    """本人声音克隆配音必须落在可朗读字数内。"""
+    limit = talking_narration_limit(seconds, own_voice=True)
+    if subtitle_char_count(text) > limit:
+        raise HTTPException(
+            status_code=400,
+            detail=f"本人声音旁白不能超过 {limit} 个字，请缩短后再生成",
+        )
 
 
 PORTRAIT_VOICES = (
@@ -80,6 +113,71 @@ def _render(template: str, values: dict[str, str]) -> str:
         return render_talking_prompt(template, values)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def talking_style_text(tags: list[dict]) -> str:
+    lines: list[str] = []
+    for item in tags:
+        sentence = str((item or {}).get("prompt_text") or "").strip()
+        if sentence and sentence not in lines:
+            lines.append(sentence)
+    return "\n".join(lines)
+
+
+def talking_style_script_rule(style_text: str) -> str:
+    text = str(style_text or "").strip()
+    if not text:
+        return ""
+    return (
+        "每一镜的画面按下面风格写运镜、节奏、光影和氛围，台词仍只介绍房屋。"
+        f"人物绕开家具，不要穿模。单镜里不要切得太碎，结尾仍要停住。\n{text}"
+    )
+
+
+def with_talking_style_prompt(prompt: str, style_text: str) -> str:
+    text = str(prompt or "").rstrip()
+    style = str(style_text or "").strip()
+    if not style:
+        return text
+    extra = (
+        "全片画面按下面风格拍摄，运镜、节奏、光影和氛围以这里为准；"
+        "空间、材质和家具仍以参考图为准。人物绕开家具，身体不能穿过沙发、茶几或墙。"
+        "单镜不要切得太碎，结尾放慢并停住。\n"
+        f"{style}"
+    )
+    return f"{text}\n{extra}" if text else extra
+
+
+async def resolve_talking_style(db: AsyncSession, tag_ids: object) -> dict:
+    ids = [str(item).strip() for item in (tag_ids or []) if str(item).strip()]
+    if not ids:
+        return {"tag_ids": [], "combo_id": "", "combo_name": "", "style_text": "", "tags": []}
+    await ensure_video_defaults(db)
+    rows = (await db.execute(select(VideoTag).where(VideoTag.enabled.is_(True)))).scalars().all()
+    tag_map = {tag.id: tag for tag in rows if tag.group_code != "audio"}
+    tags = []
+    for tag_id in ids:
+        tag = tag_map.get(tag_id)
+        if tag is None:
+            raise HTTPException(status_code=400, detail="画面标签不存在或未启用")
+        tags.append(
+            {
+                "id": tag.id,
+                "group_code": tag.group_code,
+                "name": tag.name,
+                "prompt_text": tag.prompt_text or "",
+            }
+        )
+    combos = (await db.execute(select(VideoTagCombo).where(VideoTagCombo.enabled.is_(True)))).scalars().all()
+    combo_name = match_combo_name(list(combos), ids)
+    combo_id = next((combo.id for combo in combos if combo.name == combo_name), "")
+    return {
+        "tag_ids": ids,
+        "combo_id": combo_id,
+        "combo_name": combo_name,
+        "style_text": talking_style_text(tags),
+        "tags": tags,
+    }
 
 
 def ending_hold_text(seconds: int) -> str:
@@ -220,6 +318,9 @@ def merge_same_space_cues(lines: list[str], weights: list[float]) -> tuple[list[
     return merged_lines, merged_weights
 
 
+SPACE_SUBTITLE_SKIP_REASON = "有案例图没有识别出空间，未加字幕"
+
+
 def _talking_subtitle(
     script: str,
     spaces: list[str],
@@ -231,7 +332,14 @@ def _talking_subtitle(
         return {"enabled": False, "text": "", "lines": []}
     names = [space_label(item) for item in spaces]
     if not names or any(not item for item in names):
-        raise HTTPException(status_code=400, detail="请先生成旁白，以便识别空间")
+        logger.warning("talking space subtitle skipped: %s", SPACE_SUBTITLE_SKIP_REASON)
+        return {
+            "enabled": False,
+            "requested": True,
+            "skip_reason": SPACE_SUBTITLE_SKIP_REASON,
+            "text": "",
+            "lines": [],
+        }
     lines = [names[0], *names] if use_likeness else names
     lines, weights = merge_same_space_cues(lines, shot_weights(script, len(lines)))
     style = subtitle_style("dot-center")
@@ -364,19 +472,26 @@ async def _chat_text(system: str, user: str) -> str:
         model = load_chat_model(fully_specified_name=resolve_chat_model_spec(None), temperature=0.4)
     except Exception as exc:
         raise HTTPException(status_code=400, detail="对话模型不可用，请稍后重试") from exc
-    try:
-        response = await asyncio.wait_for(
-            model.ainvoke([SystemMessage(content=system), HumanMessage(content=user)]),
-            timeout=60,
-        )
-    except TimeoutError as exc:
-        raise HTTPException(status_code=400, detail="生成超时，请稍后重试") from exc
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="生成失败，请稍后重试") from exc
-    text = _response_text(response).strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="没有生成文字，请重试")
-    return text
+    last_timeout: TimeoutError | None = None
+    for attempt in range(CHAT_TIMEOUT_ATTEMPTS):
+        try:
+            response = await asyncio.wait_for(
+                model.ainvoke([SystemMessage(content=system), HumanMessage(content=user)]),
+                timeout=CHAT_TIMEOUT_SECONDS,
+            )
+        except TimeoutError as exc:
+            last_timeout = exc
+            if attempt + 1 < CHAT_TIMEOUT_ATTEMPTS:
+                logger.warning("talking chat timed out after %ss, retrying", CHAT_TIMEOUT_SECONDS)
+                continue
+            raise HTTPException(status_code=400, detail="生成超时，请稍后重试") from exc
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="生成失败，请稍后重试") from exc
+        text = _response_text(response).strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="没有生成文字，请重试")
+        return text
+    raise HTTPException(status_code=400, detail="生成超时，请稍后重试") from last_timeout
 
 
 async def _case_images(db: AsyncSession, *, owner_uid: str, image_ids: list[str]) -> list[dict]:
@@ -399,24 +514,40 @@ async def create_narration(db: AsyncSession, *, owner_uid: str, payload: dict) -
     numbered = "\n\n".join(f"素材{index + 1}\n{text}" for index, text in enumerate(observations))
     ask = requirements or "按案例本身讲解，语气自然。"
     use_likeness = bool(payload.get("use_likeness"))
+    own_voice = await own_voice_requested(db, payload)
+    limit = talking_narration_limit(seconds, own_voice=own_voice)
     template = await active_talking_prompt(db, use_likeness=use_likeness)
+    own_voice_rule = (
+        f"这是本人声音配音，全文必须不超过{limit}个字。每句写成完整的话，不要拆成几个字，不要展开描写。\n"
+        if own_voice
+        else ""
+    )
     narration = await _chat_text(
         _render(
             template.narration_prompt,
             {
                 "时长": str(seconds),
                 "讲解要求": ask,
-                "字数上限": str(talking_narration_limit(seconds)),
+                "字数上限": str(limit),
             },
         ),
-        (f"{ending_hold_text(seconds)}\n" if ending_hold_text(seconds) else "")
+        own_voice_rule
+        + (f"{ending_hold_text(seconds)}\n" if ending_hold_text(seconds) else "")
+        + "开场直接介绍空间、风格或亮点，不要使用「推开这扇门」「推开门走进去」这类说法。\n"
         + f"下面按顺序给出房屋识图结果，序号不要写进旁白。\n\n{numbered}",
     )
+    if own_voice and subtitle_char_count(narration) > limit:
+        narration = await _chat_text(
+            f"把旁白压缩到不超过{limit}个字。保留空间和亮点，不要标题，不要解释。",
+            narration,
+        )
+    if own_voice:
+        require_own_voice_text_limit(narration, seconds)
     return {
         "observations": observations,
         "spaces": spaces,
         "narration": narration,
-        "narration_limit": talking_narration_limit(seconds),
+        "narration_limit": limit,
         "script_limit": talking_script_limit(seconds, len(images)),
     }
 
@@ -442,6 +573,18 @@ async def create_script(db: AsyncSession, payload: dict) -> dict:
     limit = talking_script_limit(seconds, shot_count)
     timing = script_timing(seconds, room_count, use_likeness=use_likeness)
     template = await active_talking_prompt(db, use_likeness=use_likeness)
+    ask = "按提示词写分镜，保留旁白里的空间和风格，去掉提到图片顺序的话。"
+    style = await resolve_talking_style(db, payload.get("tag_ids"))
+    style_rule = talking_style_script_rule(style["style_text"])
+    if style_rule:
+        ask += "\n" + style_rule
+    if await own_voice_requested(db, payload):
+        spoken_limit = talking_narration_limit(seconds, own_voice=True)
+        require_own_voice_text_limit(narration, seconds)
+        ask += (
+            "本人声音要把台词念完。每镜台词写成一句完整的话，按该镜时长自然说完，不要拆成几个字，"
+            f"不要把旁白扩写成更长的讲解。全部台词合计不超过{spoken_limit}个字。"
+        )
     script = await _chat_text(
         _render(
             template.script_prompt,
@@ -452,8 +595,12 @@ async def create_script(db: AsyncSession, payload: dict) -> dict:
                 "镜头时间": timing,
             },
         ),
-        "按提示词写分镜，保留旁白里的空间和风格，去掉提到图片顺序的话。",
+        ask,
     )
+    if await own_voice_requested(db, payload):
+        from yuxi.video.own_voice import spoken_text
+
+        require_own_voice_text_limit(spoken_text(script, narration), seconds)
     return {"script": script, "script_limit": limit}
 
 
@@ -498,6 +645,9 @@ async def _talking_cover(db: AsyncSession, payload: dict, cases: list[dict]) -> 
         raise HTTPException(status_code=400, detail="封面标题不能超过 60 字")
     if len(subtitle) > 120:
         raise HTTPException(status_code=400, detail="封面副标题不能超过 120 字")
+    from yuxi.video.service import require_video_cover_font_fits
+
+    require_video_cover_font_fits(title=title, subtitle=subtitle)
     case_ids = [str(item.get("id") or "") for item in cases]
     image_id = str(payload.get("cover_image_id") or "").strip() or (case_ids[0] if case_ids else "")
     if image_id not in case_ids:
@@ -524,8 +674,6 @@ async def _talking_assets(
     db: AsyncSession, *, owner_uid: str, payload: dict
 ) -> tuple[list[dict], dict | None, list[dict]]:
     use_likeness = bool(payload.get("use_likeness"))
-    if use_likeness and not payload.get("consented"):
-        raise HTTPException(status_code=400, detail="使用本人形象前请确认已获得授权")
     cases = await _case_images(db, owner_uid=owner_uid, image_ids=list(payload.get("image_ids") or []))
     portrait = None
     images = list(cases)
@@ -578,13 +726,15 @@ async def _build_talking_request(
     auto_prepare: bool = False,
     prepare_stage: str = "ready",
     cover: dict | None = None,
+    own_voice: dict | None = None,
+    style: dict | None = None,
 ) -> dict:
     shot_count = len(cases) + (1 if use_likeness else 0)
     limit = talking_script_limit(seconds, shot_count)
     if subtitle_char_count(script) > limit:
         raise HTTPException(status_code=400, detail=f"分镜脚本不能超过 {limit} 个字")
     voice = ""
-    if portrait is not None:
+    if portrait is not None and not own_voice:
         storage = get_minio_client()
         blob = await storage.adownload_file(portrait["bucket_name"], portrait["object_name"])
         voice = await describe_portrait_voice(blob)
@@ -599,7 +749,7 @@ async def _build_talking_request(
         template.video_prompt,
         {
             "时长": str(seconds),
-            "声线": f"{voice}声音" if voice else "出镜人的声音",
+            "声线": "本人声音" if own_voice else (f"{voice}声音" if voice else "出镜人的声音"),
             "镜头对应": shot_mapping(len(cases), use_likeness=use_likeness),
             "分镜": script,
         },
@@ -607,6 +757,17 @@ async def _build_talking_request(
     hold = ending_hold_text(seconds)
     if hold:
         prompt = f"{prompt}\n{hold}"
+    from yuxi.video.own_voice import own_voice_mode, own_voice_uses_model_audio, with_own_voice_prompt
+
+    voice_mode = (
+        own_voice_mode(model_name=model.model_name, duration_seconds=seconds, use_likeness=use_likeness)
+        if own_voice
+        else ""
+    )
+    if voice_mode:
+        prompt = with_own_voice_prompt(prompt, mode=voice_mode, model_name=model.model_name)
+    style = style or {}
+    prompt = with_talking_style_prompt(prompt, str(style.get("style_text") or ""))
     return {
         "kind": "talking",
         "auto_prepare": auto_prepare,
@@ -628,18 +789,27 @@ async def _build_talking_request(
         "with_audio": False,
         "audio_mode": "",
         "audio_id": None,
-        "provider_audio": True,
+        "provider_audio": (not bool(own_voice)) or own_voice_uses_model_audio(voice_mode),
+        "use_own_voice": bool(own_voice),
+        "own_voice": own_voice,
+        "own_voice_mode": voice_mode,
         "model_name": model.model_name,
         "provider": model.provider,
         "subtitle": subtitle,
         "cover": cover or _empty_cover(),
         "subtitle_enabled": subtitle_enabled,
+        "tag_ids": list(style.get("tag_ids") or []),
+        "combo_id": str(style.get("combo_id") or ""),
+        "combo_name": str(style.get("combo_name") or ""),
+        "tags": list(style.get("tags") or []),
     }
 
 
 async def create_talking_job(db: AsyncSession, *, owner_uid: str, payload: dict) -> dict:
+    setting = await _setting(db)
+    require_subtitle_switch(setting, payload)
     if payload.get("subtitle_enabled"):
-        require_subtitle_style_enabled(await _setting(db), "dot-center")
+        require_subtitle_style_enabled(setting, "dot-center")
     seconds = await _duration_seconds(db, payload.get("duration"))
     requirements = _requirements(payload.get("requirements"))
     narration = str(payload.get("narration") or "").strip()
@@ -649,6 +819,11 @@ async def create_talking_job(db: AsyncSession, *, owner_uid: str, payload: dict)
     if not script:
         raise HTTPException(status_code=400, detail="请先生成分镜脚本")
     use_likeness = bool(payload.get("use_likeness"))
+    from yuxi.video.own_voice import resolve_own_voice, spoken_text
+
+    own_voice = await resolve_own_voice(db, owner_uid=owner_uid, payload=payload)
+    if own_voice:
+        require_own_voice_text_limit(spoken_text(script, narration), seconds)
     cases, portrait, images = await _talking_assets(db, owner_uid=owner_uid, payload=payload)
     clarity = await _clarity(db, payload.get("clarity"))
     model = await _enabled_model(db, clarity)
@@ -657,6 +832,7 @@ async def create_talking_job(db: AsyncSession, *, owner_uid: str, payload: dict)
         db, owner_uid=owner_uid, model=model, seconds=seconds, clarity=clarity, cover_points=cover_points
     )
     raw_spaces = payload.get("spaces") if isinstance(payload.get("spaces"), list) else []
+    style = await resolve_talking_style(db, payload.get("tag_ids"))
     request = await _build_talking_request(
         db,
         cases=cases,
@@ -672,6 +848,8 @@ async def create_talking_job(db: AsyncSession, *, owner_uid: str, payload: dict)
         clarity=clarity,
         model=model,
         cover=cover,
+        own_voice=own_voice,
+        style=style,
     )
     job = VideoJob(
         id=_new_id("vjob"),
@@ -709,11 +887,16 @@ async def create_talking_job(db: AsyncSession, *, owner_uid: str, payload: dict)
 
 async def create_talking_job_auto(db: AsyncSession, *, owner_uid: str, payload: dict) -> dict:
     """小程序口播：先建 preparing 任务，worker 内自动旁白/分镜，不改稿。"""
+    setting = await _setting(db)
+    require_subtitle_switch(setting, payload)
     if payload.get("subtitle_enabled"):
-        require_subtitle_style_enabled(await _setting(db), "dot-center")
+        require_subtitle_style_enabled(setting, "dot-center")
     seconds = await _duration_seconds(db, payload.get("duration"))
     requirements = _requirements(payload.get("requirements"))
     use_likeness = bool(payload.get("use_likeness"))
+    from yuxi.video.own_voice import own_voice_mode, own_voice_uses_model_audio, resolve_own_voice
+
+    own_voice = await resolve_own_voice(db, owner_uid=owner_uid, payload=payload)
     cases, portrait, images = await _talking_assets(db, owner_uid=owner_uid, payload=payload)
     clarity = await _clarity(db, payload.get("clarity"))
     model = await _enabled_model(db, clarity)
@@ -722,6 +905,11 @@ async def create_talking_job_auto(db: AsyncSession, *, owner_uid: str, payload: 
         db, owner_uid=owner_uid, model=model, seconds=seconds, clarity=clarity, cover_points=cover_points
     )
     subtitle_enabled = bool(payload.get("subtitle_enabled"))
+    voice_mode = (
+        own_voice_mode(model_name=model.model_name, duration_seconds=seconds, use_likeness=use_likeness)
+        if own_voice
+        else ""
+    )
     job = VideoJob(
         id=_new_id("vjob"),
         batch_id=_new_id("vbatch"),
@@ -750,7 +938,10 @@ async def create_talking_job_auto(db: AsyncSession, *, owner_uid: str, payload: 
             "with_audio": False,
             "audio_mode": "",
             "audio_id": None,
-            "provider_audio": True,
+            "provider_audio": (not bool(own_voice)) or own_voice_uses_model_audio(voice_mode),
+            "use_own_voice": bool(own_voice),
+            "own_voice": own_voice,
+            "own_voice_mode": voice_mode,
             "model_name": model.model_name,
             "provider": model.provider,
             "subtitle": {"enabled": False, "text": "", "lines": []},
@@ -803,8 +994,10 @@ async def prepare_talking_job(db: AsyncSession, job_id: str) -> dict:
     clarity = str((request.get("options") or {}).get("clarity") or "")
     requirements = _requirements(request.get("requirements"))
     subtitle_enabled = bool(request.get("subtitle_enabled"))
+    setting = await _setting(db)
+    require_subtitle_switch(setting, {"subtitle_enabled": subtitle_enabled})
     if subtitle_enabled:
-        require_subtitle_style_enabled(await _setting(db), "dot-center")
+        require_subtitle_style_enabled(setting, "dot-center")
     model = await db.get(VideoModel, job.model_id)
     if model is None:
         raise HTTPException(status_code=400, detail="视频模型不存在")
@@ -823,11 +1016,16 @@ async def prepare_talking_job(db: AsyncSession, job_id: str) -> dict:
             "duration": seconds,
             "requirements": requirements,
             "use_likeness": use_likeness,
+            "use_own_voice": bool(request.get("use_own_voice")),
         },
     )
     spaces = [str((item or {}).get("name") or "") for item in narration_data.get("spaces") or []]
-    if subtitle_enabled and (not spaces or any(not item for item in spaces)):
-        raise HTTPException(status_code=400, detail="有案例图没有识别出空间，请换图或关闭空间字幕后重试")
+    if subtitle_enabled and (not spaces or any(not space_label(item) for item in spaces)):
+        logger.warning(
+            "talking job %s skipped space subtitle: %s",
+            job.id,
+            SPACE_SUBTITLE_SKIP_REASON,
+        )
 
     request = dict(job.request_json or {})
     request["prepare_stage"] = "script"
@@ -843,8 +1041,10 @@ async def prepare_talking_job(db: AsyncSession, job_id: str) -> dict:
         {
             "narration": request["narration"],
             "use_likeness": use_likeness,
+            "use_own_voice": bool(request.get("use_own_voice")),
             "duration": seconds,
             "image_count": len(cases),
+            "tag_ids": list(request.get("tag_ids") or []),
         },
     )
     built = await _build_talking_request(
@@ -864,6 +1064,14 @@ async def prepare_talking_job(db: AsyncSession, job_id: str) -> dict:
         auto_prepare=True,
         prepare_stage="ready",
         cover=dict(request.get("cover") or _empty_cover()),
+        own_voice=request.get("own_voice") if isinstance(request.get("own_voice"), dict) else None,
+        style={
+            "tag_ids": list(request.get("tag_ids") or []),
+            "combo_id": str(request.get("combo_id") or ""),
+            "combo_name": str(request.get("combo_name") or ""),
+            "style_text": talking_style_text(list(request.get("tags") or [])),
+            "tags": list(request.get("tags") or []),
+        },
     )
     job.request_json = built
     job.status = "queued"
@@ -898,6 +1106,9 @@ async def regenerate_talking_job(db: AsyncSession, *, job_id: str, actor_uid: st
         "cover_title": cover.get("title") or "",
         "cover_subtitle": cover.get("subtitle") or "",
         "cover_image_id": cover.get("image_id") or "",
+        "use_own_voice": bool(request.get("use_own_voice")),
+        "own_voice_id": str((request.get("own_voice") or {}).get("id") or ""),
+        "tag_ids": list(request.get("tag_ids") or []),
     }
     if request.get("auto_prepare"):
         return await create_talking_job_auto(db, owner_uid=job.owner_uid, payload=payload)

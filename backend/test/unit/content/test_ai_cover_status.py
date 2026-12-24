@@ -45,6 +45,43 @@ async def db():
     await engine.dispose()
 
 
+async def test_video_cover_prompts_are_rewritten_to_nine_sixteen_without_changing_image_text(db):
+    db.add(
+        AiCoverTemplate(
+            id="c1111111111111111",
+            name="思源宋体-视频",
+            prompt="仅输出一张1080×1440像素、3:4比例、完整不透明的小红书装修封面。",
+            cover_kind="video",
+            content_type_names=[],
+            file_name="video-songti.png",
+            media_type="image/png",
+            image=b"preview",
+            created_by="test",
+        )
+    )
+    db.add(
+        AiCoverTemplate(
+            id="c2222222222222222",
+            name="图文宋体",
+            prompt="仅输出一张1080×1440像素、3:4比例、完整不透明的小红书装修封面。",
+            cover_kind="image_text",
+            content_type_names=["装修案例分享"],
+            file_name="image-songti.png",
+            media_type="image/png",
+            image=b"preview",
+            created_by="test",
+        )
+    )
+    await db.flush()
+    managed = {row["variant"]: row for row in (await service.list_managed_covers(db))["covers"]}
+    assert "1080×1920" in managed["c1111111111111111"]["prompt_body"]
+    assert "9:16" in managed["c1111111111111111"]["prompt_body"]
+    assert "1080×1440" not in managed["c1111111111111111"]["prompt_body"]
+    assert (
+        managed["c2222222222222222"]["prompt_body"] == "仅输出一张1080×1440像素、3:4比例、完整不透明的小红书装修封面。"
+    )
+
+
 async def test_managed_covers_include_the_dot_center_video_template(db):
     managed = (await service.list_managed_covers(db))["covers"]
     row = next(item for item in managed if item["variant"] == service.DOT_CENTER_COVER_ID)
@@ -55,6 +92,16 @@ async def test_managed_covers_include_the_dot_center_video_template(db):
     assert preview is not None
     assert preview[1] == "image/png"
     assert preview[0].startswith(b"\x89PNG")
+
+
+async def test_deleted_dot_center_video_template_is_not_restored_on_reload(db):
+    await service.list_managed_covers(db)
+    await service.delete_ai_cover_template(db, service.DOT_CENTER_COVER_ID)
+    managed = (await service.list_managed_covers(db))["covers"]
+    assert service.DOT_CENTER_COVER_ID not in {item["variant"] for item in managed}
+    prompts = await service.list_video_cover_prompts(db)
+    assert service.DOT_CENTER_COVER_ID not in {item["variant"] for item in prompts}
+    assert await db.get(AiCoverTemplate, service.DOT_CENTER_COVER_ID) is None
 
 
 async def test_disabled_covers_remain_manageable_and_previewable_but_disappear_from_choices(db):

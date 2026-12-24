@@ -11,6 +11,7 @@ from yuxi.video.service import (
     cover_model_configured,
     lock_video_cover_copy,
     video_cover_font_limits,
+    video_cover_font_sizes,
     video_cover_text_safe_zone,
 )
 
@@ -78,7 +79,22 @@ def test_build_qwen_cover_prompt_includes_titles():
     assert "横向 12%–88%" in text
     assert "不得贴边、贴顶、贴底" in text
     assert "【字号】" in text
-    assert "不得超过" in text
+    assert "最大 140 号" in text
+    assert "最大不超过 140px" in text
+    assert "不要因此放弃出图" in text
+
+
+def test_build_qwen_cover_prompt_rewrites_leftover_three_by_four_canvas():
+    text = build_qwen_cover_prompt(
+        prompt_body="仅输出一张1080×1440像素、3:4比例、完整不透明的小红书装修封面。",
+        title="主标题",
+        subtitle="副标题",
+    )
+    assert "1080×1920" in text
+    assert "9:16" in text
+    assert "1080×1440" not in text
+    assert "3:4" not in text
+    assert "竖版视频封面" in text
 
 
 def test_bind_video_cover_copy_replaces_hardcoded_sample_and_placeholders():
@@ -100,6 +116,16 @@ def test_bind_video_cover_copy_replaces_hardcoded_sample_and_placeholders():
     assert "预约参观工地" in bound
     assert "「洋湖天序」「120㎡」" in bound
     assert "面积、数字和单位按封面标题、副标题原文绘制" in bound
+
+
+def test_bind_video_cover_copy_drops_empty_second_title_line():
+    bound = bind_video_cover_copy(
+        "主标题：白色粗体中文，两行，分别为「{标题第一行}」「{标题第二行}」，左对齐。",
+        title="润府180㎡",
+        subtitle="侘寂风",
+    )
+    assert "「润府180㎡」" in bound
+    assert "「」" not in bound
 
 
 def test_lock_video_cover_copy_keeps_user_title_after_video_prompt():
@@ -126,18 +152,48 @@ def test_video_cover_text_safe_zone_accounts_for_image2_side_crop():
 def _subtitle_font_cap(text: str) -> int:
     import re
 
-    match = re.search(r"副标题按 [\d.]+ 个汉字宽计算，字号不得超过 (\d+)px", text)
+    match = re.search(r"副标题按 [\d.]+ 个汉字宽计算，字号按 (\d+)px 绘制", text)
     assert match is not None
     return int(match.group(1))
 
 
+def _title_font_cap(text: str) -> int:
+    import re
+
+    match = re.search(r"主标题单行按 [\d.]+ 个汉字宽计算，字号按 (\d+)px 绘制", text)
+    assert match is not None
+    return int(match.group(1))
+
+
+def test_short_cover_title_font_cap_is_140():
+    text = video_cover_font_limits(title="雅致", subtitle="案例")
+    assert _title_font_cap(text) == 140
+    assert "按最大 140 号绘制" in text
+
+
 def test_long_cover_copy_gets_a_smaller_font_cap_than_short_copy():
     short = video_cover_font_limits(title="雅致", subtitle="案例")
-    long = video_cover_font_limits(title="半山壹号", subtitle="190㎡大平层实景案例分享，把工艺和预算一次讲清楚")
+    long = video_cover_font_limits(
+        title="半山壹号现代雅致案例分享",
+        subtitle="190㎡大平层实景案例分享，把工艺和预算一次讲清楚",
+    )
+    assert _title_font_cap(short) == 140
+    assert _title_font_cap(long) < _title_font_cap(short)
+    assert _title_font_cap(long) >= 40
+    assert _title_font_cap(long) != 40
     assert _subtitle_font_cap(short) == 48
     assert _subtitle_font_cap(long) < _subtitle_font_cap(short)
-    assert "缩小字号" in long
-    assert "以本段更小的字号为准" in long
+    assert "按超出比例缩小字号" in long
+    assert "以本段字号为准" in long
+
+
+def test_cover_font_size_follows_line_width_instead_of_dropping_to_40():
+    title_px, subtitle_px = video_cover_font_sizes(
+        title="半山壹号现代雅致案例分享",
+        subtitle="案例分享",
+    )
+    assert 40 < title_px < 140
+    assert subtitle_px == 48
 
 
 def test_video_cover_text_safe_zone_keeps_inner_margin_on_same_size():

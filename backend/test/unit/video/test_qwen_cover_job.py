@@ -90,6 +90,7 @@ async def test_qwen_cover_reads_settings_before_job_update_and_edits_after_commi
     monkeypatch.setattr(worker, "ContentCoverRepository", Repo)
     monkeypatch.setattr(worker, "build_qwen_cover_prompt", lambda **kwargs: "prompt")
     monkeypatch.setattr(worker, "_fit_cover_png", lambda raw: (b"png", 1080, 1920))
+    monkeypatch.setattr(worker, "next_video_cover_fonts_after_overflow", lambda *args, **kwargs: None)
 
     await worker.process_video_qwen_cover({}, "vjob_1")
 
@@ -99,3 +100,75 @@ async def test_qwen_cover_reads_settings_before_job_update_and_edits_after_commi
     assert "edit:False" in order
     assert "upload:False" in order
     assert order[-2:] == ["apply:succeeded", "commit"]
+
+
+@pytest.mark.asyncio
+async def test_qwen_cover_fails_when_text_leaves_safe_zone(monkeypatch):
+    from yuxi.video.cover_overflow import VideoCoverOverflowError
+
+    job = SimpleNamespace(
+        owner_uid="admin",
+        request_json={"cover": {"prompt_body": "画面", "title": "标题", "subtitle": "副标题"}},
+        result_json={"cover": {"status": "queued", "job_id": "vqcover_1", "source_asset_id": "cca_1"}},
+    )
+    setting = SimpleNamespace(
+        cover_api_key="key",
+        cover_workspace_id="ws",
+        cover_region="cn-beijing",
+        cover_model_name="qwen-image-3.0",
+    )
+    source = SimpleNamespace(bucket_name="image", object_name="a.webp")
+    failed: dict[str, str] = {}
+
+    class Session:
+        async def get(self, model, key):
+            del key
+            if model is VideoJob:
+                return job
+            if model is VideoSetting:
+                return setting
+            if model is ContentCoverAsset:
+                return source
+            return None
+
+    @asynccontextmanager
+    async def session_ctx():
+        yield Session()
+
+    async def merge(db, video_job_id, patch):
+        del db, video_job_id, patch
+
+    async def apply(db, **kwargs):
+        del db
+        failed["status"] = kwargs["status"]
+        failed["error"] = kwargs.get("error_message") or ""
+
+    class Storage:
+        async def adownload_file(self, bucket, name):
+            del bucket, name
+            return b"img"
+
+        async def aupload_file(self, **kwargs):
+            raise AssertionError("overflow cover should not be stored")
+
+    async def edit_image(**kwargs):
+        del kwargs
+        return b"raw"
+
+    def overflow(*args, **kwargs):
+        del args, kwargs
+        raise VideoCoverOverflowError("封面文字超出安全区：贴边标题")
+
+    monkeypatch.setattr(worker.pg_manager, "get_async_session_context", session_ctx)
+    monkeypatch.setattr(worker, "merge_video_job_result", merge)
+    monkeypatch.setattr(worker, "apply_cover_job_result", apply)
+    monkeypatch.setattr(worker, "edit_image", edit_image)
+    monkeypatch.setattr(worker, "get_minio_client", lambda: Storage())
+    monkeypatch.setattr(worker, "build_qwen_cover_prompt", lambda **kwargs: "prompt")
+    monkeypatch.setattr(worker, "_fit_cover_png", lambda raw: (b"png", 1080, 1920))
+    monkeypatch.setattr(worker, "next_video_cover_fonts_after_overflow", overflow)
+
+    await worker.process_video_qwen_cover({}, "vjob_1")
+
+    assert failed["status"] == "failed"
+    assert "封面文字超出安全区" in failed["error"]

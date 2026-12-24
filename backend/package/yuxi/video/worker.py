@@ -21,8 +21,10 @@ from yuxi.storage.postgres.models_content import ContentCoverAsset
 from yuxi.storage.postgres.models_video import VideoAudio, VideoJob, VideoModel, VideoSetting
 from yuxi.utils import logger
 from yuxi.utils.datetime_utils import utc_now_naive
+from yuxi.video.cover_overflow import VideoCoverOverflowError, next_video_cover_fonts_after_overflow
 from yuxi.video.qwen_image_client import QwenImageError, edit_image
 from yuxi.video.subtitles import burn_subtitle_video
+from yuxi.video.watermark import burn_gallery_watermark_video
 from yuxi.video.service import (
     AUDIO_BUCKET,
     apply_cover_job_result,
@@ -32,9 +34,11 @@ from yuxi.video.service import (
     ensure_video_defaults,
     merge_video_job_result,
     release_job_points,
+    video_cover_font_sizes,
 )
 from yuxi.video.wan_client import (
     WanError,
+    audio_data_url,
     build_image_media,
     image_data_url,
     query_task,
@@ -52,11 +56,7 @@ COVER_SIZE = (1080, 1920)
 
 def _is_orphan_running(job: VideoJob) -> bool:
     """running 但尚未拿到万相 task_id，通常是 worker 中断后留下的脏状态。"""
-    return (
-        job.status == "running"
-        and not job.provider_task_id
-        and int(job.progress or 0) <= 10
-    )
+    return job.status == "running" and not job.provider_task_id and int(job.progress or 0) <= 10
 
 
 async def process_talking_prepare(ctx: dict, job_id: str) -> None:
@@ -111,19 +111,29 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
             await db.flush()
         if job.status != "queued":
             return
-        running = await db.scalar(
-            select(func.count()).select_from(VideoJob).where(
-                VideoJob.status == "running",
-                VideoJob.provider_task_id.is_not(None),
+        running = (
+            await db.scalar(
+                select(func.count())
+                .select_from(VideoJob)
+                .where(
+                    VideoJob.status == "running",
+                    VideoJob.provider_task_id.is_not(None),
+                )
             )
-        ) or 0
-        mine = await db.scalar(
-            select(func.count()).select_from(VideoJob).where(
-                VideoJob.status == "running",
-                VideoJob.provider_task_id.is_not(None),
-                VideoJob.owner_uid == job.owner_uid,
+            or 0
+        )
+        mine = (
+            await db.scalar(
+                select(func.count())
+                .select_from(VideoJob)
+                .where(
+                    VideoJob.status == "running",
+                    VideoJob.provider_task_id.is_not(None),
+                    VideoJob.owner_uid == job.owner_uid,
+                )
             )
-        ) or 0
+            or 0
+        )
         if running >= GLOBAL_LIMIT or mine >= 1:
             should_wait = True
             model_payload = None
@@ -135,15 +145,19 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
             job.updated_at = utc_now_naive()
             request = dict(job.request_json or {})
             model = await db.get(VideoModel, job.model_id)
-            model_payload = None if model is None else {
-                "api_key": (model.api_key or "").strip(),
-                "workspace_id": (model.workspace_id or "").strip(),
-                "region": model.region or "cn-beijing",
-                "provider": model.provider or "wan",
-                "base_url": (model.base_url or "").strip(),
-                "model_name": model.model_name,
-                "ready": model.connection_ready,
-            }
+            model_payload = (
+                None
+                if model is None
+                else {
+                    "api_key": (model.api_key or "").strip(),
+                    "workspace_id": (model.workspace_id or "").strip(),
+                    "region": model.region or "cn-beijing",
+                    "provider": model.provider or "wan",
+                    "base_url": (model.base_url or "").strip(),
+                    "model_name": model.model_name,
+                    "ready": model.connection_ready,
+                }
+            )
     if should_wait:
         await _defer("process_video_submit", job_id)
         return
@@ -151,6 +165,20 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
         missing = "网关地址" if (model_payload or {}).get("provider") == "keenlight" else "业务空间"
         await _fail(job_id, f"模型密钥或{missing}未配置")
         return
+    if request.get("use_own_voice"):
+        from fastapi import HTTPException
+
+        from yuxi.video.own_voice import ensure_job_own_voice_audio
+
+        try:
+            request = await ensure_job_own_voice_audio(job_id)
+        except HTTPException as exc:
+            await _fail(job_id, str(exc.detail))
+            return
+        except Exception:
+            logger.exception("talking own voice synth failed: %s", job_id)
+            await _fail(job_id, "本人声音准备失败，请稍后重试")
+            return
     try:
         storage = get_minio_client()
         images = request.get("images") or []
@@ -163,20 +191,39 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
                 cover_index=cover_index,
             )
         )
-        provider_audio = bool(request.get("provider_audio")) or str(request.get("audio_mode") or "").strip().lower() == "auto"
+        prompt = request.get("provider_prompt") or request.get("prompt") or ""
+        model_name = request.get("model_name") or model_payload["model_name"]
+        extra_parameters = None
+        voice_mode = str(request.get("own_voice_mode") or "")
+        if request.get("use_own_voice") and voice_mode in {"clone_drive", "reference_timbre"}:
+            audio_meta = (
+                request.get("narration_audio") if voice_mode == "clone_drive" else request.get("reference_audio")
+            )
+            media.append(
+                {
+                    "type": "reference_audio",
+                    "url": await _reference_audio_url(storage, audio_meta if isinstance(audio_meta, dict) else {}),
+                }
+            )
+            if "happywan" in str(model_name or "").strip().lower():
+                extra_parameters = {"reference_task_type": "reference"}
+        provider_audio = (
+            bool(request.get("provider_audio")) or str(request.get("audio_mode") or "").strip().lower() == "auto"
+        )
         task_id = await submit_reference_video(
             api_key=model_payload["api_key"],
             workspace_id=model_payload["workspace_id"],
             region=model_payload["region"],
             provider=model_payload["provider"],
             base_url=model_payload["base_url"],
-            model_name=request.get("model_name") or model_payload["model_name"],
-            prompt=request.get("provider_prompt") or request.get("prompt") or "",
+            model_name=model_name,
+            prompt=prompt,
             media=media,
             duration=int((request.get("options") or {}).get("duration") or 5),
             ratio=str((request.get("options") or {}).get("aspect") or "9:16"),
             resolution=str((request.get("options") or {}).get("clarity") or "720P"),
             audio=provider_audio,
+            extra_parameters=extra_parameters,
         )
     except WanError as exc:
         if exc.retryable:
@@ -210,6 +257,11 @@ async def process_video_submit(ctx: dict, job_id: str) -> None:
                 "audio": provider_audio,
             },
             "provider_task_id": task_id,
+            "own_voice_mode": request.get("own_voice_mode") or "",
+            "reference_audio": bool(
+                request.get("use_own_voice")
+                and str(request.get("own_voice_mode") or "") in {"clone_drive", "reference_timbre"}
+            ),
         }
         await merge_video_job_result(db, job_id, {"outbound": outbound})
     await _defer("process_video_poll", job_id, seconds=POLL_SECONDS)
@@ -225,13 +277,17 @@ async def process_video_poll(ctx: dict, job_id: str) -> None:
         model = await db.get(VideoModel, job.model_id)
         task_id = job.provider_task_id
         request = dict(job.request_json or {})
-        model_payload = None if model is None else {
-            "api_key": (model.api_key or "").strip(),
-            "workspace_id": (model.workspace_id or "").strip(),
-            "region": model.region or "cn-beijing",
-            "provider": model.provider or "wan",
-            "base_url": (model.base_url or "").strip(),
-        }
+        model_payload = (
+            None
+            if model is None
+            else {
+                "api_key": (model.api_key or "").strip(),
+                "workspace_id": (model.workspace_id or "").strip(),
+                "region": model.region or "cn-beijing",
+                "provider": model.provider or "wan",
+                "base_url": (model.base_url or "").strip(),
+            }
+        )
     if model_payload is None:
         await _fail(job_id, "视频模型已删除")
         return
@@ -269,10 +325,9 @@ async def process_video_poll(ctx: dict, job_id: str) -> None:
         job = await db.get(VideoJob, job_id)
         if job is None or job.status in {"succeeded", "failed", "cancelled"}:
             return
-        if (job.result_json or {}).get("finalizing"):
-            return
-        job.progress = 80
-        await merge_video_job_result(db, job_id, {"finalizing": True})
+        if not (job.result_json or {}).get("finalizing"):
+            job.progress = 80
+            await merge_video_job_result(db, job_id, {"finalizing": True})
     video_url = output.get("video_url")
     if not video_url:
         await _fail(job_id, "万相没有返回视频地址")
@@ -283,24 +338,39 @@ async def process_video_poll(ctx: dict, job_id: str) -> None:
         logger.exception("video download failed: %s", job_id)
         await _fail(job_id, f"下载成片失败：{exc}")
         return
-    async with pg_manager.get_async_session_context() as db:
-        job = await db.get(VideoJob, job_id)
-        if job is None:
-            return
-        job.status = "succeeded"
-        job.progress = 100
-        job.updated_at = utc_now_naive()
-        await merge_video_job_result(db, job_id, stored)
-        title = "口播视频" if request.get("kind") == "talking" else "视频生产"
-        await charge_job_points(db, job, summary=f"{title}完成，扣除 {job.points} 分")
+    try:
+        async with pg_manager.get_async_session_context() as db:
+            job = await db.get(VideoJob, job_id)
+            if job is None:
+                return
+            job.status = "succeeded"
+            job.progress = 100
+            job.updated_at = utc_now_naive()
+            await merge_video_job_result(db, job_id, stored)
+            title = "口播视频" if request.get("kind") == "talking" else "视频生产"
+            await charge_job_points(db, job, summary=f"{title}完成，扣除 {job.points} 分")
+    except Exception:
+        logger.exception("video finalize failed: %s", job_id)
+        await _defer("process_video_poll", job_id, seconds=POLL_SECONDS)
+        return
+
+
+async def _reference_audio_url(storage, audio: dict) -> str:
+    bucket_name = str(audio.get("bucket_name") or "")
+    object_name = str(audio.get("object_name") or "")
+    if not bucket_name or not object_name:
+        raise WanError("口播任务缺少参考音频")
+    signed = await asyncio.to_thread(storage.get_presigned_url, bucket_name, object_name, 1)
+    if wan_can_fetch(signed):
+        return signed
+    data = await storage.adownload_file(bucket_name, object_name)
+    return audio_data_url(data, object_name)
 
 
 async def _reference_image_urls(storage, images: list[dict]) -> list[str]:
     urls = []
     for image in images:
-        signed = await asyncio.to_thread(
-            storage.get_presigned_url, image["bucket_name"], image["object_name"], 1
-        )
+        signed = await asyncio.to_thread(storage.get_presigned_url, image["bucket_name"], image["object_name"], 1)
         if wan_can_fetch(signed):
             urls.append(signed)
             continue
@@ -315,9 +385,22 @@ async def _store_video(job_id: str, video_url: str, request: dict) -> dict:
         response.raise_for_status()
         video_bytes = response.content
     muxed = False
-    audio_id = request.get("audio_id")
-    if audio_id:
-        video_bytes, muxed = await _mux_audio(video_bytes, str(audio_id))
+    narration_audio = request.get("narration_audio") if isinstance(request.get("narration_audio"), dict) else {}
+    voice_mode = str(request.get("own_voice_mode") or "")
+    if request.get("use_own_voice") and voice_mode in {"", "clone_mux"}:
+        video_bytes, muxed = await _mux_narration(video_bytes, narration_audio)
+        if not muxed:
+            raise RuntimeError("本人配音没有混入成片")
+    else:
+        audio_id = request.get("audio_id")
+        if audio_id:
+            video_bytes, muxed = await _mux_audio(video_bytes, str(audio_id))
+    burned_watermark = False
+    if request.get("kind") != "talking":
+        flags = [bool(item) for item in ((request.get("watermark") or {}).get("image_flags") or [])]
+        if any(flags):
+            video_bytes = await asyncio.to_thread(burn_gallery_watermark_video, video_bytes, flags)
+            burned_watermark = True
     subtitle = request.get("subtitle") if isinstance(request.get("subtitle"), dict) else {}
     style = subtitle.get("style") if isinstance(subtitle.get("style"), dict) else None
     burned_subtitle = False
@@ -344,6 +427,7 @@ async def _store_video(job_id: str, video_url: str, request: dict) -> dict:
         "playback_url": playback_url,
         "audio_muxed": muxed,
         "burned_subtitle": burned_subtitle,
+        "burned_watermark": burned_watermark,
     }
 
 
@@ -392,6 +476,51 @@ async def _mux_audio(video_bytes: bytes, audio_id: str) -> tuple[bytes, bool]:
         return output_path.read_bytes(), True
 
 
+async def _mux_narration(video_bytes: bytes, narration_audio: dict) -> tuple[bytes, bool]:
+    bucket_name = str(narration_audio.get("bucket_name") or "")
+    object_name = str(narration_audio.get("object_name") or "")
+    if not bucket_name or not object_name:
+        return video_bytes, False
+    storage = get_minio_client()
+    audio_bytes = await storage.adownload_file(bucket_name, object_name)
+    with tempfile.TemporaryDirectory() as folder:
+        video_path = Path(folder) / "video.mp4"
+        audio_path = Path(folder) / "narration.wav"
+        output_path = Path(folder) / "out.mp4"
+        video_path.write_bytes(video_bytes)
+        audio_path.write_bytes(audio_bytes)
+        command = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(video_path),
+            "-i",
+            str(audio_path),
+            "-filter_complex",
+            "[1:a]apad[a]",
+            "-map",
+            "0:v:0",
+            "-map",
+            "[a]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+        process = await asyncio.create_subprocess_exec(
+            *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        _, stderr = await process.communicate()
+        if process.returncode != 0 or not output_path.exists():
+            logger.warning("talking own voice mux failed: %s", stderr.decode("utf-8", errors="ignore")[-400:])
+            return video_bytes, False
+        return output_path.read_bytes(), True
+
+
 async def _fail(job_id: str, message: str) -> None:
     async with pg_manager.get_async_session_context() as db:
         job = await db.get(VideoJob, job_id)
@@ -402,7 +531,10 @@ async def _fail(job_id: str, message: str) -> None:
         job.progress = 100
         job.updated_at = utc_now_naive()
         title = "口播视频" if (job.request_json or {}).get("kind") == "talking" else "视频生产"
-        await charge_job_points(db, job, summary=f"{title}失败，积分不退回（{job.points} 分）")
+        if job.provider_task_id:
+            await charge_job_points(db, job, summary=f"{title}失败，积分不退回（{job.points} 分）")
+        else:
+            await release_job_points(db, job, summary=f"{title}失败，未提交模型，积分退回（{job.points} 分）")
 
 
 async def _requeue(job_id: str) -> None:
@@ -430,7 +562,9 @@ def _fit_cover_png(raw: bytes, size: tuple[int, int] = COVER_SIZE) -> tuple[byte
     image = Image.open(io.BytesIO(raw)).convert("RGB")
     target_w, target_h = size
     scale = max(target_w / image.width, target_h / image.height)
-    resized = image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS)
+    resized = image.resize(
+        (max(1, round(image.width * scale)), max(1, round(image.height * scale))), Image.Resampling.LANCZOS
+    )
     left = max(0, (resized.width - target_w) // 2)
     top = max(0, (resized.height - target_h) // 2)
     cropped = resized.crop((left, top, left + target_w, top + target_h))
@@ -505,22 +639,48 @@ async def process_video_qwen_cover(ctx: dict, video_job_id: str) -> None:
     storage = get_minio_client()
     try:
         source_bytes = await storage.adownload_file(prepared["bucket_name"], prepared["object_name"])
-        prompt = build_qwen_cover_prompt(
-            prompt_body=prepared["prompt_body"],
-            title=prepared["title"],
-            subtitle=prepared["subtitle"],
-        )
-        raw = await edit_image(
-            api_key=prepared["api_key"],
-            workspace_id=prepared["workspace_id"],
-            region=prepared["region"],
-            model_name=prepared["model_name"],
-            prompt=prompt,
-            image_bytes=source_bytes,
-            object_name=prepared["object_name"],
-            size=f"{COVER_SIZE[0]}x{COVER_SIZE[1]}",
-        )
-        png_bytes, width, height = await asyncio.to_thread(_fit_cover_png, raw)
+        title_px, subtitle_px = video_cover_font_sizes(title=prepared["title"], subtitle=prepared["subtitle"])
+        if title_px < 40 or subtitle_px < 40:
+            raise VideoCoverOverflowError("封面文字按比例缩小后仍小于 40 号，无法生成")
+        png_bytes = b""
+        width = height = 0
+        for attempt in range(3):
+            prompt = build_qwen_cover_prompt(
+                prompt_body=prepared["prompt_body"],
+                title=prepared["title"],
+                subtitle=prepared["subtitle"],
+                title_px=title_px,
+                subtitle_px=subtitle_px,
+            )
+            if attempt:
+                prompt += (
+                    "\n\n上一张封面的文字越出了安全区。"
+                    "请按上面的字号重画，并把标题和副标题整体移到安全区以内，四边留出空隙，不要贴边。"
+                )
+            raw = await edit_image(
+                api_key=prepared["api_key"],
+                workspace_id=prepared["workspace_id"],
+                region=prepared["region"],
+                model_name=prepared["model_name"],
+                prompt=prompt,
+                image_bytes=source_bytes,
+                object_name=prepared["object_name"],
+                size=f"{COVER_SIZE[0]}x{COVER_SIZE[1]}",
+            )
+            png_bytes, width, height = await asyncio.to_thread(_fit_cover_png, raw)
+            shrunk = await asyncio.to_thread(
+                next_video_cover_fonts_after_overflow,
+                png_bytes,
+                title=prepared["title"],
+                subtitle=prepared["subtitle"],
+                title_px=title_px,
+                subtitle_px=subtitle_px,
+            )
+            if shrunk is None:
+                break
+            title_px, subtitle_px = shrunk
+        else:
+            raise VideoCoverOverflowError("封面文字按比例缩小后仍超出安全区")
         out_id = f"cca_{uuid.uuid4().hex}"
         object_name = f"content-covers/{owner_uid}/video/{video_job_id}/{out_id}.png"
         uploaded = await storage.aupload_file(
@@ -531,6 +691,10 @@ async def process_video_qwen_cover(ctx: dict, video_job_id: str) -> None:
         )
     except QwenImageError as exc:
         logger.exception("video qwen cover failed: %s", video_job_id)
+        await _mark_cover_failed(video_job_id, cover_job_id, str(exc))
+        return
+    except VideoCoverOverflowError as exc:
+        logger.warning("video qwen cover text overflow: %s", video_job_id)
         await _mark_cover_failed(video_job_id, cover_job_id, str(exc))
         return
     except Exception as exc:

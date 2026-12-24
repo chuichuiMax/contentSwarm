@@ -14,9 +14,7 @@ class ProcessStandardRepository:
         self.db = db
 
     async def get(self, item_id: str) -> ContentProcessStandard | None:
-        result = await self.db.execute(
-            select(ContentProcessStandard).where(ContentProcessStandard.id == item_id)
-        )
+        result = await self.db.execute(select(ContentProcessStandard).where(ContentProcessStandard.id == item_id))
         return result.scalar_one_or_none()
 
     async def get_by_name_detail(self, name: str, detail: str) -> ContentProcessStandard | None:
@@ -34,9 +32,7 @@ class ProcessStandardRepository:
 
     async def list_names(self) -> list[str]:
         result = await self.db.execute(
-            select(ContentProcessStandard.name)
-            .distinct()
-            .order_by(ContentProcessStandard.name.asc())
+            select(ContentProcessStandard.name).distinct().order_by(ContentProcessStandard.name.asc())
         )
         return [name for (name,) in result.all() if name]
 
@@ -49,15 +45,21 @@ class ProcessStandardRepository:
         )
         return [name for (name,) in result.all() if name]
 
-    async def list_enabled_names_by_type(self) -> dict[str, list[str]]:
+    async def list_enabled_catalog(self) -> list[ContentProcessStandard]:
         result = await self.db.execute(
-            select(ContentProcessStandard.name, ContentProcessStandard.detail)
+            select(ContentProcessStandard)
             .where(ContentProcessStandard.enabled.is_(True))
             .order_by(ContentProcessStandard.name.asc(), ContentProcessStandard.detail.asc())
         )
+        return list(result.scalars().all())
+
+    async def list_enabled_names_by_type(self) -> dict[str, list[str]]:
         mapping: dict[str, list[str]] = {}
-        for type_name, detail in result.all():
-            if not type_name or not detail:
+        for item in await self.list_enabled_catalog():
+            type_name = str(item.name or "").strip()
+            detail = str(item.detail or "").strip()
+            stages = [str(stage).strip() for stage in (item.project_stages or []) if str(stage).strip()]
+            if not type_name or not detail or not stages:
                 continue
             bucket = mapping.setdefault(type_name, [])
             if detail not in bucket:
@@ -65,7 +67,11 @@ class ProcessStandardRepository:
         return mapping
 
     async def list_items(
-        self, *, keyword: str | None = None, name: str | None = None
+        self,
+        *,
+        keyword: str | None = None,
+        name: str | None = None,
+        project_stage: str | None = None,
     ) -> list[ContentProcessStandard]:
         query = select(ContentProcessStandard)
         if name:
@@ -82,7 +88,32 @@ class ProcessStandardRepository:
         result = await self.db.execute(
             query.order_by(ContentProcessStandard.created_at.asc(), ContentProcessStandard.id.asc())
         )
-        return list(result.scalars().all())
+        items = list(result.scalars().all())
+        if not project_stage:
+            return items
+        return [
+            item
+            for item in items
+            if project_stage in {str(stage or "").strip() for stage in (item.project_stages or [])}
+        ]
+
+    async def replace_project_stage(self, previous_name: str, next_name: str) -> None:
+        for item in await self.list_items():
+            stages = [str(stage or "").strip() for stage in (item.project_stages or []) if str(stage or "").strip()]
+            if previous_name not in stages:
+                continue
+            item.project_stages = [next_name if stage == previous_name else stage for stage in stages]
+            item.updated_at = utc_now_naive()
+        await self.db.flush()
+
+    async def remove_project_stage(self, stage_name: str) -> None:
+        for item in await self.list_items():
+            stages = [str(stage or "").strip() for stage in (item.project_stages or []) if str(stage or "").strip()]
+            if stage_name not in stages:
+                continue
+            item.project_stages = [stage for stage in stages if stage != stage_name]
+            item.updated_at = utc_now_naive()
+        await self.db.flush()
 
     async def create(self, data: dict[str, Any]) -> ContentProcessStandard:
         item = ContentProcessStandard(**data)

@@ -666,8 +666,7 @@ class ContentTask(Base):
                     **self.selected_title_json,
                     "text": normalize_escaped_newlines(self.selected_title_json["text"]),
                 }
-                if isinstance(self.selected_title_json, dict)
-                and isinstance(self.selected_title_json.get("text"), str)
+                if isinstance(self.selected_title_json, dict) and isinstance(self.selected_title_json.get("text"), str)
                 else self.selected_title_json
             ),
             "review": self.review_json or {},
@@ -2189,9 +2188,7 @@ class CreativeStyle(Base):
     """内容创作的创作风格与提示词。"""
 
     __tablename__ = "creative_styles"
-    __table_args__ = (
-        UniqueConstraint("content_type_id", "name", name="uq_creative_styles_type_name"),
-    )
+    __table_args__ = (UniqueConstraint("content_type_id", "name", name="uq_creative_styles_type_name"),)
 
     id = Column(String(64), primary_key=True)
     content_type_id = Column(
@@ -2228,9 +2225,7 @@ class ContentVariable(Base):
     """变量配置，服务入口与内容类型名称联动。"""
 
     __tablename__ = "content_variables"
-    __table_args__ = (
-        UniqueConstraint("service_entry", "name", name="uq_content_variables_service_entry_name"),
-    )
+    __table_args__ = (UniqueConstraint("service_entry", "name", name="uq_content_variables_service_entry_name"),)
 
     id = Column(String(64), primary_key=True)
     variable_code = Column(String(32), nullable=False, unique=True, index=True)
@@ -2302,13 +2297,12 @@ class ContentProcessStandard(Base):
     """工艺标准配置。"""
 
     __tablename__ = "content_process_standards"
-    __table_args__ = (
-        UniqueConstraint("name", "detail", name="uq_content_process_standards_name_detail"),
-    )
+    __table_args__ = (UniqueConstraint("name", "detail", name="uq_content_process_standards_name_detail"),)
 
     id = Column(String(64), primary_key=True)
     name = Column(String(64), nullable=False, index=True)
     detail = Column(String(255), nullable=False, index=True)
+    project_stages = Column(JSON, nullable=False, default=list)
     enabled = Column(Boolean, nullable=False, default=True, index=True)
     created_by = Column(String(64), nullable=False, index=True)
     created_at = Column(DateTime, default=utc_now_naive)
@@ -2319,7 +2313,32 @@ class ContentProcessStandard(Base):
             "id": self.id,
             "name": self.name,
             "detail": self.detail,
+            "project_stages": list(self.project_stages or []),
             "enabled": bool(self.enabled),
+            "created_by": self.created_by,
+            "created_at": format_utc_datetime(self.created_at),
+            "updated_at": format_utc_datetime(self.updated_at),
+        }
+
+
+class ContentProjectStage(Base):
+    """项目阶段配置。"""
+
+    __tablename__ = "content_project_stages"
+    __table_args__ = (UniqueConstraint("name", name="uq_content_project_stages_name"),)
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(64), nullable=False, index=True)
+    sort_order = Column(Integer, nullable=False, default=0, index=True)
+    created_by = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now_naive)
+    updated_at = Column(DateTime, default=utc_now_naive, onupdate=utc_now_naive)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "sort_order": int(self.sort_order or 0),
             "created_by": self.created_by,
             "created_at": format_utc_datetime(self.created_at),
             "updated_at": format_utc_datetime(self.updated_at),
@@ -2503,9 +2522,7 @@ class RequirementListSubmissionShare(Base):
     """需求清单记录共享给同事，被共享人可在 PC 需求清单中看到该条记录。"""
 
     __tablename__ = "requirement_list_submission_shares"
-    __table_args__ = (
-        UniqueConstraint("submission_id", "member_uid", name="uq_rls_submission_member"),
-    )
+    __table_args__ = (UniqueConstraint("submission_id", "member_uid", name="uq_rls_submission_member"),)
 
     id = Column(String(64), primary_key=True)
     submission_id = Column(
@@ -2526,9 +2543,7 @@ class ContentMpFavorite(Base):
     __tablename__ = "content_mp_favorites"
 
     id = Column(String(64), primary_key=True)
-    employee_id = Column(
-        String(64), ForeignKey("content_employees.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    employee_id = Column(String(64), ForeignKey("content_employees.id", ondelete="CASCADE"), nullable=False, index=True)
     task_id = Column(String(64), ForeignKey("content_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at = Column(DateTime, default=utc_now_naive)
 

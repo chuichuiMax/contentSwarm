@@ -5,7 +5,11 @@ import io
 from PIL import Image
 
 from yuxi.config.app import Config
-from yuxi.services.material_watermark import watermark_upload_bytes
+from yuxi.services.material_watermark import (
+    gallery_watermark_covers,
+    render_gallery_watermark_overlay,
+    watermark_upload_bytes,
+)
 
 
 def _dark_png() -> bytes:
@@ -59,3 +63,26 @@ def test_apply_gallery_watermark_places_logo_at_bottom_center(monkeypatch):
         ]
         assert bright_x
         assert abs((min(bright_x) + max(bright_x)) / 2 - width / 2) < width * 0.08
+
+
+def test_gallery_watermark_covers_case_gallery_and_children(monkeypatch):
+    monkeypatch.setattr(
+        "yuxi.services.material_watermark.config.resolve_material_watermark_gallery",
+        lambda: ("gallery-1", "owner-1"),
+    )
+    assert gallery_watermark_covers(category_id="gallery-1", owner_uid="owner-1")
+    assert gallery_watermark_covers(category_id="child-1", owner_uid="owner-1", parent_id="gallery-1")
+    assert not gallery_watermark_covers(category_id="personal", owner_uid="owner-1")
+    assert not gallery_watermark_covers(category_id="gallery-1", owner_uid="other")
+
+
+def test_gallery_watermark_overlay_keeps_logo_at_bottom_center():
+    overlay = render_gallery_watermark_overlay(720, 1280)
+    with Image.open(io.BytesIO(overlay)) as result:
+        width, height = result.size
+        assert result.getpixel((width // 2, 12))[3] == 0
+        visible = [(x, y) for y in range(height - 180, height) for x in range(width) if result.getpixel((x, y))[3] > 20]
+        assert visible
+        xs = [point[0] for point in visible]
+        assert abs((min(xs) + max(xs)) / 2 - width / 2) < width * 0.08
+        assert min(point[1] for point in visible) > height * 0.8

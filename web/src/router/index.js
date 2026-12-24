@@ -47,32 +47,38 @@ const router = createRouter({
     {
       path: '/customer-leads',
       component: AppLayout,
-      children: [{
-        path: '',
-        name: 'CustomerLeads',
-        component: () => import('../views/CustomerLeadView.vue'),
-        meta: { requiresAuth: true }
-      }]
+      children: [
+        {
+          path: '',
+          name: 'CustomerLeads',
+          component: () => import('../views/CustomerLeadView.vue'),
+          meta: { requiresAuth: true }
+        }
+      ]
     },
     {
       path: '/case-shares',
       component: AppLayout,
-      children: [{
-        path: '',
-        name: 'CaseShareStats',
-        component: () => import('../views/CaseShareStatsView.vue'),
-        meta: { requiresAuth: true }
-      }]
+      children: [
+        {
+          path: '',
+          name: 'CaseShareStats',
+          component: () => import('../views/CaseShareStatsView.vue'),
+          meta: { requiresAuth: true }
+        }
+      ]
     },
     {
       path: '/requirement-lists',
       component: AppLayout,
-      children: [{
-        path: '',
-        name: 'RequirementLists',
-        component: () => import('../views/RequirementListView.vue'),
-        meta: { requiresAuth: true, keepAlive: false }
-      }]
+      children: [
+        {
+          path: '',
+          name: 'RequirementLists',
+          component: () => import('../views/RequirementListView.vue'),
+          meta: { requiresAuth: true, keepAlive: false }
+        }
+      ]
     },
     {
       path: '/admin-platform',
@@ -380,24 +386,41 @@ const router = createRouter({
           path: 'variables',
           name: 'VariableConfigComp',
           component: () => import('../views/VariableConfigView.vue'),
-          meta: { keepAlive: false, requiresAuth: true },
+          meta: { keepAlive: false, requiresAuth: true }
         },
         {
           path: 'business-variables',
           name: 'BusinessVariableConfigComp',
           component: () => import('../views/BusinessVariableConfigView.vue'),
-          meta: { keepAlive: false, requiresAuth: true },
+          meta: { keepAlive: false, requiresAuth: true }
         },
         {
           path: 'process-standards',
           name: 'ProcessStandardConfigComp',
           component: () => import('../views/ProcessStandardConfigView.vue'),
-          meta: { keepAlive: false, requiresAuth: true },
+          meta: { keepAlive: false, requiresAuth: true }
         },
         {
           path: 'video',
           name: 'VideoConfig',
           component: () => import('../views/VideoConfigView.vue'),
+          meta: { keepAlive: false, requiresAuth: true, requiresAdmin: true }
+        },
+        {
+          path: 'video-points',
+          redirect: '/video-points'
+        }
+      ]
+    },
+    {
+      path: '/video-points',
+      name: 'VideoPoints',
+      component: AppLayout,
+      children: [
+        {
+          path: '',
+          name: 'VideoPointsPage',
+          component: () => import('../views/VideoPointsView.vue'),
           meta: { keepAlive: false, requiresAuth: true, requiresAdmin: true }
         }
       ]

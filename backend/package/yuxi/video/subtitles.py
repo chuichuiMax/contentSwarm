@@ -18,7 +18,7 @@ from yuxi.image_design.analysis import configured_image_design_vision_model_spec
 from yuxi.utils import logger
 
 NO_ONSCREEN_TEXT = "画面中不要出现任何文字、字幕、标题或水印。"
-NO_MODEL_SUBTITLE = "画面中不要出现任何文字、字幕或标题。"
+NO_MODEL_SUBTITLE = "画面中不要出现任何文字、字幕、标题或水印。"
 _FONT_FILE = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")
 _FONT_REGULAR = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
 _FONT_INDEX = 2

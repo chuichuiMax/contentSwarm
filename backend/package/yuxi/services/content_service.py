@@ -44,9 +44,11 @@ from yuxi.services.employee_service import resolve_employee_material_owner
 from yuxi.services.content_photo_composition import GALLERY_SOURCE_ASSET_ROLES
 from yuxi.services.content_type_service import list_content_types
 from yuxi.services.process_standard_service import (
+    list_enabled_process_catalog,
     list_enabled_process_names_by_type,
     list_enabled_process_type_names,
 )
+from yuxi.services.project_stage_service import list_project_stage_names
 from yuxi.services.resident_population_service import list_enabled_resident_population_names
 from yuxi.services.target_audience_service import list_enabled_target_audience_names
 from yuxi.services.variable_service import SERVICE_ENTRIES, list_variables
@@ -182,6 +184,11 @@ def _validate_model_spec(model_spec: str | None) -> str | None:
 
 def _clean_list(values: list[str]) -> list[str]:
     return list(dict.fromkeys(value.strip() for value in values if value and value.strip()))
+
+
+def _allows_direct_studio_content_type(code: str | None) -> bool:
+    """内容生产直生可用、但尚未写入 V3 已发布规则目录的类型。"""
+    return str(code or "").strip() == "CT08"
 
 
 def _scoped_content_type_codes(bundle: dict, industry_slug: str, content_goal: str) -> set[str]:
@@ -853,9 +860,7 @@ def compile_content_brief(
             else _parse_content_studio_persona_case(user_request, content_type_code=content_type_code)
         )
         persona = (
-            quote_case["persona"]
-            if quote_case is not None
-            else dict((production_pack or {}).get("persona") or {})
+            quote_case["persona"] if quote_case is not None else dict((production_pack or {}).get("persona") or {})
         )
         if (
             quote_case is None
@@ -1058,6 +1063,8 @@ async def get_content_bootstrap(db: AsyncSession, user: User) -> dict[str, Any]:
         "resident_populations": await list_enabled_resident_population_names(db),
         "process_types": await list_enabled_process_type_names(db),
         "process_names_by_type": await list_enabled_process_names_by_type(db),
+        "process_catalog": await list_enabled_process_catalog(db),
+        "project_stages": await list_project_stage_names(db),
         "business_variable_bindings": (await list_business_variables(db))["business_variables"],
         "industry_packs": await repo.list_industry_packs(),
         "channel_profiles": await repo.list_channel_profiles(),
@@ -1323,8 +1330,11 @@ async def create_content_task(db: AsyncSession, user: User, payload: ContentTask
             )
         selected_type = type_map.get(content_type_code)
         if selected_type is None:
-            raise _content_error(422, "CONTENT_TYPE_INVALID", "内容类型不存在或未发布")
-        if goal not in (selected_type.get("supported_goals") or []) and content_type_code not in scoped_direction_codes:
+            if not _allows_direct_studio_content_type(content_type_code):
+                raise _content_error(422, "CONTENT_TYPE_INVALID", "内容类型不存在或未发布")
+        elif (
+            goal not in (selected_type.get("supported_goals") or []) and content_type_code not in scoped_direction_codes
+        ):
             raise _content_error(422, "CONTENT_TYPE_GOAL_MISMATCH", "内容类型不支持当前内容目标")
 
     industry_pack = await repo.get_published_industry_pack(template.slug, schema_version=3)
@@ -1412,9 +1422,12 @@ async def list_content_tasks(
     generated_only: bool = False,
     service_entry: str | None = None,
     employee_id: str | None = None,
+    current_stage: str | None = None,
+    statuses: str | None = None,
 ) -> dict[str, Any]:
     if service_entry is not None and service_entry not in SERVICE_ENTRIES:
         raise _content_error(422, "CONTENT_SERVICE_ENTRY_INVALID", "内容分类不存在")
+    status_values = [part.strip() for part in (statuses or "").split(",") if part.strip()] or None
     owner_uid = None
     if employee_id:
         if user.role not in {"admin", "superadmin"}:
@@ -1426,6 +1439,8 @@ async def list_content_tasks(
         page=page,
         page_size=page_size,
         status=status,
+        statuses=status_values,
+        current_stage=current_stage,
         generated_only=generated_only,
         service_entry=service_entry,
         owner_uid=owner_uid,
@@ -1440,12 +1455,25 @@ async def list_content_tasks(
         artifacts = {task_id: (title, cover_asset_id) for task_id, title, cover_asset_id in rows}
     results = []
     for item in items:
-        result = item.to_dict()
+        payload = item.to_dict()
+        snapshot = payload.get("runtime_config_snapshot")
+        if not isinstance(snapshot, dict):
+            snapshot = {}
         title, cover_asset_id = artifacts.get(item.id, (None, None))
-        result["artifact_title"] = normalize_escaped_newlines(title) if isinstance(title, str) else title
-        result["cover_asset_id"] = cover_asset_id
-        result["service_entry"] = history_service_entry(item.brief_json)
-        results.append(result)
+        results.append(
+            {
+                "id": payload["id"],
+                "name": payload["name"],
+                "status": payload["status"],
+                "current_stage": payload["current_stage"],
+                "updated_at": payload["updated_at"],
+                "selected_title": payload["selected_title"],
+                "runtime_config_snapshot": {"creation_mode": snapshot.get("creation_mode")},
+                "artifact_title": normalize_escaped_newlines(title) if isinstance(title, str) else title,
+                "cover_asset_id": cover_asset_id,
+                "service_entry": history_service_entry(item.brief_json),
+            }
+        )
     return {"items": results, "total": total, "page": page, "page_size": page_size}
 
 
@@ -1487,17 +1515,18 @@ async def update_content_task(db: AsyncSession, user: User, task_id: str, payloa
         "strategy_mode", "direction_scoped"
     ) == "direction_scoped"
     if "content_type_code" in changes and direction_scoped:
-        definition = await repo.get_content_type(task.rule_version_id, changes["content_type_code"])
-        if definition is None:
-            raise _content_error(422, "CONTENT_TYPE_INVALID", "内容类型不存在或未发布")
-        template = await repo.get_template(task.industry_template_version_id)
-        bundle = await repo.get_rule_bundle(task.rule_version_id)
-        scoped_direction_codes = _scoped_content_type_codes(bundle or {}, template.slug if template else "", next_goal)
-        if (
-            next_goal not in (definition.supported_goals or [])
-            and changes["content_type_code"] not in scoped_direction_codes
-        ):
-            raise _content_error(422, "CONTENT_TYPE_GOAL_MISMATCH", "内容类型不支持当前内容目标")
+        next_code = changes["content_type_code"]
+        if not _allows_direct_studio_content_type(next_code):
+            definition = await repo.get_content_type(task.rule_version_id, next_code)
+            if definition is None:
+                raise _content_error(422, "CONTENT_TYPE_INVALID", "内容类型不存在或未发布")
+            template = await repo.get_template(task.industry_template_version_id)
+            bundle = await repo.get_rule_bundle(task.rule_version_id)
+            scoped_direction_codes = _scoped_content_type_codes(
+                bundle or {}, template.slug if template else "", next_goal
+            )
+            if next_goal not in (definition.supported_goals or []) and next_code not in scoped_direction_codes:
+                raise _content_error(422, "CONTENT_TYPE_GOAL_MISMATCH", "内容类型不支持当前内容目标")
     elif "content_goal" in changes and next_type and direction_scoped:
         definition = await repo.get_content_type(task.rule_version_id, next_type)
         if definition and next_goal not in (definition.supported_goals or []):
@@ -1660,6 +1689,7 @@ async def save_content_brief(
                 resident_populations=await list_enabled_resident_population_names(db),
                 process_types=await list_enabled_process_type_names(db),
                 process_names_by_type=await list_enabled_process_names_by_type(db),
+                project_stages=await list_project_stage_names(db),
             ),
         )
     compiled, missing = compile_content_brief(task=task, template=template, brief=brief)
@@ -1702,11 +1732,7 @@ async def save_content_brief(
             "CONTENT_AI_COVER_TEMPLATE_CONFLICT",
             "AI 封面只使用图库原图，不能选择或叠加封面模板",
         )
-    if (
-        requested_cover_mode == "ai"
-        and requested_featured_cover_template_id
-        and requested_ai_cover_prompt_random
-    ):
+    if requested_cover_mode == "ai" and requested_featured_cover_template_id and requested_ai_cover_prompt_random:
         raise _content_error(
             422,
             "CONTENT_AI_COVER_TEMPLATE_CONFLICT",

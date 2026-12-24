@@ -72,7 +72,7 @@ async def require_viral_kb_type(db, kb_id: str) -> str:
     content_type = await db.scalar(
         select(KnowledgeBase.additional_params["viral_content_type"].as_string()).where(KnowledgeBase.kb_id == kb_id)
     )
-    if content_type not in tuple(f"CT{i:02d}" for i in range(1, 8)):
+    if content_type not in tuple(f"CT{i:02d}" for i in range(1, 9)):
         raise HTTPException(422, "请先在知识库创建或编辑中绑定一个爆款创作类型")
     return content_type
 

@@ -7,7 +7,7 @@
           <label class="required-label"><span class="req">*</span>案例图</label>
           <button type="button" class="clear-btn" @click="clearCases">清空</button>
         </div>
-        <p class="material-meta">{{ cases.length }}/5·按讲解顺序，可拖动调整</p>
+        <p class="material-meta">{{ cases.length }}/{{ maxCases }}·按讲解顺序，可拖动调整</p>
         <div class="material-row">
           <div v-if="cases.length" class="picked">
             <figure
@@ -20,15 +20,29 @@
               @drop="dropCase(index)"
             >
               <div class="picked-thumb">
-                <button type="button" class="picked-zoom" :aria-label="`放大预览 ${item.name}`" @click.stop="openPreview(cases, index)">
+                <button
+                  type="button"
+                  class="picked-zoom"
+                  :aria-label="`放大预览 ${item.name}`"
+                  @click.stop="openPreview(cases, index)"
+                >
                   <img :src="item.preview" :alt="item.name" />
                 </button>
-                <button type="button" class="picked-remove" aria-label="删除" @click.stop="removeCase(item.id)">
+                <button
+                  type="button"
+                  class="picked-remove"
+                  aria-label="删除"
+                  @click.stop="removeCase(item.id)"
+                >
                   <X :size="14" />
                 </button>
-                <span v-if="String(item.id).startsWith('local-')" class="picked-uploading">上传中</span>
+                <span v-if="String(item.id).startsWith('local-')" class="picked-uploading"
+                  >上传中</span
+                >
               </div>
-              <figcaption :title="item.name">{{ index + 1 }}. {{ String(item.id).startsWith('local-') ? '上传中' : item.name }}</figcaption>
+              <figcaption :title="item.name">
+                {{ index + 1 }}. {{ String(item.id).startsWith('local-') ? '上传中' : item.name }}
+              </figcaption>
             </figure>
           </div>
           <div class="material-actions">
@@ -39,7 +53,14 @@
               <Folder :size="22" :stroke-width="1.75" />
               <span>素材库</span>
             </button>
-            <input ref="fileInput" type="file" accept="image/*" multiple hidden @change="onUpload" />
+            <input
+              ref="fileInput"
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              @change="onUpload"
+            />
           </div>
         </div>
         <p v-if="!cases.length" class="hint">还没有案例图</p>
@@ -52,25 +73,46 @@
       <div v-if="useLikeness" class="field-block">
         <div class="field-head">
           <label class="required-label"><span class="req">*</span>形象照</label>
-          <button type="button" class="clear-btn" :disabled="!portrait" @click="clearPortrait">清空</button>
+          <button type="button" class="clear-btn" :disabled="!portrait" @click="clearPortrait">
+            清空
+          </button>
         </div>
         <div class="material-row">
           <div v-if="portrait" class="picked">
             <figure class="picked-card still">
               <div class="picked-thumb">
-                <button type="button" class="picked-zoom" :aria-label="`放大预览 ${portrait.name}`" @click.stop="openPreview([portrait], 0)">
+                <button
+                  type="button"
+                  class="picked-zoom"
+                  :aria-label="`放大预览 ${portrait.name}`"
+                  @click.stop="openPreview([portrait], 0)"
+                >
                   <img :src="portrait.preview" :alt="portrait.name" />
                 </button>
-                <button type="button" class="picked-remove" aria-label="删除" @click.stop="clearPortrait">
+                <button
+                  type="button"
+                  class="picked-remove"
+                  aria-label="删除"
+                  @click.stop="clearPortrait"
+                >
                   <X :size="14" />
                 </button>
-                <span v-if="String(portrait.id).startsWith('local-')" class="picked-uploading">上传中</span>
+                <span v-if="String(portrait.id).startsWith('local-')" class="picked-uploading"
+                  >上传中</span
+                >
               </div>
-              <figcaption :title="portrait.name">{{ String(portrait.id).startsWith('local-') ? '上传中' : portrait.name }}</figcaption>
+              <figcaption :title="portrait.name">
+                {{ String(portrait.id).startsWith('local-') ? '上传中' : portrait.name }}
+              </figcaption>
             </figure>
           </div>
           <div class="material-actions">
-            <button type="button" class="material-tile" @click="pickPortrait" aria-label="上传形象照">
+            <button
+              type="button"
+              class="material-tile"
+              @click="pickPortrait"
+              aria-label="上传形象照"
+            >
               <Plus :size="28" :stroke-width="1.5" />
             </button>
             <button type="button" class="material-tile library" @click="portraitPickerOpen = true">
@@ -87,7 +129,64 @@
           <p>画面里只有一个人，不要墨镜、口罩或帽檐遮挡面部。</p>
           <p>光线均匀，面部清晰。服装会作为出镜穿着。</p>
         </div>
-        <label class="consent"><input v-model="consented" type="checkbox" /> 这是本人，或已获得本人授权</label>
+      </div>
+
+      <label v-if="ownVoiceEnabled" class="switch-row">
+        <span>本人声音</span>
+        <a-switch v-model:checked="useOwnVoice" checked-children="开" un-checked-children="关" />
+      </label>
+      <div v-if="ownVoiceEnabled && useOwnVoice" class="field-block">
+        <p class="hint">请按正常语速朗读下面这段，大约 20 秒，读完再上传录音。</p>
+        <p class="voice-read-text">{{ voiceReadText }}</p>
+        <p class="hint">
+          请上传 8 到 60 秒、没有背景音乐的本人说话。上传过的声纹会保存，下次可以直接选用。
+        </p>
+        <p v-if="useLikeness" class="hint">
+          本人形象口播：万相 15 秒内用克隆声音，超过 15 秒和 HappyWan 用这段录音作音色参考。
+        </p>
+        <p class="hint">
+          打开本人声音后，旁白会按可朗读时长来写。如果已经生成过旁白，请再点一次生成旁白。
+        </p>
+        <div v-if="ownVoices.length" class="voice-list">
+          <div
+            v-for="item in ownVoices"
+            :key="item.id"
+            class="voice-option"
+            :class="{ on: ownVoiceId === item.id }"
+          >
+            <button type="button" class="voice-pick" @click="ownVoiceId = item.id">
+              <span>{{ item.name }}</span>
+              <small>{{ Math.round(item.duration_seconds || 0) }}秒</small>
+            </button>
+            <button
+              type="button"
+              class="voice-delete"
+              :disabled="voiceDeletingId === item.id"
+              @click="removeOwnVoice(item)"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+        <p v-else class="hint">还没有保存的声纹，请先上传一段录音。</p>
+        <audio
+          v-if="selectedOwnVoice?.preview_url"
+          class="voice-preview"
+          :src="selectedOwnVoice.preview_url"
+          controls
+        />
+        <div class="voice-actions">
+          <button type="button" class="text-btn" :disabled="voiceUploading" @click="pickOwnVoice">
+            {{ voiceUploading ? '正在保存声纹' : '上传新的录音' }}
+          </button>
+          <input
+            ref="voiceInput"
+            type="file"
+            accept=".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4"
+            hidden
+            @change="onOwnVoice"
+          />
+        </div>
       </div>
 
       <div class="field">
@@ -99,7 +198,9 @@
             type="button"
             :class="{ on: duration === item.value }"
             @click="duration = item.value"
-          >{{ item.label }}</button>
+          >
+            {{ item.label }}
+          </button>
         </div>
       </div>
 
@@ -112,13 +213,37 @@
             type="button"
             :class="{ on: clarity === item.value }"
             @click="clarity = item.value"
-          >{{ item.label }}<small v-if="clarityNote(item.value)"> {{ clarityNote(item.value) }}</small></button>
+          >
+            {{ item.label
+            }}<small v-if="clarityNote(item.value)"> {{ clarityNote(item.value) }}</small>
+          </button>
         </div>
+      </div>
+
+      <div v-if="tagCombos.length" class="field">
+        <span>视频风格</span>
+        <div class="durations">
+          <button
+            v-for="combo in tagCombos"
+            :key="combo.id"
+            type="button"
+            class="style-choice"
+            :class="{ on: tagComboSelected(combo) }"
+            @click="applyTagCombo(combo)"
+          >
+            {{ combo.name }}
+          </button>
+        </div>
+        <p class="hint">选中后，分镜画面和成片运镜会按这个风格写。改了风格请再点一次生成分镜。</p>
       </div>
 
       <label v-if="talkingSubtitleAvailable" class="switch-row">
         <span>空间字幕</span>
-        <a-switch v-model:checked="subtitleEnabled" checked-children="开" un-checked-children="关" />
+        <a-switch
+          v-model:checked="subtitleEnabled"
+          checked-children="开"
+          un-checked-children="关"
+        />
       </label>
       <p v-if="talkingSubtitleAvailable && subtitleEnabled" class="hint">{{ spaceHint }}</p>
 
@@ -130,46 +255,83 @@
         <template v-if="withCover">
           <p class="hint">封面默认用第一张案例图。</p>
           <div class="field-head">
-            <label class="required-label"><span class="req">*</span>封面标题<span class="label-note">可换行</span></label>
+            <label class="required-label"
+              ><span class="req">*</span>封面标题<span class="label-note">可换行</span></label
+            >
             <button type="button" class="clear-btn" @click="coverTitle = ''">清空</button>
           </div>
-          <a-textarea v-model:value="coverTitle" placeholder="示例: 洋湖天序120㎡" :rows="2" :maxlength="60" show-count />
+          <a-textarea
+            v-model:value="coverTitle"
+            placeholder="示例: 洋湖天序120㎡"
+            :rows="2"
+            :maxlength="60"
+            show-count
+          />
           <div class="field-head">
             <label class="required-label"><span class="req">*</span>封面副标题</label>
             <button type="button" class="clear-btn" @click="coverSubtitle = ''">清空</button>
           </div>
-          <a-input v-model:value="coverSubtitle" placeholder="示例: 现代雅致实景案例分享" allow-clear :maxlength="120" />
+          <a-input
+            v-model:value="coverSubtitle"
+            placeholder="示例: 现代雅致实景案例分享"
+            allow-clear
+            :maxlength="120"
+          />
         </template>
       </div>
 
       <label class="field">
         <span>讲解要求</span>
-        <a-input v-model:value="requirements" placeholder="讲给谁、强调哪一点。可以不填" :maxlength="500" />
+        <a-input
+          v-model:value="requirements"
+          placeholder="讲给谁、强调哪一点。可以不填"
+          :maxlength="500"
+        />
       </label>
 
       <div class="field">
         <div class="field-head">
-          <span>旁白</span>
-          <button type="button" class="text-btn" :disabled="narrating || scripting" @click="makeNarration">
+          <span>旁白 {{ narrationCount }}字</span>
+          <button
+            type="button"
+            class="text-btn"
+            :disabled="narrating || scripting"
+            @click="makeNarration"
+          >
             <span v-if="narrating" class="mini-spin" />
             {{ narrating ? '识图中' : '生成旁白' }}
           </button>
         </div>
         <a-spin :spinning="narrating" tip="正在识别图片并写旁白">
-          <a-textarea v-model:value="narration" :disabled="narrating" :auto-size="{ minRows: 3, maxRows: 8 }" placeholder="生成后可以改" />
+          <a-textarea
+            v-model:value="narration"
+            :disabled="narrating"
+            :auto-size="{ minRows: 3, maxRows: 8 }"
+            placeholder="生成后可以改"
+          />
         </a-spin>
       </div>
 
       <div class="field">
         <div class="field-head">
           <span>分镜脚本 {{ scriptCount }}/{{ scriptLimit }}</span>
-          <button type="button" class="text-btn" :disabled="scripting || narrating || !narration.trim()" @click="makeScript">
+          <button
+            type="button"
+            class="text-btn"
+            :disabled="scripting || narrating || !narration.trim()"
+            @click="makeScript"
+          >
             <span v-if="scripting" class="mini-spin" />
             {{ scripting ? '生成中' : '生成分镜' }}
           </button>
         </div>
         <a-spin :spinning="scripting" tip="正在生成分镜脚本">
-          <a-textarea v-model:value="script" :disabled="scripting" :auto-size="{ minRows: 6, maxRows: 14 }" placeholder="每个镜头一段：时长、画面、台词" />
+          <a-textarea
+            v-model:value="script"
+            :disabled="scripting"
+            :auto-size="{ minRows: 6, maxRows: 14 }"
+            placeholder="每个镜头一段：时长、画面、台词"
+          />
         </a-spin>
       </div>
     </div>
@@ -179,16 +341,18 @@
           <p class="quote">预计 {{ estimatedPoints }} 积分</p>
           <p class="quote">账户可用 {{ points.company_balance ?? '-' }}</p>
         </div>
-        <a-button type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">生成口播视频</a-button>
+        <a-button type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit"
+          >生成口播视频</a-button
+        >
       </div>
     </div>
 
     <MaterialImagePickerModal
       v-model:open="pickerOpen"
       multiple
-      :max-selection="5"
+      :max-selection="maxCases"
       title="选择案例图"
-      :description="`按讲解顺序选择，已加入 ${cases.length}/5`"
+      :description="`按讲解顺序选择，已加入 ${cases.length}/${maxCases}`"
       confirm-text="使用这些图片"
       @select-batch="onLibraryCases"
     />
@@ -223,8 +387,8 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { message } from 'ant-design-vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { message, Modal } from 'ant-design-vue'
 import { Folder, Plus, X } from 'lucide-vue-next'
 
 import MaterialImagePickerModal from '@/components/material/MaterialImagePickerModal.vue'
@@ -232,15 +396,29 @@ import { materialLibraryApi } from '@/apis/material_library_api'
 import { videoApi } from '@/apis/video_api'
 import { isCaseGalleryChild, isEnterpriseCaseGallery } from '@/utils/caseGallery'
 import { prepareVideoUploadImage } from '@/utils/materialUploadImage'
+import { durationForImageCount } from '@/utils/videoDuration'
 
+const props = defineProps({
+  seedCases: { type: Array, default: () => [] }
+})
 const emit = defineEmits(['created'])
 
+const maxCases = 6
+const talkingSecondsPerImage = 4
+const voiceReadText =
+  '这套新家进门就是客餐厅，浅色墙面把白天的光留在屋里。客厅连着餐厅，走路很顺。主卧靠窗，拉开窗帘床头就亮。卫生间干湿分开，台面还能收纳。整体干净，住起来轻松。'
 const cases = ref([])
 const portrait = ref(null)
 const useLikeness = ref(false)
-const consented = ref(false)
+const useOwnVoice = ref(false)
+const ownVoices = ref([])
+const ownVoiceId = ref('')
+const voiceUploading = ref(false)
+const voiceDeletingId = ref('')
+const voiceInput = ref(null)
 const duration = ref('')
 const clarity = ref('')
+const tagIds = ref([])
 const subtitleEnabled = ref(false)
 const withCover = ref(true)
 const coverTitle = ref('')
@@ -268,7 +446,11 @@ const thumbs = ref({})
 
 const durationOptions = computed(() => catalog.value.options?.duration || [])
 const clarityOptions = computed(() => catalog.value.options?.clarity || [])
+const tagCombos = computed(() => catalog.value.tag_combos || [])
+const ownVoiceEnabled = computed(() => catalog.value.own_voice_enabled === true)
+const ownVoiceOn = computed(() => ownVoiceEnabled.value && useOwnVoice.value)
 const talkingSubtitleAvailable = computed(() => {
+  if (catalog.value.subtitle_switch_enabled !== true) return false
   const styles = catalog.value.subtitle_styles
   if (!styles) return true
   return styles.some((item) => item.id === 'dot-center' && item.enabled !== false)
@@ -281,8 +463,17 @@ const spaceHint = computed(() => {
   }
   return '还没有空间记录。请再点一次生成旁白，识图时会把每张案例图的空间记下来。'
 })
+const visualTagsById = computed(() => {
+  const map = new Map()
+  for (const group of catalog.value.tag_groups || []) {
+    if (group.code === 'audio') continue
+    for (const tag of group.tags || []) map.set(tag.id, tag)
+  }
+  return map
+})
 const scriptLimit = computed(() => 1800)
 const scriptCount = computed(() => (script.value || '').replace(/\s/g, '').length)
+const narrationCount = computed(() => (narration.value || '').replace(/\s/g, '').length)
 const estimatedPoints = computed(() => {
   const rate = Number(catalog.value.models?.[0]?.point_rates?.[clarity.value] || 0)
   const seconds = Number(duration.value)
@@ -290,6 +481,9 @@ const estimatedPoints = computed(() => {
   const cover = withCover.value ? Number(catalog.value.cover_points || 0) : 0
   return Math.round((rate * seconds + cover) * 100) / 100
 })
+const selectedOwnVoice = computed(
+  () => ownVoices.value.find((item) => item.id === ownVoiceId.value) || null
+)
 const previewOpen = computed({
   get: () => previewIndex.value >= 0,
   set: (open) => {
@@ -301,23 +495,39 @@ const previewTitle = computed(() => {
   if (!item) return '图片'
   return item.name || `图片 ${previewIndex.value + 1}`
 })
-const canSubmit = computed(() => (
-  !submitting.value
-  && !narrating.value
-  && !scripting.value
-  && cases.value.length > 0
-  && !cases.value.some((item) => String(item.id).startsWith('local-'))
-  && narration.value.trim()
-  && script.value.trim()
-  && scriptCount.value <= scriptLimit.value
-  && (!useLikeness.value || (portrait.value && !String(portrait.value.id).startsWith('local-') && consented.value))
-  && Boolean(duration.value)
-  && Boolean(clarity.value)
-  && (!withCover.value || (coverTitle.value.trim() && coverSubtitle.value.trim()))
-))
+const canSubmit = computed(
+  () =>
+    !submitting.value &&
+    !narrating.value &&
+    !scripting.value &&
+    cases.value.length > 0 &&
+    !cases.value.some((item) => String(item.id).startsWith('local-')) &&
+    narration.value.trim() &&
+    script.value.trim() &&
+    scriptCount.value <= scriptLimit.value &&
+    (!useLikeness.value || (portrait.value && !String(portrait.value.id).startsWith('local-'))) &&
+    (!ownVoiceOn.value || Boolean(ownVoiceId.value)) &&
+    Boolean(duration.value) &&
+    Boolean(clarity.value) &&
+    (!withCover.value || (coverTitle.value.trim() && coverSubtitle.value.trim()))
+)
 
 function clarityNote(value) {
   return { '480P': '流畅', '720P': '高清', '1080P': '超清', '1440P': '超高清' }[value] || ''
+}
+function tagComboSelected(combo) {
+  const ids = combo.tag_ids || []
+  const selected = tagIds.value.filter((id) => visualTagsById.value.has(id))
+  return (
+    ids.length > 0 && selected.length === ids.length && ids.every((id) => selected.includes(id))
+  )
+}
+function applyTagCombo(combo) {
+  if (tagComboSelected(combo)) {
+    tagIds.value = []
+    return
+  }
+  tagIds.value = (combo.tag_ids || []).filter((id) => visualTagsById.value.has(id))
 }
 async function rememberThumb(id) {
   if (!id || thumbs.value[id]) return thumbs.value[id] || ''
@@ -332,7 +542,7 @@ async function rememberThumb(id) {
   }
 }
 async function toImage(item, preview) {
-  const url = preview || await rememberThumb(item.id)
+  const url = preview || (await rememberThumb(item.id))
   return { id: item.id, name: item.name || item.title || '图片', preview: url }
 }
 function pickUpload() {
@@ -345,10 +555,13 @@ async function loadUploadCategory() {
   if (uploadCategoryId.value) return
   const data = await materialLibraryApi.listCategories('image')
   const categories = (data.categories || []).filter((item) => item.can_upload !== false)
-  const safe = categories.filter((item) => !isEnterpriseCaseGallery(item) && !isCaseGalleryChild(item, categories))
-  const pick = safe.find((item) => item.personal_folder === 'uploads')
-    || safe.find((item) => item.name === '我的上传' || item.name === '未分类')
-    || safe[0]
+  const safe = categories.filter(
+    (item) => !isEnterpriseCaseGallery(item) && !isCaseGalleryChild(item, categories)
+  )
+  const pick =
+    safe.find((item) => item.personal_folder === 'uploads') ||
+    safe.find((item) => item.name === '我的上传' || item.name === '未分类') ||
+    safe[0]
   uploadCategoryId.value = pick?.id || ''
 }
 async function uploadFiles(files) {
@@ -358,13 +571,14 @@ async function uploadFiles(files) {
   for (const file of files) prepared.push(await prepareVideoUploadImage(file))
   const response = await materialLibraryApi.importImages(prepared, uploadCategoryId.value, '')
   const uploaded = response?.items || []
-  if (uploaded.length !== files.length || uploaded.some((item) => !item?.id)) throw new Error('图片上传没有完成')
+  if (uploaded.length !== files.length || uploaded.some((item) => !item?.id))
+    throw new Error('图片上传没有完成')
   return uploaded
 }
 async function onUpload(event) {
   const files = Array.from(event.target.files || [])
   event.target.value = ''
-  const room = 5 - cases.value.length
+  const room = maxCases - cases.value.length
   if (!files.length || room <= 0) return
   const chosen = files.slice(0, room)
   const locals = chosen.map((file) => ({
@@ -379,7 +593,11 @@ async function onUpload(event) {
     cases.value = cases.value.map((item) => {
       const index = locals.findIndex((local) => local.id === item.id)
       if (index < 0) return item
-      return { ...item, id: uploaded[index].id, name: uploaded[index].name || uploaded[index].title || item.name }
+      return {
+        ...item,
+        id: uploaded[index].id,
+        name: uploaded[index].name || uploaded[index].title || item.name
+      }
     })
   } catch (error) {
     const localIds = new Set(locals.map((item) => item.id))
@@ -399,7 +617,11 @@ async function onPortrait(event) {
   const hide = message.loading('正在上传图片', 0)
   try {
     const uploaded = await uploadFiles([file])
-    portrait.value = { id: uploaded[0].id, name: uploaded[0].name || uploaded[0].title || '形象照', preview }
+    portrait.value = {
+      id: uploaded[0].id,
+      name: uploaded[0].name || uploaded[0].title || '形象照',
+      preview
+    }
   } catch (error) {
     URL.revokeObjectURL(preview)
     portrait.value = null
@@ -410,7 +632,7 @@ async function onPortrait(event) {
 }
 async function onLibraryCases(items) {
   for (const item of items || []) {
-    if (cases.value.length >= 5) break
+    if (cases.value.length >= maxCases) break
     if (cases.value.some((row) => row.id === item.id)) continue
     cases.value = [...cases.value, await toImage(item)]
   }
@@ -498,7 +720,8 @@ async function makeNarration() {
       image_ids: imageIds,
       duration: duration.value,
       requirements: requirements.value,
-      use_likeness: useLikeness.value
+      use_likeness: useLikeness.value,
+      use_own_voice: ownVoiceOn.value
     })
     narration.value = data.narration || ''
     const nextSpaces = {}
@@ -529,8 +752,10 @@ async function makeScript() {
     const data = await videoApi.talkingScript({
       narration: narration.value,
       use_likeness: useLikeness.value,
+      use_own_voice: ownVoiceOn.value,
       duration: duration.value,
-      image_count: imageIds.length
+      image_count: imageIds.length,
+      tag_ids: tagIds.value
     })
     script.value = data.script || ''
   } catch (error) {
@@ -561,7 +786,9 @@ async function submit() {
       image_ids: imageIds,
       portrait_image_id: portrait.value?.id || '',
       use_likeness: useLikeness.value,
-      consented: consented.value,
+      consented: useLikeness.value,
+      use_own_voice: ownVoiceOn.value,
+      own_voice_id: ownVoiceOn.value ? ownVoiceId.value : '',
       requirements: requirements.value,
       narration: narration.value,
       script: script.value,
@@ -571,7 +798,8 @@ async function submit() {
       spaces,
       with_cover: withCover.value,
       cover_title: withCover.value ? coverTitle.value.trim() : '',
-      cover_subtitle: withCover.value ? coverSubtitle.value.trim() : ''
+      cover_subtitle: withCover.value ? coverSubtitle.value.trim() : '',
+      tag_ids: tagIds.value
     })
     if (data.cover_warning) message.warning(data.cover_warning)
     else if (data.queue_warning) message.warning(data.queue_warning)
@@ -587,16 +815,111 @@ async function submit() {
 async function refreshPoints() {
   points.value = await videoApi.points()
 }
+async function loadOwnVoices() {
+  try {
+    const data = await videoApi.talkingVoices()
+    ownVoices.value = data.items || []
+    if (!ownVoices.value.some((item) => item.id === ownVoiceId.value)) {
+      ownVoiceId.value = ownVoices.value[0]?.id || ''
+    }
+  } catch {
+    ownVoices.value = []
+  }
+}
+function removeOwnVoice(item) {
+  Modal.confirm({
+    title: `删除“${item.name}”`,
+    content: '删除后这条录音不会再出现在列表里。正在生成中的视频如果还在用它，需要等任务结束。',
+    okText: '确认删除',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      voiceDeletingId.value = item.id
+      try {
+        await videoApi.deleteTalkingVoice(item.id)
+        if (ownVoiceId.value === item.id) ownVoiceId.value = ''
+        await loadOwnVoices()
+        message.success('录音已删除')
+      } catch (error) {
+        message.error(error?.message || '录音删除失败')
+        throw error
+      } finally {
+        voiceDeletingId.value = ''
+      }
+    }
+  })
+}
+function pickOwnVoice() {
+  voiceInput.value?.click()
+}
+async function onOwnVoice(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  voiceUploading.value = true
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const saved = await videoApi.uploadTalkingVoice(form)
+    await loadOwnVoices()
+    ownVoiceId.value = saved.id
+    message.success('声纹已保存，下次可以直接选用')
+  } catch (error) {
+    message.error(error?.message || '声纹保存失败')
+  } finally {
+    voiceUploading.value = false
+  }
+}
+
+function applySeedCases() {
+  const seeded = (props.seedCases || [])
+    .filter((item) => item && item.id)
+    .slice(0, maxCases)
+    .map((item) => ({
+      id: item.id,
+      name: item.name || '图片',
+      preview: item.preview || ''
+    }))
+  if (seeded.length) cases.value = seeded
+}
+defineExpose({
+  getCases: () =>
+    cases.value.map((item) => ({ id: item.id, name: item.name, preview: item.preview }))
+})
 
 onMounted(async () => {
+  applySeedCases()
   catalog.value = await videoApi.catalog()
-  if (!talkingSubtitleAvailable.value) subtitleEnabled.value = false
   const durationList = catalog.value.options?.duration || []
   const clarityList = catalog.value.options?.clarity || []
-  duration.value = durationList.find((item) => item.is_default)?.value || durationList[0]?.value || ''
+  duration.value =
+    durationList.find((item) => item.is_default)?.value || durationList[0]?.value || ''
   clarity.value = clarityList.find((item) => item.is_default)?.value || clarityList[0]?.value || ''
+  const nextDuration = durationForImageCount(
+    durationList,
+    cases.value.length,
+    talkingSecondsPerImage
+  )
+  if (nextDuration) duration.value = nextDuration
   await refreshPoints()
+  if (ownVoiceEnabled.value) await loadOwnVoices()
+  else useOwnVoice.value = false
+  if (!talkingSubtitleAvailable.value) subtitleEnabled.value = false
 })
+watch(useOwnVoice, (on) => {
+  if (on && !ownVoiceId.value && ownVoices.value[0]) ownVoiceId.value = ownVoices.value[0].id
+})
+watch(
+  () => cases.value.length,
+  (count) => {
+    const next = durationForImageCount(
+      catalog.value.options?.duration || [],
+      count,
+      talkingSecondsPerImage
+    )
+    if (next) duration.value = next
+  }
+)
 </script>
 
 <style lang="less" scoped>
@@ -613,16 +936,63 @@ onMounted(async () => {
   overscroll-behavior: contain;
   padding: 0 16px 16px;
 }
-.hint { margin: 0 0 8px; color: var(--gray-600); font-size: 13px; }
-.portrait-rules { display: flex; flex-direction: column; gap: 4px; }
-.portrait-rules-title { margin: 0; color: var(--gray-800); font-size: 13px; font-weight: 600; }
-.portrait-rules p { margin: 0; color: var(--gray-600); font-size: 13px; line-height: 1.5; }
-.field, .field-block { display: flex; flex-direction: column; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--gray-200); }
-.field-head, .switch-row, .durations, .submit-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.switch-row { padding: 14px 0; border-bottom: 1px solid var(--gray-200); }
-label { color: var(--gray-700); font-size: 13px; }
-.required-label { display: inline-flex; align-items: center; gap: 2px; }
-.required-label .req { color: var(--color-error-500, #f04438); font-weight: 600; line-height: 1; }
+.hint {
+  margin: 0 0 8px;
+  color: var(--gray-600);
+  font-size: 13px;
+}
+.portrait-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.portrait-rules-title {
+  margin: 0;
+  color: var(--gray-800);
+  font-size: 13px;
+  font-weight: 600;
+}
+.portrait-rules p {
+  margin: 0;
+  color: var(--gray-600);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.field,
+.field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--gray-200);
+}
+.field-head,
+.switch-row,
+.durations,
+.submit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.switch-row {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--gray-200);
+}
+label {
+  color: var(--gray-700);
+  font-size: 13px;
+}
+.required-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.required-label .req {
+  color: var(--color-error-500, #f04438);
+  font-weight: 600;
+  line-height: 1;
+}
 .clear-btn {
   border: 0;
   padding: 0;
@@ -632,10 +1002,26 @@ label { color: var(--gray-700); font-size: 13px; }
   line-height: 1;
   cursor: pointer;
 }
-.clear-btn:hover { color: var(--main-700); }
-.clear-btn:disabled { color: var(--gray-300); cursor: default; }
-.material-meta { margin: -2px 0 0; color: var(--gray-600); font-size: 12px; }
-.material-row, .material-actions, .picked { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.clear-btn:hover {
+  color: var(--main-700);
+}
+.clear-btn:disabled {
+  color: var(--gray-300);
+  cursor: default;
+}
+.material-meta {
+  margin: -2px 0 0;
+  color: var(--gray-600);
+  font-size: 12px;
+}
+.material-row,
+.material-actions,
+.picked {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-start;
+}
 .material-tile {
   display: inline-flex;
   flex-direction: column;
@@ -651,11 +1037,26 @@ label { color: var(--gray-700); font-size: 13px; }
   color: var(--gray-400);
   cursor: pointer;
 }
-.material-tile:hover { border-color: var(--main-color); color: var(--main-color); }
-.material-tile.library { color: var(--gray-600); }
-.material-tile.library span { font-size: 13px; font-weight: 600; line-height: 1; }
-.picked-card { width: 88px; margin: 0; cursor: grab; }
-.picked-card.still { cursor: default; }
+.material-tile:hover {
+  border-color: var(--main-color);
+  color: var(--main-color);
+}
+.material-tile.library {
+  color: var(--gray-600);
+}
+.material-tile.library span {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+.picked-card {
+  width: 88px;
+  margin: 0;
+  cursor: grab;
+}
+.picked-card.still {
+  cursor: default;
+}
 .picked-thumb {
   position: relative;
   aspect-ratio: 1 / 1;
@@ -674,7 +1075,13 @@ label { color: var(--gray-700); font-size: 13px; }
   cursor: zoom-in;
   border-radius: 9px;
 }
-.picked-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: 9px; }
+.picked-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9px;
+}
 .picked-remove {
   position: absolute;
   top: -3px;
@@ -692,7 +1099,9 @@ label { color: var(--gray-700); font-size: 13px; }
   background: rgba(21, 22, 22, 0.62);
   cursor: pointer;
 }
-.picked-remove:hover { background: rgba(180, 35, 24, 0.9); }
+.picked-remove:hover {
+  background: rgba(180, 35, 24, 0.9);
+}
 .picked-uploading {
   position: absolute;
   inset: 0;
@@ -738,17 +1147,96 @@ label { color: var(--gray-700); font-size: 13px; }
   animation: talking-spin 0.8s linear infinite;
 }
 @keyframes talking-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 .durations button {
   border: 0;
   background: transparent;
   cursor: pointer;
 }
-.durations { justify-content: flex-start; flex-wrap: wrap; }
-.durations button { padding: 4px 10px; border-radius: 999px; background: var(--gray-50); color: var(--gray-800); }
-.durations button.on { background: var(--main-700); color: var(--main-0); }
-.consent { display: flex; gap: 8px; align-items: center; color: var(--gray-700); }
+.durations {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.durations button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--gray-50);
+  color: var(--gray-800);
+}
+.durations button.on {
+  background: var(--main-700);
+  color: var(--main-0);
+}
+.durations button.style-choice {
+  font-size: 13px;
+}
+.voice-read-text {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--gray-50);
+  color: var(--gray-800);
+  line-height: 1.6;
+}
+.voice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.voice-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px 4px 4px;
+  border: 1px solid var(--gray-200);
+  border-radius: 10px;
+  background: var(--gray-0);
+  color: var(--gray-800);
+}
+.voice-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.voice-option small {
+  color: var(--gray-500);
+}
+.voice-option.on {
+  border-color: var(--main-700);
+  background: var(--main-50);
+  color: var(--main-700);
+}
+.voice-delete {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--gray-500);
+  cursor: pointer;
+}
+.voice-delete:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.voice-preview {
+  width: 100%;
+}
+.voice-actions {
+  display: flex;
+  align-items: center;
+}
 .submit-block {
   flex: none;
   margin-top: auto;
@@ -756,7 +1244,17 @@ label { color: var(--gray-700); font-size: 13px; }
   border-top: 1px solid var(--gray-200);
   background: var(--gray-0);
 }
-.quote-lines { min-width: 0; }
-.quote { margin: 0; color: var(--gray-800); font-size: 13px; line-height: 1.5; }
-.submit-row :deep(.ant-btn) { flex: none; width: 172px; }
+.quote-lines {
+  min-width: 0;
+}
+.quote {
+  margin: 0;
+  color: var(--gray-800);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.submit-row :deep(.ant-btn) {
+  flex: none;
+  width: 172px;
+}
 </style>

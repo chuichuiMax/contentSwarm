@@ -14,6 +14,17 @@ _LOGO_WIDTH_RATIO = 0.34
 _LOGO_BOTTOM_MARGIN_RATIO = 0.035
 
 
+def gallery_watermark_covers(
+    *,
+    category_id: str,
+    owner_uid: str,
+    parent_id: str | None = None,
+) -> bool:
+    gallery_id, gallery_owner = config.resolve_material_watermark_gallery()
+    covered = category_id == gallery_id or (parent_id or "") == gallery_id
+    return bool(gallery_id) and owner_uid == gallery_owner and covered
+
+
 def watermark_upload_bytes(
     data: bytes,
     *,
@@ -21,11 +32,17 @@ def watermark_upload_bytes(
     owner_uid: str,
     parent_id: str | None = None,
 ) -> bytes:
-    gallery_id, gallery_owner = config.resolve_material_watermark_gallery()
-    covered = category_id == gallery_id or (parent_id or "") == gallery_id
-    if not gallery_id or owner_uid != gallery_owner or not covered:
+    if not gallery_watermark_covers(category_id=category_id, owner_uid=owner_uid, parent_id=parent_id):
         return data
     return apply_gallery_watermark(data)
+
+
+def render_gallery_watermark_overlay(width: int, height: int) -> bytes:
+    image = Image.new("RGBA", (max(1, width), max(1, height)), (0, 0, 0, 0))
+    _composite_logo(image)
+    output = io.BytesIO()
+    image.save(output, format="PNG")
+    return output.getvalue()
 
 
 def apply_gallery_watermark(data: bytes) -> bytes:

@@ -1194,6 +1194,10 @@ class PostgresManager(metaclass=SingletonMeta):
                 "CREATE INDEX IF NOT EXISTS ix_content_material_categories_audience_id "
                 "ON content_material_categories (audience_id)"
             ),
+            (
+                "ALTER TABLE IF EXISTS content_process_standards "
+                "ADD COLUMN IF NOT EXISTS project_stages JSON NOT NULL DEFAULT '[]'::json"
+            ),
         ]
         async with self.async_engine.begin() as conn:
             await conn.execute(

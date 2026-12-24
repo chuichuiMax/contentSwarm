@@ -324,11 +324,30 @@ def dot_center_cover_preview() -> bytes:
     return output.getvalue()
 
 
+async def ensure_video_cover_canvas_prompts(db: AsyncSession) -> None:
+    """视频封面模板若仍写 3:4 / 1440，改成 1080×1920 / 9:16。图文封面不改。"""
+    from yuxi.video.service import normalize_video_cover_prompt
+
+    await ensure_cover_kind_columns(db)
+    result = await db.execute(select(AiCoverTemplate).where(AiCoverTemplate.cover_kind == COVER_KIND_VIDEO))
+    changed = False
+    for row in result.scalars().all():
+        rewritten = normalize_video_cover_prompt(row.prompt)
+        if rewritten and rewritten != row.prompt:
+            row.prompt = rewritten
+            changed = True
+    if changed:
+        await db.flush()
+
+
 async def ensure_dot_center_video_cover(db: AsyncSession) -> None:
-    """封面管理里的内置视频模板。已存在则不覆盖管理员改过的名称、提示词和图片。"""
+    """封面管理里的内置视频模板。已存在则不覆盖管理员改过的名称、提示词和图片。删除后不再补回。"""
     await ensure_cover_kind_columns(db)
     existing = await db.get(AiCoverTemplate, DOT_CENTER_COVER_ID)
     if existing is not None:
+        return
+    tombstone = await db.get(AiCoverCatalogOverride, DOT_CENTER_COVER_ID)
+    if tombstone is not None and tombstone.hidden:
         return
     row = AiCoverTemplate(
         id=DOT_CENTER_COVER_ID,
@@ -352,6 +371,7 @@ async def ensure_dot_center_video_cover(db: AsyncSession) -> None:
 
 async def list_managed_covers(db: AsyncSession, *, cover_kind: str | None = None) -> dict:
     await ensure_dot_center_video_cover(db)
+    await ensure_video_cover_canvas_prompts(db)
     catalog = list_ai_cover_manage_catalog()["covers"]
     visible = await apply_catalog_overrides(db, catalog, enabled_only=False, cover_kind=cover_kind)
     custom = await list_custom_cover_prompts(db, enabled_only=False, cover_kind=cover_kind)
@@ -361,16 +381,22 @@ async def list_managed_covers(db: AsyncSession, *, cover_kind: str | None = None
 async def list_video_cover_prompts(db: AsyncSession) -> list[dict]:
     """Enabled custom prompts marked for video covers."""
     await ensure_dot_center_video_cover(db)
+    await ensure_video_cover_canvas_prompts(db)
     return await list_custom_cover_prompts(db, enabled_only=True, cover_kind=COVER_KIND_VIDEO)
 
 
-async def pick_random_video_cover_prompt(db: AsyncSession) -> dict:
+async def pick_random_video_cover_prompt(db: AsyncSession, *, exclude_variant: str = "") -> dict:
     import random
 
     prompts = await list_video_cover_prompts(db)
     selectable = [item for item in prompts if item.get("selectable", True) and item.get("prompt_body")]
     if not selectable:
         raise _cover_error(422, "VIDEO_COVER_UNAVAILABLE", "还没有可用的视频封面提示词，请先在封面管理中新增并启用")
+    excluded = str(exclude_variant or "").strip()
+    if excluded:
+        others = [item for item in selectable if str(item.get("variant") or "") != excluded]
+        if others:
+            selectable = others
     return random.choice(selectable)
 
 
@@ -514,6 +540,10 @@ async def create_ai_cover_template(
     title = _clean_text(name, field="封面名称", limit=64)
     body = _clean_text(prompt, field="封面提示词", limit=_MAX_PROMPT_CHARS)
     kind = normalize_cover_kind(cover_kind)
+    if kind == COVER_KIND_VIDEO:
+        from yuxi.video.service import normalize_video_cover_prompt
+
+        body = normalize_video_cover_prompt(body)
     names = _clean_content_types(content_type_names, required=kind != COVER_KIND_VIDEO)
     file_name = cover_upload_name(file.filename)
     image = await file.read()
@@ -633,6 +663,10 @@ async def update_ai_cover_template(
         if row is None:
             raise _cover_error(404, "AI_COVER_NOT_FOUND", "封面不存在")
         kind = normalize_cover_kind(cover_kind if cover_kind is not None else row.cover_kind)
+        if kind == COVER_KIND_VIDEO:
+            from yuxi.video.service import normalize_video_cover_prompt
+
+            body = normalize_video_cover_prompt(body)
         names = _clean_content_types(content_type_names, required=kind != COVER_KIND_VIDEO)
         if kind != COVER_KIND_VIDEO:
             await ensure_default_content_types(db)
@@ -689,6 +723,21 @@ async def delete_ai_cover_template(db: AsyncSession, cover_id: str) -> dict:
         if row is None:
             raise _cover_error(404, "AI_COVER_NOT_FOUND", "封面不存在")
         await db.delete(row)
+        if cover_id == DOT_CENTER_COVER_ID:
+            tombstone = await db.get(AiCoverCatalogOverride, cover_id)
+            if tombstone is None:
+                db.add(
+                    AiCoverCatalogOverride(
+                        variant=cover_id,
+                        name=DOT_CENTER_COVER_NAME,
+                        prompt="",
+                        cover_kind=COVER_KIND_VIDEO,
+                        content_type_names=[],
+                        hidden=True,
+                    )
+                )
+            else:
+                tombstone.hidden = True
         await db.flush()
         return {"success": True}
     if cover_id not in catalog_cover_variants():
