@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import { Plus, RefreshCw, Search } from 'lucide-vue-next'
@@ -7,6 +7,8 @@ import PageHeader from '@/components/shared/PageHeader.vue'
 import DesignerProfileModal from '@/components/admin/DesignerProfileModal.vue'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { assetUrl } from '@/utils/assetUrl'
+import { isRosterScoped, loadEstateRosterAccess } from '@/utils/estateRosterAccess'
+import { formatDoorNo } from '@/utils/doorNoMask'
 
 const router = useRouter()
 const loading = ref(false)
@@ -21,6 +23,27 @@ const rows = ref([])
 const listTotal = ref(0)
 const listPage = ref(1)
 const pageSize = ref(10)
+
+const ALIAS_COLUMN_WIDTH = 240
+const PROPERTY_COLUMN_WIDTH = 260
+const TABLE_SCROLL_X =
+  2800 - 120 - 100 + ALIAS_COLUMN_WIDTH + PROPERTY_COLUMN_WIDTH
+
+const toolbarRef = ref(null)
+const tableStickyOffset = ref(64)
+
+function tableScrollContainer() {
+  return document.getElementById('app-router-view') || window
+}
+
+function syncTableStickyOffset() {
+  tableStickyOffset.value = Math.max(48, toolbarRef.value?.offsetHeight ?? 64)
+}
+
+const tableSticky = computed(() => ({
+  offsetHeader: tableStickyOffset.value,
+  getContainer: tableScrollContainer
+}))
 
 const LINKAGE_FILTER_OPTIONS = [
   { label: '全部', value: '' },
@@ -72,6 +95,8 @@ const designerProfileQuery = ref(null)
 const managerQualOpen = ref(false)
 const managerQualTitle = ref('')
 const managerQualImages = ref([])
+const rosterAccess = ref(null)
+const rosterScoped = computed(() => isRosterScoped(rosterAccess.value))
 
 const HOUSEHOLD_PHASES = ['设计', '在建', '竣工']
 const BUILDING_ATTRS = ['重点楼盘', '现盘', '期盘']
@@ -182,10 +207,17 @@ const householdCounts = computed(() => {
   }
 })
 
+function householdProjectTitle(item) {
+  const raw = String(item?.title || item?.address || '').trim()
+  return formatDoorNo(raw, { maskEnabled: true })
+}
+
 const householdCards = computed(() =>
   householdProjects.value.map((item) => ({
     id: item.id,
-    title: item.title,
+    title: householdProjectTitle(item),
+    viewable: Boolean(item?.viewable),
+    cityShowroom: Boolean(item?.cityShowroom),
     designer: item.designer,
     manager: item.manager,
     showManager: item.showManager
@@ -266,9 +298,14 @@ function formatStaffLine(person) {
   return parts.join('·')
 }
 
-function toggleEnabled(row, checked) {
-  row.enabled = checked
-  message.info(checked ? '已启用（当前会话）' : '已停用（当前会话）')
+async function toggleEnabled(row, checked) {
+  try {
+    await estateBuildingApi.patchBuilding(row.id, { enabled: checked })
+    row.enabled = checked
+    message.success(checked ? '楼盘已启用' : '楼盘已停用')
+  } catch (err) {
+    message.error(err?.message || '更新楼盘状态失败')
+  }
 }
 
 function openCreate() {
@@ -395,14 +432,35 @@ function formatCreatedAt(value) {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
 }
 
-onMounted(load)
+async function initPage() {
+  try {
+    rosterAccess.value = await loadEstateRosterAccess()
+  } catch {
+    rosterAccess.value = null
+  }
+  await load()
+}
+
+onMounted(() => {
+  initPage()
+  syncTableStickyOffset()
+  window.addEventListener('resize', syncTableStickyOffset)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncTableStickyOffset)
+})
+
+watch([keyword, cityFilter, districtFilter, typeFilter, attrFilter, linkageFilter], () => {
+  requestAnimationFrame(syncTableStickyOffset)
+})
 </script>
 
 <template>
   <div class="admin-platform-page">
     <PageHeader title="楼盘管理" show-border>
       <template #actions>
-        <a-button type="primary" @click="openCreate">
+        <a-button v-if="!rosterScoped" type="primary" @click="openCreate">
           <template #icon><Plus :size="16" /></template>
           新增楼盘
         </a-button>
@@ -410,7 +468,7 @@ onMounted(load)
     </PageHeader>
 
     <div class="page-body">
-      <div class="toolbar">
+      <div ref="toolbarRef" class="toolbar toolbar-sticky">
         <a-input
           v-model:value="keyword"
           allow-clear
@@ -458,9 +516,11 @@ onMounted(load)
       </div>
 
       <a-table
+        class="building-list-table"
         :data-source="rows"
         :loading="loading"
         row-key="id"
+        :sticky="tableSticky"
         :pagination="{
           current: listPage,
           pageSize,
@@ -470,7 +530,7 @@ onMounted(load)
           showTotal: (t) => `共 ${t} 条`,
           onChange: onTablePageChange
         }"
-        :scroll="{ x: 2800 }"
+        :scroll="{ x: TABLE_SCROLL_X }"
       >
         <a-table-column title="序号" key="seq" :width="64" fixed="left">
           <template #default="{ index }">{{ index + 1 }}</template>
@@ -481,9 +541,19 @@ onMounted(load)
             <a-button type="link" class="link-name" @click="openDetail(record)">{{ record.name }}</a-button>
           </template>
         </a-table-column>
-        <a-table-column title="楼盘别名" data-index="alias" key="alias" :width="120" fixed="left">
+        <a-table-column
+          title="楼盘别名"
+          data-index="alias"
+          key="alias"
+          :width="ALIAS_COLUMN_WIDTH"
+          fixed="left"
+          class-name="col-wrap-text"
+        >
           <template #default="{ record }">
-            <span :class="{ muted: !record.alias }">{{ record.alias || '—' }}</span>
+            <a-tooltip v-if="record.alias" :title="record.alias" placement="topLeft">
+              <span class="cell-wrap-text">{{ record.alias }}</span>
+            </a-tooltip>
+            <span v-else class="muted">—</span>
           </template>
         </a-table-column>
         <a-table-column title="状态" key="enabled" :width="72" fixed="left">
@@ -536,7 +606,24 @@ onMounted(load)
           </template>
         </a-table-column>
         <a-table-column title="开发商" data-index="developer" key="developer" :width="200" ellipsis />
-        <a-table-column title="物业" data-index="propertyCompany" key="propertyCompany" :width="100" />
+        <a-table-column
+          title="物业名称"
+          data-index="propertyCompany"
+          key="propertyCompany"
+          :width="PROPERTY_COLUMN_WIDTH"
+          class-name="col-wrap-text"
+        >
+          <template #default="{ record }">
+            <a-tooltip
+              v-if="record.propertyCompany && record.propertyCompany !== '暂无资料'"
+              :title="record.propertyCompany"
+              placement="topLeft"
+            >
+              <span class="cell-wrap-text">{{ record.propertyCompany }}</span>
+            </a-tooltip>
+            <span v-else class="muted">—</span>
+          </template>
+        </a-table-column>
         <a-table-column title="当前售价/㎡" key="pricePerSqm" :width="120">
           <template #default="{ record }">{{ formatPrice(record.pricePerSqm) }}</template>
         </a-table-column>
@@ -551,7 +638,9 @@ onMounted(load)
         <a-table-column title="操作" key="action" fixed="right" :width="200">
           <template #default="{ record }">
             <a-button type="link" size="small" @click="openDetail(record)">详情</a-button>
-            <a-button type="link" size="small" danger @click="remove(record)">删除</a-button>
+            <a-button v-if="!rosterScoped" type="link" size="small" danger @click="remove(record)">
+              删除
+            </a-button>
             <a-button
               type="link"
               size="small"
@@ -592,7 +681,11 @@ onMounted(load)
           class="household-card"
           :class="{ 'has-manager': card.showManager }"
         >
-          <h4>{{ card.title }}</h4>
+          <h4 class="household-card-title">
+            <span>{{ card.title }}</span>
+            <span v-if="card.cityShowroom" class="household-city-showroom-tag">【城市实景样板间】</span>
+            <span v-if="card.viewable" class="household-viewable-tag">【可带看】</span>
+          </h4>
           <p class="household-sep" />
           <p class="household-line">
             设计师：
@@ -711,6 +804,34 @@ onMounted(load)
   }
 }
 
+.toolbar-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  margin-bottom: 16px;
+  padding: 4px 0 12px;
+  background: var(--gray-0);
+  box-shadow: 0 1px 0 var(--gray-100);
+}
+
+.building-list-table {
+  :deep(.col-wrap-text) {
+    vertical-align: top;
+  }
+
+  :deep(.cell-wrap-text) {
+    display: -webkit-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    line-height: 1.45;
+    word-break: break-all;
+    white-space: normal;
+  }
+}
+
 .action-key-cancel {
   color: #fa8c16 !important;
 }
@@ -784,12 +905,31 @@ onMounted(load)
     padding-bottom: 52px;
   }
 
-  h4 {
+  h4,
+  .household-card-title {
     margin: 0 0 10px;
     font-size: 15px;
     font-weight: 600;
     color: var(--gray-1000);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
   }
+}
+
+.household-city-showroom-tag {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-primary, #1677ff);
+}
+
+.household-viewable-tag {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-error, #c62828);
 }
 
 .household-sep {

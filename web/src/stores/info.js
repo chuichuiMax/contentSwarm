@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { brandApi } from '@/apis/system_api'
+import { setEstateOssPublicBaseUrl } from '@/utils/estatePublicImage'
 
 export const useInfoStore = defineStore('info', () => {
   // 状态
@@ -75,6 +76,8 @@ export const useInfoStore = defineStore('info', () => {
 
       if (response.success && response.data) {
         setInfoConfig(response.data)
+        const ossBase = response.data?.storage?.oss_public_base_url
+        if (ossBase) setEstateOssPublicBaseUrl(ossBase)
         console.debug('信息配置加载成功:', response.data)
         return response.data
       } else {

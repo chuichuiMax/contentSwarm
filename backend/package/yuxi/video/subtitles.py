@@ -15,6 +15,11 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from yuxi.agents import load_chat_model
 from yuxi.image_design.analysis import configured_image_design_vision_model_spec
+from yuxi.image_design.brand_watermark import (
+    CONTENT_BRAND_OVERLAY_SCALE,
+    LOGO_BOTTOM_MARGIN_RATIO,
+    LOGO_WIDTH_RATIO,
+)
 from yuxi.utils import logger
 
 NO_ONSCREEN_TEXT = "画面中不要出现任何文字、字幕、标题或水印。"
@@ -76,7 +81,11 @@ def render_subtitle_overlay(width: int, height: int, text: str, style: dict[str,
     else:
         with Image.open(_LOGO_FILE) as logo:
             logo_ratio = logo.height / logo.width
-        reserved = int(height * 0.035) + int(width * 0.34 * logo_ratio) + int(height * 0.025)
+        reserved = (
+            int(height * LOGO_BOTTOM_MARGIN_RATIO)
+            + int(width * LOGO_WIDTH_RATIO * logo_ratio)
+            + int(height * 0.025 * CONTENT_BRAND_OVERLAY_SCALE)
+        )
         top = max(int(height * 0.18), height - reserved - block)
     fill = _rgba(style["fill"])
     if dot_center:

@@ -49,6 +49,24 @@ export function planFileLabel(files) {
   return files.map((item) => item.name).join('、')
 }
 
+export function planEstateScope(row) {
+  return String(row?.buildingId || '').trim() || String(row?.estate || '').trim()
+}
+
+/** 与 bundle 合并、墓碑去重一致：优先楼盘作用域，兼容仅 id 的旧墓碑 */
+export function planTombstoneKeys(row) {
+  const rawId = row?.id
+  if (rawId == null || rawId === '') return []
+  const id = String(rawId)
+  const scope = planEstateScope(row)
+  return scope ? [`${scope}::${id}`, id] : [id]
+}
+
+export function planRowTombstoned(row, blocked) {
+  if (!blocked || !blocked.size) return false
+  return planTombstoneKeys(row).some((key) => blocked.has(key))
+}
+
 /** 一次上传多个文件时，每个文件对应列表中的一条方案记录 */
 export function planRecordsFromUploads(uploaded, context) {
   const {
@@ -61,14 +79,19 @@ export function planRecordsFromUploads(uploaded, context) {
     productType = '',
     remark = '',
     uploader,
+    uploaderUid = '',
+    uploaderEmployeeId = '',
     uploadedAt
   } = context
   const type = String(productType || '').trim()
   const note = String(remark || '').trim()
+  const estateName = String(estate || '').trim()
+  const normalizedBuildingId =
+    buildingId != null && buildingId !== '' ? String(buildingId) : ''
   return uploaded.map((file, index) => ({
     id: startId + index,
-    estate,
-    buildingId,
+    estate: estateName,
+    buildingId: normalizedBuildingId,
     province,
     city,
     district,
@@ -81,6 +104,8 @@ export function planRecordsFromUploads(uploaded, context) {
     fileKinds: [file.kind],
     state: '上传成功',
     uploader,
+    uploaderUid: String(uploaderUid || '').trim(),
+    uploaderEmployeeId: String(uploaderEmployeeId || '').trim(),
     uploadedAt
   }))
 }

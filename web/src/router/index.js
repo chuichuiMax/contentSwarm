@@ -39,6 +39,12 @@ const router = createRouter({
       meta: { requiresAuth: false }
     },
     {
+      path: '/share/designer',
+      name: 'DesignerShare',
+      component: () => import('../views/DesignerShareView.vue'),
+      meta: { requiresAuth: false }
+    },
+    {
       path: '/requirement-list/fill',
       name: 'RequirementListShare',
       component: () => import('../views/RequirementListShareView.vue'),
@@ -326,7 +332,7 @@ const router = createRouter({
       path: '/config-manage',
       name: 'config-manage',
       component: AppLayout,
-      redirect: '/config-manage/personas',
+      redirect: '/config-manage/permissions',
       children: [
         {
           path: 'personas',

@@ -22,6 +22,7 @@ LIST_DATASETS = (
     "unitGalleries",
     "unitGalleryImages",
     "unitGalleryLinks",
+    "plans",
 )
 TOMBSTONE_KEY = "deletedRowIds"
 
@@ -74,11 +75,32 @@ def _merge_tombstones(current, incoming) -> dict[str, list[str]]:
     return merged
 
 
-def _without_tombstones(rows: list, ids: list[str] | None) -> list:
+def _plan_tombstone_keys(row: dict) -> list[str]:
+    raw_id = row.get("id")
+    if raw_id in (None, ""):
+        return []
+    rid = str(raw_id)
+    scope = str(row.get("buildingId") or "").strip() or str(row.get("estate") or "").strip()
+    if scope:
+        return [f"{scope}::{rid}", rid]
+    return [rid]
+
+
+def _row_tombstoned(row: dict, blocked: set[str], *, dataset: str) -> bool:
+    if dataset == "plans":
+        return any(key in blocked for key in _plan_tombstone_keys(row))
+    return str(row.get("id")) in blocked
+
+
+def _without_tombstones(rows: list, ids: list[str] | None, *, dataset: str = "") -> list:
     blocked = set(ids or [])
     if not blocked:
         return rows
-    return [row for row in rows if str(row.get("id")) not in blocked]
+    return [
+        row
+        for row in rows
+        if isinstance(row, dict) and not _row_tombstoned(row, blocked, dataset=dataset)
+    ]
 
 
 def merge_bundle_payload(current: dict | None, incoming: dict | None) -> dict:
@@ -92,13 +114,14 @@ def merge_bundle_payload(current: dict | None, incoming: dict | None) -> dict:
             continue
         if key in LIST_DATASETS and isinstance(value, list):
             current_rows = merged.get(key) if isinstance(merged.get(key), list) else []
-            merged[key] = _merge_rows(current_rows, value)
+            key_fn = _plan_row_merge_key if key == "plans" else None
+            merged[key] = _merge_rows(current_rows, value, key_fn=key_fn)
         else:
             merged[key] = value
     for key in LIST_DATASETS:
         rows = merged.get(key)
         if isinstance(rows, list):
-            merged[key] = _without_tombstones(rows, tombstones.get(key))
+            merged[key] = _without_tombstones(rows, tombstones.get(key), dataset=key)
     if tombstones:
         merged[TOMBSTONE_KEY] = tombstones
     return merged
@@ -157,14 +180,24 @@ def _row_merge_key(row: dict) -> str:
     return str(raw_id)
 
 
-def _merge_rows(current: list, incoming: list) -> list:
+def _plan_row_merge_key(row: dict) -> str:
+    raw_id = row.get("id")
+    if raw_id in (None, ""):
+        return json.dumps(row, ensure_ascii=False, sort_keys=True)
+    rid = str(raw_id)
+    scope = str(row.get("buildingId") or "").strip() or str(row.get("estate") or "").strip()
+    return f"{scope}::{rid}" if scope else rid
+
+
+def _merge_rows(current: list, incoming: list, *, key_fn=None) -> list:
     """保留两端各自新增的记录；同一 id 取 filledAt 等时间戳较新的行（扫楼编辑跨端同步）。"""
+    merge_key = key_fn or _row_merge_key
     by_key: dict[str, dict] = {}
     order: list[str] = []
     for row in list(incoming or []) + list(current or []):
         if not isinstance(row, dict):
             continue
-        key = _row_merge_key(row)
+        key = merge_key(row)
         if key in by_key:
             by_key[key] = _pick_newer_row(by_key[key], row)
             continue

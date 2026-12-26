@@ -89,7 +89,17 @@ def test_overlay_uses_selected_style_above_the_logo_band():
     assert any(pixel[0] > 220 and pixel[1] > 180 and pixel[2] < 120 for pixel in opaque)
     assert any(pixel[0] < 30 and pixel[1] < 30 and pixel[2] < 30 for pixel in opaque)
     logo = Image.open(Path("/app/package/yuxi/image_design/assets/hirun-logo.png"))
-    reserved = int(426 * 0.035) + int(240 * 0.34 * logo.height / logo.width) + int(426 * 0.025)
+    from yuxi.image_design.brand_watermark import (
+        CONTENT_BRAND_OVERLAY_SCALE,
+        LOGO_BOTTOM_MARGIN_RATIO,
+        LOGO_WIDTH_RATIO,
+    )
+
+    reserved = (
+        int(426 * LOGO_BOTTOM_MARGIN_RATIO)
+        + int(240 * LOGO_WIDTH_RATIO * logo.height / logo.width)
+        + int(426 * 0.025 * CONTENT_BRAND_OVERLAY_SCALE)
+    )
     band = pixels[(426 - reserved) * 240 :]
     assert all(pixel[3] == 0 for pixel in band)
 

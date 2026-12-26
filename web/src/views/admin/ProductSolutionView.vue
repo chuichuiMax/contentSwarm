@@ -6,7 +6,7 @@ import PageHeader from '@/components/shared/PageHeader.vue'
 import PlanFileUploadPicker from '@/components/admin/PlanFileUploadPicker.vue'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
-import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
+import { ensureAdminPlatformBundle, flushAdminPlatformBundleSync } from '@/utils/adminPlatformBundleSync'
 import {
   EARLY_STAGE_PRODUCT_TAB,
   EARLY_STAGE_PRODUCT_TYPE_OPTIONS,
@@ -122,7 +122,7 @@ async function submitUpload() {
       uploaded.push({ name: saved.name || item.name, url: saved.url, kind: item.kind })
     }
     const meta = buildingMeta.value.get(uploadEstate.value)
-    const startId = rows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
+    const startId = adminPlatformStore.nextPlanId()
     const uploader = userStore.user?.name || userStore.user?.username || '当前用户'
     const uploadedAt = new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
     const newRows = planRecordsFromUploads(uploaded, {
@@ -139,6 +139,7 @@ async function submitUpload() {
     })
     rows.value.unshift(...newRows)
     persist()
+    await flushAdminPlatformBundleSync()
     closeUpload()
     message.success(newRows.length > 1 ? `已上传 ${newRows.length} 个文件` : '上传成功')
   } catch (err) {
@@ -158,6 +159,7 @@ function remove(row) {
     content: `确认删除「${row.fileName}」？`,
     okType: 'danger',
     onOk: () => {
+      adminPlatformStore.rememberDeletedRow('plans', row.id, row)
       rows.value = rows.value.filter((item) => item.id !== row.id)
       persist()
       message.success('已删除')

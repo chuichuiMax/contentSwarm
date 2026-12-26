@@ -128,11 +128,23 @@ async def load_info_config():
         return {}
 
 
+def _public_storage_info() -> dict:
+    from yuxi.storage.oss.client import is_oss_storage_enabled
+
+    if not is_oss_storage_enabled():
+        return {}
+    base = (os.getenv("OSS_PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    return {"oss_public_base_url": base} if base else {}
+
+
 @system.get("/info")
 async def get_info_config():
     """获取系统信息配置（公开接口，无需认证）"""
     try:
         config = await load_info_config()
+        storage = _public_storage_info()
+        if storage:
+            config = {**config, "storage": {**(config.get("storage") or {}), **storage}}
         return {"success": True, "data": config}
     except Exception as e:
         logger.error(f"获取信息配置失败: {e}")

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { ArrowLeft, Check, Plus, X } from 'lucide-vue-next'
 import { encyclopediaApi } from '@/apis/encyclopedia_api'
@@ -11,6 +11,8 @@ import {
   scheduleAdminPlatformBundleSync
 } from '@/utils/adminPlatformBundleSync'
 import { assetUrl } from '@/utils/assetUrl'
+import { estateImageThumbUrl } from '@/utils/estatePublicImage'
+import { buildUnitGalleryShareTitle } from '@/utils/unitGalleryShareTitle'
 import {
   isUnitGalleryDocumentItem,
   isUnitGalleryVideoFile,
@@ -36,13 +38,37 @@ import {
   unitGalleryIsRoamingMaterial,
   unitGalleryMaterialNeedsSpace
 } from '@/constants/unitGalleryMaterialTabs'
+import {
+  DEFAULT_UNIT_GALLERY_SCHEME,
+  UNIT_GALLERY_SCHEMES,
+  UNIT_GALLERY_SCHEME_ALL,
+  normalizeUnitGalleryScheme,
+  normalizeUnitGalleryViewScheme
+} from '@/constants/unitGallerySchemes'
+import {
+  unitGallerySchemeGroups,
+  unitGallerySchemesWithTabItems
+} from '@/utils/unitGalleryFolder'
+import { canManageEstateBuilding, loadEstateRosterAccess } from '@/utils/estateRosterAccess'
+import {
+  readUnitGalleryShareSelection,
+  writeUnitGalleryShareSelection
+} from '@/utils/unitGalleryShareSelection'
+import {
+  unitGalleryItemIsShareable,
+  unitGalleryMediaKindAllowedForUpload,
+  unitGalleryShareSheetKindFromItem,
+  unitGalleryUploadAccept,
+  unitGalleryUploadFieldHint,
+  unitGalleryUploadInvalidKindMessage,
+  unitGalleryUploadSizeHint,
+  unitGalleryUploadFileWithinSizeLimit,
+  unitGalleryUploadTooLargeMessage
+} from '@/constants/unitGalleryUploadRules'
 
 const FOLDER_TABS = UNIT_GALLERY_FOLDER_TABS
 const IMAGE_MATERIAL_TYPES = UNIT_GALLERY_MATERIAL_TABS
 const MAX_UPLOAD_FILES = 9
-const MEDIA_ACCEPT =
-  'image/*,video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm,.m4v,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,application/pdf,application/acad,application/x-dwg,application/dxf'
-const SHAREABLE_MEDIA = new Set(['image', 'video', 'pdf'])
 
 const SPACES = [
   '客厅', '餐厅', '客餐厅',
@@ -55,12 +81,35 @@ const SPACES = [
 
 const props = defineProps({
   building: { type: Object, required: true },
-  folder: { type: Object, required: true }
+  folder: { type: Object, required: true },
+  initialTab: { type: String, default: '毛坯图' },
+  initialScheme: { type: String, default: UNIT_GALLERY_SCHEME_ALL },
+  unitMaterialMode: { type: Boolean, default: false }
 })
-const emit = defineEmits(['back'])
+const emit = defineEmits(['back', 'tab-change', 'scheme-change'])
 
 const userStore = useUserStore()
-const activeTab = ref('毛坯图')
+const rosterAccess = ref(null)
+const canUploadEstateContent = computed(() =>
+  canManageEstateBuilding(rosterAccess.value, props.building?.id)
+)
+
+onMounted(async () => {
+  try {
+    rosterAccess.value = await loadEstateRosterAccess()
+  } catch {
+    rosterAccess.value = null
+  }
+})
+
+function resolveMaterialTab(tab) {
+  const text = String(tab || '').trim()
+  return UNIT_GALLERY_MATERIAL_TABS.includes(text) ? text : '毛坯图'
+}
+
+const activeTab = ref(resolveMaterialTab(props.initialTab))
+const activeScheme = ref(normalizeUnitGalleryViewScheme(props.initialScheme))
+const uploadScheme = ref(DEFAULT_UNIT_GALLERY_SCHEME)
 const images = ref([])
 const selectedIds = ref([])
 const uploadOpen = ref(false)
@@ -82,9 +131,69 @@ const addressText = computed(() => {
   const area = folder.area ? `${folder.area}m²` : ''
   return [city, room, area].filter(Boolean).join(' · ')
 })
-const visibleImages = computed(() =>
-  images.value.filter((item) => item.materialType === activeTab.value)
+const schemeGroups = computed(() =>
+  unitGallerySchemeGroups(images.value, activeTab.value, activeScheme.value)
 )
+
+const visibleImages = computed(() => schemeGroups.value.flatMap((group) => group.items))
+
+const hiddenSelectedCount = computed(() => {
+  const visible = new Set(visibleImages.value.map((row) => row.id))
+  return selectedIds.value.filter((id) => !visible.has(id)).length
+})
+
+const shareButtonLabel = computed(() => {
+  if (sharing.value) return '分享中…'
+  const n = selectedIds.value.length
+  return n ? `分享（${n}）` : '分享'
+})
+
+const schemesWithTabItems = computed(() =>
+  unitGallerySchemesWithTabItems(images.value, activeTab.value)
+)
+
+const schemeFilterOptions = computed(() => [
+  { label: UNIT_GALLERY_SCHEME_ALL, value: UNIT_GALLERY_SCHEME_ALL },
+  ...schemesWithTabItems.value.map((value) => ({ label: value, value }))
+])
+
+const uploadSchemeOptions = computed(() =>
+  UNIT_GALLERY_SCHEMES.map((value) => ({ label: value, value }))
+)
+
+watch(
+  () => props.initialTab,
+  (tab) => {
+    activeTab.value = resolveMaterialTab(tab)
+  }
+)
+
+watch(
+  () => props.initialScheme,
+  (scheme) => {
+    activeScheme.value = normalizeUnitGalleryViewScheme(scheme)
+  }
+)
+
+watch(schemesWithTabItems, (schemes) => {
+  if (activeScheme.value === UNIT_GALLERY_SCHEME_ALL) return
+  if (!schemes.includes(activeScheme.value)) {
+    activeScheme.value = UNIT_GALLERY_SCHEME_ALL
+    if (props.unitMaterialMode) emit('scheme-change', UNIT_GALLERY_SCHEME_ALL)
+  }
+})
+
+function switchMaterialTab(tab) {
+  const next = resolveMaterialTab(tab)
+  activeTab.value = next
+  if (props.unitMaterialMode) emit('tab-change', next)
+}
+
+function switchScheme(scheme) {
+  const next = normalizeUnitGalleryViewScheme(scheme)
+  activeScheme.value = next
+  if (props.unitMaterialMode) emit('scheme-change', next)
+}
 async function loadImages() {
   const folderId = props.folder?.id
   if (!folderId) {
@@ -99,17 +208,30 @@ async function loadImages() {
     /* 使用本地缓存 */
   }
   images.value = adminPlatformStore.unitGalleryImagesForFolder(folderId)
+  const known = new Set(images.value.map((row) => row.id))
+  selectedIds.value = selectedIds.value.filter((id) => known.has(id))
 }
 
 async function loadFolderData() {
+  const folderId = props.folder?.id
+  if (folderId) {
+    selectedIds.value = readUnitGalleryShareSelection(folderId)
+  } else {
+    selectedIds.value = []
+  }
   await loadImages()
 }
 
 watch(() => props.folder?.id, loadFolderData, { immediate: true })
 
-watch(activeTab, () => {
-  selectedIds.value = []
-})
+watch(
+  selectedIds,
+  (ids) => {
+    const folderId = props.folder?.id
+    if (folderId) writeUnitGalleryShareSelection(folderId, ids)
+  },
+  { deep: true }
+)
 
 function mediaKindLabel(kind) {
   if (kind && kind !== 'image' && kind !== 'video') return unitGalleryDocumentLabel(kind)
@@ -176,6 +298,10 @@ function resetSlots() {
 
 function openUpload() {
   materialType.value = IMAGE_MATERIAL_TYPES.includes(activeTab.value) ? activeTab.value : '毛坯图'
+  uploadScheme.value =
+    activeScheme.value === UNIT_GALLERY_SCHEME_ALL
+      ? DEFAULT_UNIT_GALLERY_SCHEME
+      : activeScheme.value
   space.value = '客厅'
   roamLinkUrl.value = ''
   roamRemark.value = ''
@@ -194,11 +320,17 @@ const canPickMoreFiles = computed(
   () => !uploading.value && slots.value.length < MAX_UPLOAD_FILES
 )
 
-const uploadAccept = computed(() => {
-  if (materialType.value === '平面图') {
-    return 'image/*,.png,.jpg,.jpeg,.webp,.dwg,.dxf,application/acad,application/x-dwg,application/dxf'
-  }
-  return MEDIA_ACCEPT
+const uploadAccept = computed(() => unitGalleryUploadAccept(materialType.value))
+
+const uploadTypeHint = computed(() => unitGalleryUploadFieldHint(materialType.value))
+const uploadSizeHint = computed(() => unitGalleryUploadSizeHint(materialType.value))
+
+const uploadModalTitle = computed(() =>
+  unitGalleryIsRoamingMaterial(materialType.value) ? '上传漫游链接' : '上传素材'
+)
+
+watch(materialType, () => {
+  if (uploadOpen.value) resetSlots()
 })
 
 function pickFiles() {
@@ -248,7 +380,7 @@ async function prepareUploadFile(file) {
 
 function slotFromFile(file) {
   const kind = mediaKindFromUnitGalleryFile(file)
-  if (!kind) return null
+  if (!kind || !unitGalleryMediaKindAllowedForUpload(materialType.value, kind)) return null
   const objectUrl = kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : ''
   return {
     file,
@@ -265,6 +397,7 @@ function onFilesChange(event) {
   if (!files.length) return
   const next = [...slots.value]
   let skipped = 0
+  let oversized = 0
   for (const file of files) {
     if (next.length >= MAX_UPLOAD_FILES) break
     const slot = slotFromFile(file)
@@ -272,9 +405,14 @@ function onFilesChange(event) {
       skipped += 1
       continue
     }
+    if (!unitGalleryUploadFileWithinSizeLimit(file)) {
+      oversized += 1
+      continue
+    }
     next.push(slot)
   }
-  if (skipped) message.warning('支持图片、视频、PDF、Excel、Word、PPT、CAD（dwg/dxf）')
+  if (oversized) message.warning(`部分文件超过大小限制（${uploadSizeHint.value || '见类型说明'}）`)
+  if (skipped) message.warning(unitGalleryUploadInvalidKindMessage(materialType.value))
   if (!next.length && files.length) {
     message.warning('请选择有效文件')
     return
@@ -323,29 +461,32 @@ async function copyShareUrl(url) {
 }
 
 async function shareSelected() {
-  const picked = visibleImages.value.filter((item) => selectedIds.value.includes(item.id))
+  const idSet = new Set(selectedIds.value)
+  const picked = images.value.filter((item) => idSet.has(item.id))
   if (!picked.length) {
     message.warning('请选择要分享的素材')
     return
   }
   const sheets = picked
+    .filter((item) => unitGalleryItemIsShareable(item))
     .map((item) => {
-      const kind = unitGalleryItemMediaType(item)
+      const kind = unitGalleryShareSheetKindFromItem(item)
+      const mediaKind = unitGalleryItemMediaType(item)
       return {
-        title: item.name || mediaKindLabel(kind),
+        title: item.name || mediaKindLabel(mediaKind),
         url: shareImagePath(item.url),
-        kind: kind === 'video' || kind === 'pdf' ? kind : 'image'
+        kind
       }
     })
-    .filter((sheet) => SHAREABLE_MEDIA.has(sheet.kind) && sheet.url.startsWith('/public/'))
+    .filter((sheet) => sheet.url.startsWith('/public/'))
   if (!sheets.length) {
-    message.error('所选素材无法分享（仅支持图片、视频、PDF）')
+    message.error('所选素材无法分享（分享链接仅支持图片与视频）')
     return
   }
   sharing.value = true
   try {
-    const title = [props.building?.name, props.folder?.name, activeTab.value].filter(Boolean).join('-')
-    const saved = await encyclopediaApi.createShare({ title: title || '户型图库', parts: [], sheets })
+    const title = buildUnitGalleryShareTitle(props.building, props.folder, picked)
+    const saved = await encyclopediaApi.createShare({ title, parts: [], sheets })
     const url = `${window.location.origin}/share/encyclopedia/${saved.share.id}`
     Modal.success({
       title: '分享链接已生成',
@@ -398,11 +539,13 @@ async function submitRoamingLink() {
   uploading.value = true
   try {
     const folderImages = adminPlatformStore.unitGalleryImagesForFolder(props.folder.id)
+    const uploadSchemeValue = normalizeUnitGalleryScheme(uploadScheme.value)
     const [name] = nextUnitGallerySpaceFileNames({
       space: '',
       materialType: materialType.value,
       existingRows: folderImages,
-      count: 1
+      count: 1,
+      scheme: uploadSchemeValue
     })
     const remark = String(roamRemark.value || '').trim().slice(0, 200)
     const entry = {
@@ -410,6 +553,7 @@ async function submitRoamingLink() {
       folderId: props.folder.id,
       buildingId: props.building.id,
       materialType: materialType.value,
+      scheme: normalizeUnitGalleryScheme(uploadScheme.value),
       space: '',
       name: name || `${materialType.value}1`,
       url: normalized,
@@ -426,7 +570,7 @@ async function submitRoamingLink() {
     }
     scheduleAdminPlatformBundleSync()
     images.value = adminPlatformStore.unitGalleryImagesForFolder(props.folder.id)
-    activeTab.value = materialType.value
+    switchMaterialTab(materialType.value)
     closeUpload()
     message.success('漫游链接已保存')
   } finally {
@@ -444,16 +588,30 @@ async function submitUpload() {
     message.warning('请选择文件')
     return
   }
+  const invalid = picked.some(
+    (slot) => !unitGalleryMediaKindAllowedForUpload(materialType.value, slot.kind)
+  )
+  if (invalid) {
+    message.warning(unitGalleryUploadInvalidKindMessage(materialType.value))
+    return
+  }
+  const tooBig = picked.find((slot) => !unitGalleryUploadFileWithinSizeLimit(slot.file))
+  if (tooBig) {
+    message.warning(unitGalleryUploadTooLargeMessage(tooBig.kind))
+    return
+  }
   uploading.value = true
   try {
     const created = []
     const itemSpace = unitGalleryMaterialNeedsSpace(materialType.value) ? space.value : ''
     const folderImages = adminPlatformStore.unitGalleryImagesForFolder(props.folder.id)
+    const uploadSchemeValue = normalizeUnitGalleryScheme(uploadScheme.value)
     const uploadNames = nextUnitGallerySpaceFileNames({
       space: itemSpace,
       materialType: materialType.value,
       existingRows: folderImages,
-      count: picked.length
+      count: picked.length,
+      scheme: uploadSchemeValue
     })
     for (let index = 0; index < picked.length; index += 1) {
       const slot = picked[index]
@@ -470,6 +628,7 @@ async function submitUpload() {
         folderId: props.folder.id,
         buildingId: props.building.id,
         materialType: materialType.value,
+        scheme: normalizeUnitGalleryScheme(uploadScheme.value),
         space: itemSpace,
         name: uploadNames[index] || `${itemSpace || materialType.value}1`,
         url,
@@ -486,7 +645,7 @@ async function submitUpload() {
     }
     scheduleAdminPlatformBundleSync()
     images.value = adminPlatformStore.unitGalleryImagesForFolder(props.folder.id)
-    activeTab.value = materialType.value
+    switchMaterialTab(materialType.value)
     loadFolderData()
     closeUpload()
     message.success('上传成功')
@@ -508,13 +667,12 @@ onBeforeUnmount(() => {
       <a-breadcrumb>
         <a-breadcrumb-item>工作区</a-breadcrumb-item>
         <a-breadcrumb-item>
-          <a-button type="link" class="crumb-link" @click="emit('back')">楼盘管理-户型-{{ activeTab }}</a-button>
+          <a-button type="link" class="crumb-link" @click="emit('back')">楼盘管理 - 户型 - 素材</a-button>
         </a-breadcrumb-item>
-        <a-breadcrumb-item>{{ folder.name }}</a-breadcrumb-item>
       </a-breadcrumb>
       <div class="folder-toolbar">
         <a-button type="link" class="back-link" @click="emit('back')">
-          <ArrowLeft :size="16" />返回图库
+          <ArrowLeft :size="16" />{{ unitMaterialMode ? '返回户型' : '返回图库' }}
         </a-button>
         <div class="folder-tabs">
           <button
@@ -523,21 +681,44 @@ onBeforeUnmount(() => {
             type="button"
             class="folder-tab"
             :class="{ active: activeTab === tab }"
-            @click="activeTab = tab"
+            @click="switchMaterialTab(tab)"
           >
             {{ tab }}
           </button>
         </div>
         <div class="folder-actions">
-          <a-button type="primary" @click="openUpload">上传</a-button>
-          <a-button :loading="sharing" @click="shareSelected">分享</a-button>
+          <a-button v-if="canUploadEstateContent" type="primary" @click="openUpload">
+            上传图片
+          </a-button>
+          <a-button :loading="sharing" @click="shareSelected">{{ shareButtonLabel }}</a-button>
         </div>
       </div>
     </div>
 
     <div class="page-body">
-      <div v-if="visibleImages.length" class="photo-grid">
-        <article v-for="item in visibleImages" :key="item.id" class="photo-card">
+      <div class="scheme-filter-row">
+        <a-select
+          class="scheme-select"
+          :value="activeScheme"
+          :options="schemeFilterOptions"
+          @change="switchScheme"
+        />
+        <p v-if="hiddenSelectedCount" class="share-selection-hint">
+          另有 {{ hiddenSelectedCount }} 项已选（其它页签或方案）
+        </p>
+      </div>
+      <template v-if="schemeGroups.length">
+        <section
+          v-for="group in schemeGroups"
+          :key="group.scheme"
+          class="scheme-section"
+        >
+          <div class="scheme-bar">
+            <span class="scheme-mark" aria-hidden="true" />
+            <span class="scheme-title">{{ group.scheme }}</span>
+          </div>
+          <div class="photo-grid">
+            <article v-for="item in group.items" :key="item.id" class="photo-card">
           <div class="photo-frame">
             <div
               v-if="unitGalleryIsRoamingMaterial(item.materialType)"
@@ -553,7 +734,11 @@ onBeforeUnmount(() => {
               preload="metadata"
               controls
             />
-            <img v-else-if="!isUnitGalleryDocumentItem(item)" :src="assetUrl(item.url)" :alt="item.name">
+            <img
+              v-else-if="!isUnitGalleryDocumentItem(item)"
+              :src="estateImageThumbUrl(item.url, 480)"
+              :alt="item.name"
+            >
             <div
               v-else
               class="doc-thumb"
@@ -601,8 +786,10 @@ onBeforeUnmount(() => {
               删除
             </a-button>
           </div>
-        </article>
-      </div>
+            </article>
+          </div>
+        </section>
+      </template>
       <a-empty v-else description="当前分类还没有素材" />
     </div>
 
@@ -631,7 +818,7 @@ onBeforeUnmount(() => {
 
     <a-modal
       v-model:open="uploadOpen"
-      title="上传素材"
+      :title="uploadModalTitle"
       width="720px"
       :mask-closable="!uploading"
       :closable="!uploading"
@@ -647,6 +834,10 @@ onBeforeUnmount(() => {
           <a-input :value="addressText" disabled />
         </div>
         <div class="form-row">
+          <span class="form-label required">请选择方案</span>
+          <a-select v-model:value="uploadScheme" :options="uploadSchemeOptions" placeholder="请选择方案" />
+        </div>
+        <div class="form-row">
           <span class="form-label required">素材类型</span>
           <a-radio-group v-model:value="materialType">
             <a-radio v-for="item in IMAGE_MATERIAL_TYPES" :key="item" :value="item">{{ item }}</a-radio>
@@ -657,11 +848,23 @@ onBeforeUnmount(() => {
           <a-radio-group v-model:value="space" class="space-grid">
             <a-radio v-for="item in SPACES" :key="item" :value="item">{{ item }}</a-radio>
           </a-radio-group>
+          <p class="form-hint inline-hint">该类型仅支持上传图片、视频</p>
         </div>
         <p v-else-if="materialType === '平面图'" class="form-hint">
-          平面图支持上传 CAD 图纸（.dwg / .dxf）或图片，无需选择空间；点击 CAD 卡片将下载原文件。
+          平面图支持图片、视频、CAD（.dwg / .dxf）、PDF，无需选择空间；CAD / PDF 可预览或下载。
+          <template v-if="uploadSizeHint">（{{ uploadSizeHint }}）</template>
         </p>
+        <p v-else-if="uploadSizeHint" class="form-hint">{{ uploadSizeHint }}</p>
         <template v-if="unitGalleryIsRoamingMaterial(materialType)">
+          <p class="form-hint">毛坯漫游 / 效果漫游仅填写全景 H5 链接，不上传文件</p>
+          <div class="form-row">
+            <span class="form-label required">上传链接</span>
+            <a-input
+              v-model:value="roamLinkUrl"
+              placeholder="请输入漫游链接地址，如 https://..."
+              allow-clear
+            />
+          </div>
           <div class="form-row">
             <span class="form-label">备注</span>
             <a-input
@@ -672,18 +875,10 @@ onBeforeUnmount(() => {
               show-count
             />
           </div>
-          <div class="form-row">
-            <span class="form-label required">上传链接</span>
-            <a-input
-              v-model:value="roamLinkUrl"
-              placeholder="请输入漫游链接地址，如 https://..."
-              allow-clear
-            />
-          </div>
         </template>
         <div v-else class="form-row">
           <span class="form-label required">
-            上传<br><small>{{ materialType === '平面图' ? '(图/CAD)' : '(图/视频/文档)' }}</small>
+            上传<br><small v-if="uploadTypeHint">（{{ uploadTypeHint }}）</small>
           </span>
           <div class="upload-slots">
             <button
@@ -790,6 +985,49 @@ onBeforeUnmount(() => {
 
 .page-body {
   padding: 20px var(--page-padding) 40px;
+}
+
+.scheme-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.share-selection-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary, #8c8c8c);
+}
+
+.scheme-section + .scheme-section {
+  margin-top: 28px;
+}
+
+.scheme-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.scheme-mark {
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--main-color);
+}
+
+.scheme-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--gray-900);
+}
+
+.scheme-select {
+  width: 120px;
 }
 
 .link-table {
@@ -964,6 +1202,18 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 8px;
+}
+
+.form-hint {
+  margin: 0;
+  color: var(--gray-500);
+  font-size: 12px;
+  line-height: 1.5;
+
+  &.inline-hint {
+    grid-column: 2;
+    margin-top: -4px;
+  }
 }
 
 .upload-slots {

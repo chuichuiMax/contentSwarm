@@ -32,14 +32,27 @@ from yuxi.services.admin_platform_bundle_service import (
     update_unit_gallery_link_in_bundle,
 )
 from yuxi.services.estate_building_region_sort import region_key_from_branch
-from yuxi.services.estate_building_service import get_estate_building, list_estate_buildings
+from yuxi.services.estate_building_service import (
+    get_estate_building,
+    list_estate_buildings,
+    plan_upload_target,
+)
+from yuxi.services.estate_public_media import (
+    estate_media_absolute_url,
+    prepare_admin_platform_bundle_response_for_mp,
+    prepare_estate_building_for_mp,
+    prepare_estate_buildings_payload_for_mp,
+    prepare_unit_gallery_images_for_mp,
+)
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
 from yuxi.storage.minio import (
+    get_minio_client,
     public_storage_site_path,
     upload_building_news_media_to_minio,
     upload_unit_gallery_media_to_minio,
 )
+from yuxi.utils.upload_utils import read_upload_with_limit
 from yuxi.services.requirement_list_service import (
     MpSharedSubmissionCreate,
     RequirementVisitorSessionCreate,
@@ -709,6 +722,7 @@ class MpEncyclopediaShareBody(BaseModel):
 
 @mp.get("/admin-platform/unit-gallery-images")
 async def mp_list_unit_gallery_images(
+    request: Request,
     folder_id: str = Query(..., alias="folderId"),
     _ctx: MpContext = Depends(get_mp_context),
     db: AsyncSession = Depends(get_db),
@@ -716,7 +730,8 @@ async def mp_list_unit_gallery_images(
     """户型图库文件夹内图片（服务端 bundle，与 PC 同源）。"""
     await ensure_admin_platform_bundle_table(db)
     images = await list_unit_gallery_images_from_bundle(db, folder_id)
-    return {"images": images}
+    public_base = request_public_base_url(request)
+    return {"images": prepare_unit_gallery_images_for_mp(images, public_base)}
 
 
 @mp.get("/admin-platform/unit-gallery-links")
@@ -819,12 +834,14 @@ async def mp_list_unit_galleries(
 
 @mp.get("/admin-platform/bundle")
 async def mp_get_admin_platform_bundle(
+    request: Request,
     _ctx: MpContext = Depends(get_mp_context),
     db: AsyncSession = Depends(get_db),
 ):
     """与 PC 浏览器 localStorage 同源的管理平台数据集（动态、方案、扫楼等）。"""
     await ensure_admin_platform_bundle_table(db)
-    return await get_admin_platform_bundle(db)
+    payload = await get_admin_platform_bundle(db)
+    return prepare_admin_platform_bundle_response_for_mp(payload, request_public_base_url(request))
 
 
 @mp.put("/admin-platform/bundle")
@@ -842,7 +859,6 @@ async def mp_put_admin_platform_bundle(
             db,
             body.bundle,
             updated_by=updated_by,
-            ignore_keys=("plans",),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -850,6 +866,7 @@ async def mp_put_admin_platform_bundle(
 
 @mp.post("/estate-buildings/building-news-images/upload")
 async def mp_upload_building_news_image(
+    request: Request,
     file: UploadFile = File(...),
     ctx: MpContext = Depends(get_mp_context),
 ):
@@ -860,11 +877,13 @@ async def mp_upload_building_news_image(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     public_path = public_storage_site_path(media_url)
-    return {"success": True, "image_url": public_path, "url": public_path, "mediaType": media_type}
+    absolute = estate_media_absolute_url(public_path, request_public_base_url(request))
+    return {"success": True, "image_url": absolute, "url": absolute, "mediaType": media_type}
 
 
 @mp.post("/estate-buildings/unit-gallery-images/upload")
 async def mp_upload_unit_gallery_image(
+    request: Request,
     file: UploadFile = File(...),
     ctx: MpContext = Depends(get_mp_context),
 ):
@@ -875,11 +894,41 @@ async def mp_upload_unit_gallery_image(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     public_path = public_storage_site_path(media_url)
-    return {"success": True, "image_url": public_path, "url": public_path, "mediaType": media_type}
+    absolute = estate_media_absolute_url(public_path, request_public_base_url(request))
+    return {"success": True, "image_url": absolute, "url": absolute, "mediaType": media_type}
+
+
+_MP_PLAN_FILE_MAX_BYTES = 300 * 1024 * 1024
+
+
+@mp.post("/estate-buildings/plan-files/upload")
+async def mp_upload_plan_file(
+    request: Request,
+    file: UploadFile = File(...),
+    ctx: MpContext = Depends(get_mp_context),
+):
+    """前期产品附件：与 PC `/api/estate-buildings/admin-platform/plan-files` 同源存储。"""
+    del ctx
+    try:
+        name, object_name, content_type = plan_upload_target(file.filename or "")
+        data = await read_upload_with_limit(
+            file,
+            max_size_bytes=_MP_PLAN_FILE_MAX_BYTES,
+            too_large_message="文件不能超过 300MB",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not data:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件是空的")
+    await get_minio_client().aupload_file("public", object_name, data, content_type=content_type)
+    relative = f"/public/{object_name}"
+    absolute = estate_media_absolute_url(relative, request_public_base_url(request))
+    return {"name": name, "url": absolute}
 
 
 @mp.get("/estate-buildings")
 async def mp_list_estate_buildings(
+    request: Request,
     keyword: str | None = Query(default=None),
     city: str | None = Query(default=None),
     district: str | None = Query(default=None),
@@ -892,7 +941,7 @@ async def mp_list_estate_buildings(
 ):
     """小程序与 PC 同源楼盘列表（PostgreSQL estate_buildings）。"""
     branch_region = region_key_from_branch(ctx.employee.current_branch or "")
-    return await list_estate_buildings(
+    payload = await list_estate_buildings(
         db,
         keyword,
         city=city,
@@ -903,6 +952,7 @@ async def mp_list_estate_buildings(
         page=page,
         page_size=page_size,
     )
+    return prepare_estate_buildings_payload_for_mp(payload, request_public_base_url(request))
 
 
 @mp.get("/estate-buildings/designer-info")
@@ -917,10 +967,18 @@ async def mp_get_designer_info(
 @mp.get("/estate-buildings/{item_id}")
 async def mp_get_estate_building(
     item_id: str,
+    request: Request,
     _ctx: MpContext = Depends(get_mp_context),
     db: AsyncSession = Depends(get_db),
 ):
-    return await get_estate_building(db, item_id)
+    payload = await get_estate_building(db, item_id)
+    building = payload.get("building")
+    if isinstance(building, dict):
+        payload["building"] = prepare_estate_building_for_mp(
+            building,
+            request_public_base_url(request),
+        )
+    return payload
 
 
 @mp.get("/estate-buildings/{item_id}/projects")

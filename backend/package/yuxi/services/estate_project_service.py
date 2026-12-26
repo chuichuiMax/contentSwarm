@@ -12,6 +12,8 @@ from yuxi.repositories.estate_building_repository import EstateBuildingRepositor
 from yuxi.services.estate_building_service import _error
 from yuxi.services.estate_erp_units import erp_estate_codes
 from yuxi.services.hi_run_designer_service import normalize_designer_store, looks_like_employee_code
+from yuxi.services.estate_city_showroom import project_is_city_showroom, project_list_sort_key
+from yuxi.services.estate_viewable_site import project_is_viewable
 from yuxi.services.pm_qualification_match import branch_matches
 
 PHASE_STATUS_ID = {"设计": 1, "在建": 2, "竣工": 3}
@@ -117,12 +119,17 @@ async def list_estate_building_projects(
             store_name=str(row["store_name"] or ""),
             role="manager",
         )
+        estate_name = str(building.name or "")
+        viewable = project_is_viewable(estate_name, address)
+        city_showroom = project_is_city_showroom(str(row["code"] or ""))
         projects.append(
             {
                 "id": str(row["id"]),
                 "code": str(row["code"] or ""),
                 "title": address,
                 "address": address,
+                "viewable": viewable,
+                "cityShowroom": city_showroom,
                 "projectStatusId": int(row["project_status_id"] or 0),
                 "projectStatusName": str(row["project_status_name"] or ""),
                 "storeName": str(row["store_name"] or ""),
@@ -131,4 +138,5 @@ async def list_estate_building_projects(
                 "showManager": phase in _SHOW_MANAGER_PHASES,
             }
         )
+    projects.sort(key=project_list_sort_key)
     return {"phase": phase, "projects": projects, "total": len(projects)}

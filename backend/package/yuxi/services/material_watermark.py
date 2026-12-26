@@ -3,15 +3,40 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 
 from PIL import Image
 
 from yuxi.config.app import config
+from yuxi.image_design.brand_watermark import (
+    LOGO_WIDTH_RATIO,
+    apply_brand_logo_watermark,
+    composite_brand_logo,
+)
 
-_LOGO_PATH = Path(__file__).resolve().parents[1] / "image_design" / "assets" / "hirun-logo.png"
-_LOGO_WIDTH_RATIO = 0.34
-_LOGO_BOTTOM_MARGIN_RATIO = 0.035
+_LOGO_WIDTH_RATIO = LOGO_WIDTH_RATIO
+
+
+def gallery_watermark_covers(
+    *,
+    category_id: str,
+    owner_uid: str,
+    parent_id: str | None = None,
+) -> bool:
+    """视频成片是否对该案例图库参考图叠加水印（与 watermark_upload_bytes 同一覆盖规则）。"""
+    gallery_id, gallery_owner = config.resolve_material_watermark_gallery()
+    if not gallery_id or owner_uid != gallery_owner:
+        return False
+    return category_id == gallery_id or (parent_id or "") == gallery_id
+
+
+def render_gallery_watermark_overlay(width: int, height: int) -> bytes:
+    """生成与案例图库同位置的透明 PNG，供 ffmpeg overlay 压到视频上。"""
+    w, h = max(1, int(width)), max(1, int(height))
+    image = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    composite_brand_logo(image)
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def watermark_upload_bytes(
@@ -29,28 +54,4 @@ def watermark_upload_bytes(
 
 
 def apply_gallery_watermark(data: bytes) -> bytes:
-    with Image.open(io.BytesIO(data)) as source:
-        image = source.convert("RGBA")
-        keep_alpha = source.mode in {"RGBA", "LA"} or (source.mode == "P" and "transparency" in source.info)
-    _composite_logo(image)
-    output = io.BytesIO()
-    if keep_alpha:
-        image.save(output, format="WEBP", quality=80, method=4)
-    else:
-        flattened = Image.new("RGB", image.size)
-        flattened.paste(image, mask=image.getchannel("A"))
-        flattened.save(output, format="WEBP", quality=80, method=4)
-    return output.getvalue()
-
-
-def _composite_logo(image: Image.Image) -> None:
-    with Image.open(_LOGO_PATH) as source:
-        logo = source.convert("RGBA")
-    logo.putalpha(logo.convert("L"))
-    target_width = max(1, int(image.width * _LOGO_WIDTH_RATIO))
-    target_height = max(1, round(logo.height * target_width / logo.width))
-    resized = logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
-    margin = max(8, int(image.height * _LOGO_BOTTOM_MARGIN_RATIO))
-    x = (image.width - target_width) // 2
-    y = max(0, image.height - target_height - margin)
-    image.alpha_composite(resized, (x, y))
+    return apply_brand_logo_watermark(data)

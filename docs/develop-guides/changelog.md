@@ -1,5 +1,64 @@
 # 未发布
 
+- 小程序前期产品图：修复仍走私有 OSS 直链（`estate-plans/*` AccessDenied）；`estate-public-image` 与 PC 一致改为 `apiBase + /public/estate-plans/…` 反代，楼盘详情页缩略图/预览先经 `planSharePublicPath` 规范化（`ai-acquireCustomers` 需发版）。
+- 户型图库（毛坯图 / 效果图 / 平面图）：视频上传上限由 80MB 调整为 **200MB**（后端 `UNIT_GALLERY_VIDEO_MAX_BYTES`；PC `unitGalleryUploadRules.js` + `BuildingUnitFolderView` 选文件校验；小程序对齐 `docs/mp-reference/building-unit-galleries/utils/unitGalleryUploadRules.mjs`，`ai-acquireCustomers` 需发版）。
+- 楼盘公开图（户型/相册/动态/前期产品/户型素材）：PC `estatePublicImage.js` 统一走站点 `/public/` 反代（修复私有 OSS 桶浏览器直连 AccessDenied）；`GET /api/system/info` 仍返回 `storage.oss_public_base_url` 供其它场景；**小程序** `GET /api/mp/estate-buildings` / 详情出站将户型、相册图改为 **`https://站点/public/...` 绝对地址**（避免前端用 `OSS_PUBLIC_BASE_URL` 拼私有桶 `AccessDenied`）；**户型案例图库** `GET /api/mp/admin-platform/unit-gallery-images`、上传返回同源绝对 URL；**楼盘动态 / 前期产品** `GET /api/mp/admin-platform/bundle` 内 `buildingNewsMedia`、`plans[].fileUrl/files`、动态/图库/前期产品上传接口同上；PC 接口仍为相对 `/public/...`；参考 `docs/mp-reference/estate-public-image/`。
+- 小程序设计师资料页分享按钮改为与案例图库同源蓝色圆形 FAB（纸飞机图标 +「分享」；`designer-profile.vue`；`ai-acquireCustomers` 需发版）。
+- PC 侧栏隐藏「账号管理」「人设管理」入口（路由仍保留，配置管理默认跳转权限配置）。
+- PC 楼盘列表：楼盘别名（240px）、物业名称（260px）加宽并最多两行省略+悬停全文；筛选栏与表头在内容区滚动时吸顶固定（`BuildingManageView`）。
+- 修复生产 `ai.hi-run.net` 登录 502：`api-dev` 因 `yuxi.video` 引用 `gallery_watermark_covers` / `render_gallery_watermark_overlay` 但 `material_watermark` 未实现导致启动失败；已热更补齐并恢复 health。
+- 内容生成品牌水印统一减半：素材水印图库新上传图、案例分享顶栏叠字（提示词十二）的 Hirun/鸿扬底部 Logo 与顶栏字号均按 0.5 等比缩放，避免水印占画面过大。
+- 修复 PC 前期产品刷新后消失：新方案 id 改为全库 `nextPlanId()`（不再从单盘列表从 1 编号，避免命中 `deletedRowIds.plans` 里旧 id）；墓碑按「楼盘 + id」匹配，删除不再误伤其它楼盘同编号。
+- PC 前期产品同步：bundle `PUT` 失败不再静默吞错（上传/删除会提示同步失败）；服务端与 PC 合并 `plans` 按「楼盘 + id」维度，避免不同楼盘同编号互相覆盖；删除后即时 push bundle。
+- 前期产品 / 户型装修案例 / 鸿扬百科文章百科分享页与案例分享同源：底栏「预约免费参观工地」、微信手机号授权；分享时 `POST /api/mp/estate-person-shares`（`early_stage_plan` / `unit_gallery` / `encyclopedia`）写入客资列表；访客页同时保留分享人角色、姓名、电话卡片；`ai-acquireCustomers` 需发版，api-dev 需热更 `estate_person_share_service.py`。
+- 小程序项目经理资质对外分享：开启预约底栏时仍展示分享人角色/姓名/电话卡片（与设计师分享一致）；`ai-acquireCustomers` 需发版。
+- 前期产品：点击卡片可查看文件/图片；删除仅平台管理员（`admin`/`superadmin` 或员工角色「管理员」）与上传人可见并可删，写入 `deletedRowIds` 墓碑并同步 bundle；新上传记录 `uploaderUid`/`uploaderEmployeeId`；`ai-acquireCustomers` 需发版，PC 楼盘详情同步。
+- 修复小程序/PC 前期产品上传后列表为空、并误清空服务端其它楼盘方案：`savePlansForBuilding` 用 `loadPlansRaw` 保留其它楼盘；bundle 合并前期产品按「id+楼盘」维度、小程序新记录用 `mp*` 全局 id；上传后仅 push 本地 bundle 避免被旧服务端盖回；楼盘匹配支持别名；`ai-acquireCustomers` 需发版。
+- 服务端百科分享：前期产品 `parts` 含楼盘与「文件：」但 `sheets` 为空时，从 `admin_platform_bundle.plans` 补全图片（创建与 GET 均生效）；已热更生产 api-dev。
+- 修复小程序前期产品分享无图：bundle 合并 `plans` 时保留 `/public/estate-plans/` 文件字段；分享前拉取 bundle 并补全 URL，`sheets` 为空则禁止生成链接；分享页图册展示（`ai-acquireCustomers` 需发版）。
+- 运维：生产/测试执行户型图库方案 A 并清空 `deletedRowIds` 图库墓碑（`scripts/hotfix/_restore_unit_gallery_scheme_a_bundle.py`）；生产 bundle 快照与 xlsx 对照脚本见 `scripts/hotfix/_dump_prod_bundle_json.py`、`_compare_xlsx_bundle_gallery.py`。
+
+- 小程序楼盘列表「项目阶段分布」图例在设计前增加「总户数」（与 API `estateHouseholdsDisplay` 同源，明文展示；设计/在建/竣工仍掩码）。
+- 设计师分享后案例可站内查看：小程序微信卡片/访客页 `estate-public-share`、复制 H5 `/share/designer` 均支持点击案例看图册与楼盘/户型/面积/风格；案例列表缓存补全 `pics`（`designer-case-view`、`DesignerShareView`；`ai-acquireCustomers` 需发版）。
+- 小程序设计师「精选案例」：点击在站内打开案例详情（封面+图册、楼盘/户型/面积/风格），不再仅复制外链；页 `subpages/buildings/designer-case`（`ai-acquireCustomers` 需发版）。
+- 小程序楼盘详情「前期产品」Tab：隐藏底栏「分享」及卡片勾选（`subpages/buildings/detail`、`pages/buildings/detail`；`ai-acquireCustomers` 需发版）。
+- 户型图库上传与分享类型：毛坯/效果图仅图片与视频；平面图另支持 CAD、PDF；漫游仅链接；分享链接仅含图片与视频（PC `unitGalleryUploadRules.js`、`BuildingUnitFolderView` 弹窗标题/提示与 `accept` 同源；小程序 `admin-platform-unit-galleries.mjs`；`ai-acquireCustomers` 需发版）。
+- 素材/百科分享访客页底栏：分享人电话与「拨打」收入联系方式小卡片，分享人卡片与「预约免费参观工地」一并固定底部（`estate-share-advisor-card`、`encyclopedia-share`、`estate-public-share`；`ai-acquireCustomers` 需发版）。
+- 户型图库分享跨页签/方案选图：切换毛坯图/效果图/平面图或「全部/方案 A…」时保留已勾选，分享合并多页签多方案；已选项本地记忆；另有 N 项已选提示；PC `BuildingUnitFolderView`、小程序 `subpages/buildings/unit-folder`（`ai-acquireCustomers` 需发版）。
+- 修复小程序户型图库分享页空白：百科分享展示逻辑支持 `/public/images/estate-unit-gallery/` 路径；分享 payload 写入 `kind`（`ai-acquireCustomers` 需发版）。
+- 小程序楼盘详情：从各上传子页返回时 `onShow` 同步 bundle、刷新楼盘 API，并刷新楼盘动态/前期产品/房源动态/户型素材等 Tab 展示（`ai-acquireCustomers` 需发版）。
+- 小程序楼盘详情「前期产品」：卡片右上角增加勾选（与户型素材一致），分享以勾选项为准（`ai-acquireCustomers` 需发版）。
+- 脚本 `backend/scripts/restore_early_stage_plans_bundle.py`（`scripts/hotfix/_restore_early_stage_plans_bundle.py`）：将 bundle 内历史前期产品补全 `productType=整体产品方案`、对齐 `buildingId`/楼盘名，并清空 `deletedRowIds.plans` 墓碑便于各端合并回灌。
+- 修复前期产品删除后其它浏览器仍可见：删除写入 `deletedRowIds.plans` 墓碑并同步 bundle；`plans` 与动态等按 id 合并，不再用本机列表整表覆盖服务端。
+- 施工信息/户数明细（PC、小程序）：「城市实景样板房年度建设共享表」**项目编号**与 ERP `project_informations.code` 匹配则展示「【城市实景样板间】」；超过表内「结束体验时间」当日不再展示；与「【可带看】」优先排序。数据 `backend/package/yuxi/data/estate_city_showroom_sites.json`，导入 `backend/scripts/import_city_showroom_sites.py`。
+- 施工信息/户数明细（PC、小程序）：按「各门店工地地址拆分表」楼盘名+栋号+房号匹配 ERP 项目，命中则在标题楼盘名后展示「【可带看】」；门牌打码保留栋号、仅隐藏房号。数据 `backend/data/estate_viewable_sites.json`，导入脚本 `backend/scripts/import_estate_viewable_sites.py`。
+- PC 楼盘详情「编辑团队成员」：楼盘经理可选空（清除后列表与详情显示为「—」）。
+- 楼盘相册（PC、小程序）：不再展示「总平面」子 Tab 与独立总图区；`masterPlan` 仍保留在数据层，分类相册逻辑不变。
+- 脚本 `backend/scripts/sync_ajk_folder_estate_sale_status.py` + `scripts/hotfix/_apply_estate_sale_status_from_ajk_folder.py`：安居客爬虫 xlsx 文件夹按名称/地址 fuzzy 匹配系统楼盘，将表格「销售状态」写入 `detail_profile.saleStatus`（规则同安居客比价脚本）。
+- PC 楼盘权限（鸿扬楼盘经理情况登记表）：解析登记表 Excel，按姓名/H 编码匹配员工、楼盘名称模糊匹配系统楼盘，生成 `estate_roster_assignments.json`；`--apply-managers` 将匹配成功且含经理姓名的行写入 `detail_profile.managerBusinessPlan2026.estateManager`（无经理姓名跳过）。导入脚本 `backend/scripts/import_hongyang_estate_manager_roster.py`。
+- 小程序楼盘详情「前期产品」：类型筛选胶囊、方案卡片列表（类型/文件名/上传人/时间）、右下角「新增」「分享」；新增页支持产品类型底部选择、文件/图片上传与备注，经 MP `plan-files/upload` 写入 OSS 并同步 admin-platform bundle（与 PC 产品类型一致）。
+- 修复小程序上传前期产品后列表为空：`PUT /api/mp/admin-platform/bundle` 原先丢弃 `plans`，且本地与远端同步未合并方案列表；服务端与小程序改为按 id 合并 `plans` 并写回库。
+- 运维脚本 `scripts/hotfix/_apply_estate_price_from_marked_excel.py`：读取价差对比表标黄行，按系统编码批量更新 `estate_buildings.price_per_sqm` 为表格均价。
+- 脚本 `scrape_fang_loupan_dongtai_opening.py`：按 `hunan-loupan.json` 爬取各省楼盘 `dongtai/kaipan`、`dongtai/jiaofang`，输出 `{id}/开盘信息.json` 与 `{id}/交房信息.json`（跳过 `deleted`）。
+- 脚本 `import_loupan_dongtai_opening_prod.py`：按 `F{房天下id}` 写入 `detail_profile.openingSchedule` / `deliverySchedule`，摘要日期写入 `openingTime` / `deliveryTime`；PC 楼盘详情与小程序支持查看详情列表。
+- 热更 `scripts/hotfix/_deploy_dongtai_opening_pc.py`：测试/生产同步 PC 开盘交房详情 UI；`run_import_loupan_dongtai_opening_prod_remote.ps1` 支持 `-Env test|prod`。
+- 热更 `scripts/hotfix/_deploy_dongtai_opening_pc.py`：测试/生产同步 PC 开盘交房详情 UI；`run_import_loupan_dongtai_opening_prod_remote.ps1` 支持 `-Env test|prod`。
+- 脚本 `import_huxing_images_prod.py` + `run_import_huxing_images_prod_remote.ps1`：将 `huxing_images/{房天下id}` 户型图上传生产 OSS 并写入 `floor_plans`；文件名 `{居室…}_{面积㎡}` 解析标题（如 3室2厅2卫1厨）、面积与几居标签。
+- 脚本 `import_huxing_city_folders_prod.py` + `run_import_huxing_city_folders_prod_remote.ps1`：将 `huxing/huxing/{地市}/{楼盘名}/` 户型图按地市/区县池模糊匹配楼盘、合并写入 `floor_plans`（不删不改已有户型）；支持 `3室2厅1卫1厨-89 ㎡` 文件名；按户型文案+面积去重；耒阳/浏阳等按 `district` 匹配。
+- 脚本 `backend/scripts/scrape_anjuke_hunan_loupan.py`：爬取湖南省安居客新房列表（楼盘名称、价格、地址），支持 `--hunan` 全量与 `--cdp-url` 过验证码；解析逻辑见 `yuxi/services/anjuke_loupan_list.py`。
+- 楼盘户型：新增/编辑/删除改为单条 API（`POST/PATCH/DELETE .../floor-plans`），不再整表覆盖；历史户型无需参与校验。
+- 户型卡片素材入口（毛坯图/效果图/平面图/漫游等）：有文件时统一红色描边高亮（PC、小程序）。
+- 楼盘相册子 Tab（PC、小程序）：仅展示有图片的分类（含总平面有图时展示「总平面」）；无任意相册内容时提示「暂无相册图片」。
+- PC、小程序户型 Tab：卡片下新增「效果图 / 毛坯图 / 平面图 / 毛坯漫游 / 效果漫游」入口，点击或点户型图直达素材页（跳过图库列表）；每户型自动维护一个默认图库文件夹；素材按方案 A–J 分组展示与上传。
+- 户型素材页方案筛选默认「全部」：多方案纵向分组展示；下拉仅列出当前 Tab 下有素材的方案（无图方案不展示）；上传仍可选 A–J。
+- 户型图库上传命名按 **方案** 独立计数（方案 C 下客厅从「客厅1」起）；历史展示名重编号脚本 `scripts/hotfix/_renumber_unit_gallery_names_bundle.py`（PC、小程序 `nextUnitGallerySpaceFileNames` 同源）。
+- 小程序户型素材页：方案筛选与 PC 对齐（默认「全部」、仅展示有素材的方案）；横向筛选胶囊 + 多方案分组标题；上传仍用底部方案选择器（A–J）。
+- PC 户型素材页面包屑止于「楼盘管理 - 户型 - 素材」，不再追加图库文件夹名称（如 5栋801室·133㎡）。
+- 热更 `scripts/hotfix/_deploy_unit_materials_pc.py`、清空户型图库 bundle `scripts/hotfix/_clear_unit_gallery_bundle.py`（`unitGalleries` / `unitGalleryImages` / `unitGalleryLinks` 及对应墓碑）。
+- 脚本 `scripts/hotfix/_restore_unit_gallery_scheme_a_bundle.py`：将服务端 bundle 内全部户型图库图片/链接 `scheme` 置为「方案 A」，并清空图库墓碑以便客户端历史记录可继续合并。
+- 房源动态记录：新增/编辑去掉户型、客户姓名、面积；记录列表（PC、小程序）同步去掉对应列；服务端历史 `buildingSweeps` 清空后按新结构重新录入。
+- 房源动态新增楼栋：同一楼盘下楼栋号 + 单元号不可重复创建（`1` 与 `1栋`、`2` 与 `2单元` 视为相同）；PC 与小程序提交前校验并提示；保存与 bundle 同步时按楼盘+楼栋+单元去重，修复多端重复创建。
+- PC 房源动态楼栋标题与小程序一致：楼栋/单元号自动补全为「1栋1单元」展示（原仅显示「1 1」）。
 - PC、小程序进入楼盘详情页默认展示 Tab「楼盘详情」（深链 `tab=` 仍可指定其它 Tab）。
 - PC 楼盘详情 Tab「楼盘详情」：右侧新增「团队成员」列，展示楼盘经理并可编辑；弹窗按姓名搜索花名册选员工，写入 `detail_profile.managerBusinessPlan2026.estateManager` 并同步列表。
 - PC 楼盘详情「户型」Tab：支持新增/编辑/删除户型（面积、几居、上传户型图至 OSS）；数据写入 `estate_buildings.floor_plans`，小程序与 PC 列表同源。
@@ -31,6 +90,7 @@
 - PC 楼盘管理操作列：重点楼盘可「取消重点」（改为普通楼盘），其他楼盘可「设为重点」；`PATCH /api/estate-buildings/{id}` 更新 `attr`。
 - 使用 `backend/data/2026-estate-manager-business-plan.xlsx`（来源：2026年规划楼盘经理业务统计表）重新导入测试/生产 `detail_profile.managerBusinessPlan2026`（按 `estate_informations.code` 关联）。
 - 楼盘列表「楼盘经理」：取自 `detail_profile.managerBusinessPlan2026.estateManager`，按姓名 + 规划表门店匹配员工花名册手机号；PC 列表列可点击姓名查看手机；小程序列表卡片右上角与详情页头「楼盘经理：XXX」点击可拨打。
+- 房天下户型图（d_house）：`scrape_fang_loupan_d_house_huxing.py` 支持 `--cdp-url` / `--headed`（Playwright，等人过验证码）；HTTP 退避与 `_retry_ids.json` 补爬 `run_retry_huxing_scrape.ps1`（默认 `http://127.0.0.1:9222`）。
 - 房天下楼盘动态售价：脚本 `scrape_fang_loupan_dongtai_price.py` 遍历 `hunan-loupan.json`（跳过 `deleted`），按动态时间从新到旧取首条可解析的大平层/住宅/毛坯单价，输出 JSON（`id`、`name`、`time`、`type`、`price`）；解析排除行业资讯/城市房价排行，并要求正文含「均价/在售/单价」等楼盘售价表述；逻辑 `yuxi.services.fang_loupan_dongtai_price`。
 - 楼盘列表（PC 楼盘管理、小程序楼盘页）按登录员工「当前分部」所在城市优先展示本地楼盘（匹配 `city` / `company` / `district`），同区域内优先「重点楼盘」，再按单价降序；PC 与小程序增加「楼盘属性」筛选（重点/普通/现盘/期盘）。
 - 2026 规划表 72 个楼盘 `estate_buildings.attr` 标记为「重点楼盘」，其余楼盘标记为「普通楼盘」；脚本 `mark_estate_plan_2026_building_attr.py`。
@@ -134,7 +194,7 @@
 - 测试环境 HTTPS 域名 `testai.hi-run.net`：证书与 Nginx 在 **103.15**（`scripts/hotfix/_setup_testai_hi_run_net.py`）；公网 DNS 指 **124.232.148.28**，`:8080` 已通，`:443` 需在 `.28` 入口转发至 103.15（说明 `docs/develop-guides/testai-hi-run-net-ingress.md`）。
 - 鸿扬百科图库内图片支持删除（卡片「删除」、左上角图标、勾选后「删除所选」；同步移除 OSS/MinIO 对象）；户型图库文件夹内图片/视频支持删除（写入 bundle tombstone，与小程序同步）。
 - 户型图库上传：`STORAGE_BACKEND=oss` 时双写阿里云 OSS（公开读）并镜像 MinIO `public` 桶，接口统一返回 `/public/images|videos/estate-unit-gallery/...`；修复 PC 上传曾把完整 URL 错误写入 bundle 导致裂图的问题。
-- 户型图库文件夹上传支持多张图片或视频（单次最多 9 个；图片≤5MB、视频≤80MB）；PC 与小程序上传弹窗、列表预览与后端上传接口同步。
+- 户型图库文件夹上传支持多张图片或视频（单次最多 9 个；图片≤5MB、视频≤200MB）；PC 与小程序上传弹窗、列表预览与后端上传接口同步。
 - 扫楼「新增」时仅当装修方式为「X (已装修)」显示并必填「竞品公司」（默认不预选），其它装修方式隐藏该字段且保存为空（PC 与小程序新增页一致）。
 - PC 楼盘户型图库文件夹列表支持编辑栋/室/面积/备注与删除（同步 tombstone，并移除该文件夹下图片与链接记录）。
 - 楼盘详情「扫楼」Tab 支持导入标准扫楼表 Excel（.xls/.xlsx，左右双栏模板），识别户型/门牌/姓名/面积/装修方式并写入扫楼列表（与 bundle 同步）。
@@ -187,6 +247,7 @@
 
 - 楼盘详情「扫楼」Tab 导出按钮下载当前筛选结果的 CSV（`扫楼记录_日期.csv`，含竞品公司等字段，UTF-8 BOM 便于 Excel 打开）。
 - 设计师资料/项目经理资质：PC 弹窗与 H5 分享页（`/share/designer`、`/share/pm-qualification`）右上角「分享」复制链接；小程序设计师页与资质页支持「分享」按钮与 `onShareAppMessage`。
+- 设计师 / 项目经理对外分享页（小程序 `estate-public-share`）与案例分享同源：底栏「预约免费参观工地」、微信手机号授权；`POST /api/mp/estate-person-shares` 生成分享 token 后写入客资列表（`customer-leads`）。已热更测试/生产 api-dev（`scripts/hotfix/_deploy_estate_person_share_booking.py`）；`ai-acquireCustomers` 需发版。
 - 楼盘详情「户型」：点击户型图放大预览；点击图下空白/文案区域（如「B-户型」）进入户型图库；楼盘相册「户型图」子页同样区分。
 - 生产热更：`scripts/hotfix/_deploy_prod_admin_platform_encyclopedia.py` 同步楼盘管理、鸿扬百科、户型图库分享及小程序同源 API（`/api/mp/admin-platform/*`、`/api/mp/encyclopedia/shares` 等），前端构建至 `web/dist-live`。
 - 湖南房天下户型入库：`huxing-db` 跳过 `deleted` 楼盘，按城市目录 + 楼盘 id 匹配 `F{id}`，优先读 `_manifest.json` 户型标题并上传 `public/estate-huxing/`；生产部署脚本 `scripts/hotfix/_deploy_huxing_prod.py`。

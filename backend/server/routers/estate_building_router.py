@@ -15,12 +15,20 @@ from yuxi.services.admin_platform_bundle_service import (
     list_unit_galleries_from_bundle,
     update_unit_gallery_link_in_bundle,
 )
+from yuxi.services.estate_roster_access import (
+    assert_estate_building_allowed,
+    resolve_estate_roster_access,
+)
 from yuxi.services.estate_building_service import (
     DEFAULT_ESTATE_LIST_PAGE_SIZE,
     MAX_ESTATE_LIST_PAGE_SIZE,
     EstateBuildingCreate,
     EstateBuildingPatch,
+    EstateFloorPlanInput,
     EstateFloorPlansPut,
+    append_estate_building_floor_plan,
+    delete_estate_building_floor_plan,
+    patch_estate_building_floor_plan,
     EstateBuildingManagerPatch,
     create_estate_building,
     patch_estate_building_manager,
@@ -48,6 +56,24 @@ PLAN_FILE_MAX_BYTES = 300 * 1024 * 1024
 FLOOR_PLAN_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 
 estate_buildings = APIRouter(prefix="/estate-buildings", tags=["estate-buildings"])
+
+
+async def _roster_access(db: AsyncSession, user: User):
+    employee = await resolve_employee_for_user(db, user)
+    return await resolve_estate_roster_access(db, user, employee)
+
+
+def _require_roster_mutation(access, building_id: str) -> None:
+    assert_estate_building_allowed(access, building_id)
+
+
+@estate_buildings.get("/roster-access")
+async def estate_roster_access_route(
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    return access.to_api_dict()
 
 
 @estate_buildings.get("/admin-platform/unit-gallery-images")
@@ -116,9 +142,62 @@ async def put_floor_plans_route(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    del current_user
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
     try:
         return await replace_estate_building_floor_plans(db, building_id, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@estate_buildings.post("/{building_id}/floor-plans")
+async def post_floor_plan_route(
+    building_id: str,
+    body: EstateFloorPlanInput,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
+    try:
+        return await append_estate_building_floor_plan(db, building_id, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@estate_buildings.patch("/{building_id}/floor-plans/{plan_id}")
+async def patch_floor_plan_route(
+    building_id: str,
+    plan_id: str,
+    body: EstateFloorPlanInput,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
+    try:
+        return await patch_estate_building_floor_plan(db, building_id, plan_id, body)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@estate_buildings.delete("/{building_id}/floor-plans/{plan_id}")
+async def delete_floor_plan_route(
+    building_id: str,
+    plan_id: str,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
+    try:
+        return await delete_estate_building_floor_plan(db, building_id, plan_id)
     except HTTPException:
         raise
     except Exception as exc:
@@ -132,7 +211,8 @@ async def upload_floor_plan_image_route(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    del current_user
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
     try:
         await get_estate_building(db, building_id)
     except HTTPException as exc:
@@ -283,7 +363,8 @@ async def list_building_projects_route(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    del current_user
+    access = await _roster_access(db, current_user)
+    assert_estate_building_allowed(access, item_id)
     return await list_estate_building_projects(db, item_id, phase=phase)
 
 
@@ -293,7 +374,8 @@ async def get_building(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    del current_user
+    access = await _roster_access(db, current_user)
+    assert_estate_building_allowed(access, item_id)
     return await get_estate_building(db, item_id)
 
 
@@ -316,6 +398,8 @@ async def list_buildings(
 ):
     employee = await resolve_employee_for_user(db, current_user)
     branch_region = region_key_from_branch(employee.current_branch if employee else "")
+    access = await resolve_estate_roster_access(db, current_user, employee)
+    scope_ids = access.building_ids if access.mode == "roster" else None
     try:
         return await list_estate_buildings(
             db,
@@ -328,6 +412,7 @@ async def list_buildings(
             branch_region=branch_region or None,
             page=page,
             page_size=page_size,
+            allowed_building_ids=scope_ids,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -339,6 +424,9 @@ async def create_building(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
+    access = await _roster_access(db, current_user)
+    if access.mode == "roster":
+        raise HTTPException(status_code=403, detail="无权新增楼盘")
     return await create_estate_building(db, current_user, payload)
 
 
@@ -349,7 +437,9 @@ async def patch_estate_manager_route(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    del current_user
+    access = await _roster_access(db, current_user)
+    if access.mode == "roster":
+        raise HTTPException(status_code=403, detail="无权修改楼盘经理")
     return await patch_estate_building_manager(db, item_id, body)
 
 
@@ -360,7 +450,8 @@ async def patch_building(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    del current_user
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, item_id)
     return await patch_estate_building(db, item_id, payload)
 
 
@@ -370,4 +461,7 @@ async def remove_building(
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
+    access = await _roster_access(db, current_user)
+    if access.mode == "roster":
+        raise HTTPException(status_code=403, detail="无权删除楼盘")
     return await delete_estate_building(db, item_id)

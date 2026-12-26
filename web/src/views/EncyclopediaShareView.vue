@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { encyclopediaApi } from '@/apis/encyclopedia_api'
@@ -13,6 +13,8 @@ const parts = ref([])
 const sheets = ref([])
 const sharer = ref({ name: '', role: '', phone: '' })
 const openItems = ref([])
+
+const showEncyclopediaBrand = computed(() => parts.value.length > 0)
 
 function itemKey(partIndex, groupIndex, itemIndex) {
   return `${partIndex}-${groupIndex}-${itemIndex}`
@@ -72,7 +74,7 @@ onMounted(async () => {
     <p v-else-if="error" class="h5-state">{{ error }}</p>
     <article v-else>
       <header class="h5-head">
-        <p>鸿扬百科</p>
+        <p v-if="showEncyclopediaBrand">鸿扬百科</p>
         <h1>{{ title }}</h1>
       </header>
       <section v-if="sheets.length" class="h5-sheets">

@@ -61,6 +61,14 @@ def image_data_url(data: bytes, object_name: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
+def audio_data_url(data: bytes, object_name: str) -> str:
+    if len(data) > 15 * 1024 * 1024:
+        raise WanError("参考音频超过 15MB，无法接收")
+    mime = "audio/mpeg" if object_name.lower().endswith(".mp3") else "audio/wav"
+    encoded = base64.b64encode(data).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
+
+
 def without_cover_only_reference(
     items: list[tuple[str, str]], *, cover_index: int | None = None
 ) -> list[tuple[str, str]]:
@@ -100,19 +108,23 @@ def build_reference_payload(
     ratio: str,
     resolution: str,
     audio: bool = False,
+    extra_parameters: dict | None = None,
 ) -> dict:
+    parameters = {
+        "resolution": resolution,
+        "ratio": ratio,
+        "duration": duration,
+        "audio": bool(audio),
+    }
+    if extra_parameters:
+        parameters.update(extra_parameters)
     return {
         "model": model_name,
         "input": {
             "prompt": prompt,
             "media": media,
         },
-        "parameters": {
-            "resolution": resolution,
-            "ratio": ratio,
-            "duration": duration,
-            "audio": bool(audio),
-        },
+        "parameters": parameters,
     }
 
 
@@ -130,6 +142,7 @@ async def submit_reference_video(
     provider: str = "wan",
     base_url: str = "",
     audio: bool = False,
+    extra_parameters: dict | None = None,
 ) -> str:
     url = video_endpoint(
         provider=provider,
@@ -146,6 +159,7 @@ async def submit_reference_video(
         ratio=ratio,
         resolution=resolution,
         audio=audio,
+        extra_parameters=extra_parameters,
     )
     async with httpx.AsyncClient(timeout=60) as client:
         response = await client.post(

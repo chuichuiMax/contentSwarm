@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from yuxi.services.estate_building_service import (
     EstateBuildingCreate,
+    _floor_plan_row_index,
     _row_payload,
     apply_estate_manager_to_profile,
     coerce_floor_plan_item,
@@ -13,6 +14,12 @@ from yuxi.services.estate_building_service import (
     floor_plan_unit,
     plan_upload_target,
 )
+
+
+def test_floor_plan_row_index_aliases_fp_prefix():
+    plans = [{"id": "fp-1"}, {"id": "fp-2"}]
+    assert _floor_plan_row_index(plans, "fp-2") == 1
+    assert _floor_plan_row_index(plans, "2") == 1
 
 
 def test_row_payload_requires_name_and_fills_defaults():
@@ -79,6 +86,11 @@ def test_apply_estate_manager_to_profile():
     merged = apply_estate_manager_to_profile({"foo": 1}, " 张三 ")
     assert merged["managerBusinessPlan2026"]["estateManager"] == "张三"
     assert merged["foo"] == 1
+    cleared = apply_estate_manager_to_profile(
+        {"managerBusinessPlan2026": {"estateManager": "旧名", "store": "长沙店"}}, ""
+    )
+    assert cleared["managerBusinessPlan2026"]["estateManager"] == ""
+    assert cleared["managerBusinessPlan2026"]["store"] == "长沙店"
 
 
 def test_coerce_floor_plan_item_from_form():
@@ -95,6 +107,31 @@ def test_coerce_floor_plan_item_from_form():
     assert row["rooms"] == 4
     assert "251" in row["area"]
     assert row["image"].endswith("a.jpg")
+
+
+def test_coerce_floor_plan_item_infers_label_from_rooms():
+    row = coerce_floor_plan_item(
+        {
+            "id": "fp-legacy",
+            "label": "户型",
+            "rooms": 2,
+            "area": "236",
+            "image": "/public/estate-huxing/b1/b.jpg",
+        }
+    )
+    assert row["label"] == "二居"
+    assert row["rooms"] == 2
+
+
+def test_append_floor_plan_preserves_legacy_sibling_shape():
+    """新增单条时服务端只校验新户型；历史无效 label 可原样保留在同列表。"""
+    legacy = {"id": "fp-old", "label": "户型", "rooms": 0, "title": "A3户型", "image": "/x.jpg", "area": "100㎡"}
+    new_row = coerce_floor_plan_item(
+        {"id": "fp-new", "label": "二居", "area": "236", "image": "/y.jpg"}
+    )
+    merged = [legacy, new_row]
+    assert merged[0]["label"] == "户型"
+    assert merged[1]["label"] == "二居"
 
 
 def test_floor_plan_image_upload_target():

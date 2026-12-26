@@ -9,6 +9,8 @@ import {
   WIKI_SEED
 } from '@/data/adminPlatformSeed'
 import { scheduleAdminPlatformBundleSync } from '@/utils/adminPlatformBundleSync'
+import { planRowTombstoned } from '@/utils/planFiles'
+import { dedupeBuildingSweepBlocks } from '@/utils/buildingSweepBlocks'
 
 const KEYS = {
   buildings: 'cs-admin-platform-buildings-v2',
@@ -119,6 +121,22 @@ export const adminPlatformStore = {
   saveDeletedRowIds(value) {
     return writeJson(KEYS.deletedRowIds, value && typeof value === 'object' ? value : {})
   },
+  rememberDeletedRow(dataset, id, row = null) {
+    if (id == null || id === '') return
+    const key = String(dataset || '').trim()
+    if (!key) return
+    const current = this.loadDeletedRowIds()
+    const list = Array.isArray(current[key]) ? current[key].map(String) : []
+    let rowId = String(id)
+    if (key === 'plans' && row && typeof row === 'object') {
+      const scope =
+        String(row.buildingId || '').trim() || String(row.estate || '').trim()
+      if (scope) rowId = `${scope}::${rowId}`
+    }
+    if (!list.includes(rowId)) list.push(rowId)
+    current[key] = list
+    this.saveDeletedRowIds(current)
+  },
   replaceDatasets(bundle) {
     if (!bundle || typeof bundle !== 'object') return
     for (const [name, key] of Object.entries(KEYS)) {
@@ -128,8 +146,23 @@ export const adminPlatformStore = {
       else localStorage.setItem(key, raw)
     }
   },
-  loadPlans() {
+  loadPlansRaw() {
     return readJson(KEYS.plans, PRODUCT_PLAN_SEED)
+  },
+  loadPlans() {
+    const rows = this.loadPlansRaw()
+    const blocked = new Set(
+      (this.loadDeletedRowIds().plans || []).map((value) => String(value))
+    )
+    if (!blocked.size) return rows
+    return rows.filter((row) => row && !planRowTombstoned(row, blocked))
+  },
+  nextPlanId() {
+    const max = this.loadPlansRaw().reduce((acc, row) => {
+      const n = Number(row?.id)
+      return Number.isFinite(n) && n > acc ? n : acc
+    }, 0)
+    return max + 1
   },
   plansForBuilding(buildingId, estateName) {
     const name = String(estateName || '').trim()
@@ -144,7 +177,7 @@ export const adminPlatformStore = {
   savePlansForBuilding(buildingId, estateName, rows) {
     const id = String(buildingId ?? '')
     const name = String(estateName || '').trim()
-    const others = this.loadPlans().filter((row) => {
+    const others = this.loadPlansRaw().filter((row) => {
       const sameBuilding = Boolean(id) && String(row.buildingId ?? '') === id
       const sameEstate = Boolean(name) && String(row.estate || '').trim() === name
       return !sameBuilding && !sameEstate
@@ -198,11 +231,32 @@ export const adminPlatformStore = {
     map[String(entryId)] = stable
     return this.saveBuildingNewsMedia(map)
   },
+  hiddenSeedFloorPlanIdsFor(buildingId) {
+    const id = String(buildingId ?? '')
+    const prefix = `${id}::`
+    return new Set(
+      (this.loadDeletedRowIds().seedFloorPlans || [])
+        .map(String)
+        .filter((key) => key.startsWith(prefix))
+        .map((key) => key.slice(prefix.length))
+    )
+  },
+  rememberHiddenSeedFloorPlan(buildingId, unitId) {
+    const bid = String(buildingId ?? '').trim()
+    const uid = String(unitId ?? '').trim()
+    if (!bid || !uid) return
+    this.rememberDeletedRow('seedFloorPlans', `${bid}::${uid}`)
+  },
   unitsForBuilding(buildingId) {
     const id = String(buildingId)
+    const hidden = this.hiddenSeedFloorPlanIdsFor(id)
+    const dropHidden = (rows) =>
+      hidden.size ? rows.filter((u) => !hidden.has(String(u.id))) : rows
     const custom = BUILDING_UNIT_SEED.filter((u) => String(u.buildingId) === id)
-    if (custom.length) return custom
-    return BUILDING_UNIT_SEED.filter((u) => String(u.buildingId) === '0').map((u) => ({ ...u, buildingId }))
+    if (custom.length) return dropHidden(custom)
+    return dropHidden(
+      BUILDING_UNIT_SEED.filter((u) => String(u.buildingId) === '0').map((u) => ({ ...u, buildingId: id }))
+    )
   },
   newsForBuilding(buildingId) {
     return this.loadBuildingNews().filter((row) => sameId(row.buildingId, buildingId))
@@ -214,10 +268,10 @@ export const adminPlatformStore = {
     return writeJson(KEYS.buildingSweeps, rows)
   },
   loadBuildingSweepBlocks() {
-    return readJson(KEYS.buildingSweepBlocks, BUILDING_SWEEP_BLOCK_SEED)
+    return dedupeBuildingSweepBlocks(readJson(KEYS.buildingSweepBlocks, BUILDING_SWEEP_BLOCK_SEED))
   },
   saveBuildingSweepBlocks(rows) {
-    return writeJson(KEYS.buildingSweepBlocks, rows)
+    return writeJson(KEYS.buildingSweepBlocks, dedupeBuildingSweepBlocks(rows))
   },
   sweepBlocksForBuilding(buildingId, estateName) {
     const name = String(estateName || '').trim()

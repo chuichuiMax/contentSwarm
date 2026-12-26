@@ -58,10 +58,7 @@ export function rowToSweepForm(row = {}) {
   const decorStatus = decorStatusFromRow(row)
   const situation = situationLabelFromRow(row)
   return {
-    customerName: row.customerName || '',
-    layout: row.layout,
     doorNo: row.doorNo || '',
-    area: row.area || '',
     decorStatus,
     situation,
     situationOther: situationOtherFromRow(row),
@@ -70,10 +67,7 @@ export function rowToSweepForm(row = {}) {
 }
 
 export function validateSweepFormFields(form = {}) {
-  if (!String(form.customerName || '').trim()) return '请输入客户姓名'
-  if (!form.layout || !String(form.doorNo || '').trim() || !String(form.area || '').trim()) {
-    return '请完整填写户型、门牌号、面积'
-  }
+  if (!String(form.doorNo || '').trim()) return '请输入门牌号'
   if (!form.decorStatus) return '请选择装修方式'
   if (sweepFormShowsSituation(form.decorStatus)) {
     if (!form.situation) return '请选择现状'

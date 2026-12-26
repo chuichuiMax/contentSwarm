@@ -8,7 +8,9 @@ from pptx import Presentation
 import fitz
 
 from yuxi.services.encyclopedia_recognize_service import (
+    _parse_early_stage_plan_share_parts,
     _resolve_outline_urls,
+    sheets_from_bundle_plans,
     append_gallery_image_refs,
     encyclopedia_public_url,
     encyclopedia_gallery_outline,
@@ -61,6 +63,58 @@ def test_prepare_share_outline_keeps_gallery_images():
     url = "/public/encyclopedia/gallery-1/images/room.jpg"
     outline = prepare_share_outline("测试图库", [], [{"title": "200x150 (1).jpg", "url": url, "kind": "image"}])
     assert outline["sheets"] == [{"title": "200x150 (1).jpg", "url": url, "kind": "image"}]
+
+
+def test_sheets_from_bundle_plans_matches_early_stage_labels():
+    parts = [
+        {
+            "title": "前期产品",
+            "items": [{"title": "前期产品", "content": "楼盘：保利天瑞\n文件：客户画像\n文件：整体产品方案"}],
+        }
+    ]
+    estate, labels = _parse_early_stage_plan_share_parts(parts)
+    assert estate == "保利天瑞"
+    assert labels == ["客户画像", "整体产品方案"]
+    rows = sheets_from_bundle_plans(
+        [
+            {
+                "estate": "保利天瑞",
+                "remark": "客户画像",
+                "productType": "客户画像描摹",
+                "files": [{"url": "/public/estate-plans/a.jpg", "kind": "image"}],
+            },
+            {
+                "estate": "保利天瑞",
+                "productType": "整体产品方案",
+                "fileUrl": "/public/estate-plans/b.jpg",
+                "files": [{"url": "/public/estate-plans/b.jpg", "kind": "image"}],
+            },
+        ],
+        estate,
+        labels,
+    )
+    assert len(rows) == 2
+    assert {row["url"] for row in rows} == {
+        "/public/estate-plans/a.jpg",
+        "/public/estate-plans/b.jpg",
+    }
+
+
+def test_prepare_share_outline_keeps_estate_plan_image_with_parts():
+    url = "/public/estate-plans/abc123.webp"
+    parts = [
+        {
+            "title": "前期产品",
+            "items": [{"title": "竞品分析", "content": "楼盘：保利天瑞\n文件：竞品分析"}],
+        }
+    ]
+    outline = prepare_share_outline(
+        "保利天瑞前期产品",
+        parts,
+        [{"title": "竞品分析", "url": url, "kind": "image"}],
+    )
+    assert outline["sheets"] == [{"title": "竞品分析", "url": url, "kind": "image"}]
+    assert outline["parts"][0]["title"] == "前期产品"
 
 
 def test_prepare_share_outline_accepts_unit_gallery_video_and_pdf():

@@ -7,6 +7,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
 from yuxi.content_cover.templates import COVER_SIZES, COVER_TEMPLATES, COVER_THEMES
+from yuxi.image_design.brand_watermark import CONTENT_BRAND_OVERLAY_SCALE
 
 
 class CoverRenderError(ValueError):
@@ -222,19 +223,21 @@ def apply_site_header_overlay(image: Image.Image, line1: str, line2: str) -> Ima
     if not line1 and not line2:
         return canvas
     width, height = canvas.size
+    scale = CONTENT_BRAND_OVERLAY_SCALE
     overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
-    top_margin = max(48, round(height * 0.06))
-    line_gap = 15
-    char_spacing = 15
-    stroke_width = max(3, round(width * 0.004))
-    shadow_offset = (max(2, stroke_width // 2), max(2, stroke_width // 2))
+    top_margin = max(24, round(height * 0.06 * scale))
+    line_gap = max(8, round(15 * scale))
+    char_spacing = max(8, round(15 * scale))
+    stroke_width = max(2, round(width * 0.004 * scale))
+    shadow_dx = max(1, stroke_width // 2)
+    shadow_offset = (shadow_dx, shadow_dx)
     stroke_fill = (0, 0, 0, 255)
     primary_fill = (255, 210, 0, 255)
     secondary_fill = (255, 255, 255, 255)
 
-    primary_size = max(52, min(78, width // 14))
-    secondary_size = max(36, min(56, int(primary_size * 0.72)))
+    primary_size = max(26, min(39, round((width // 14) * scale)))
+    secondary_size = max(18, min(28, round(primary_size * 0.72)))
     primary_font = _font(primary_size, bold=True)
     secondary_font = _font(secondary_size, bold=True)
 

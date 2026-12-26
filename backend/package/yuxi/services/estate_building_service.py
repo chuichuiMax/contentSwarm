@@ -21,6 +21,7 @@ from yuxi.services.estate_building_manager_contact import apply_estate_manager_c
 from yuxi.services.estate_erp_units import apply_erp_unit_counts_to_api_buildings
 from yuxi.services.estate_building_linked_erp import apply_linked_erp_fields_to_api_buildings
 from yuxi.services.estate_households_display import apply_estate_households_display_to_api_buildings
+from yuxi.services.estate_public_media import normalize_estate_building_api_dict
 from yuxi.storage.postgres.models_business import User
 
 DEFAULT_ESTATE_LIST_PAGE_SIZE = 20
@@ -134,13 +135,13 @@ class EstateBuildingPatch(BaseModel):
 
 
 class EstateBuildingManagerPatch(BaseModel):
-    estate_manager: str = Field(min_length=1, max_length=80, alias="estateManager")
+    estate_manager: str = Field(default="", max_length=80, alias="estateManager")
 
     model_config = {"populate_by_name": True}
 
 
 def apply_estate_manager_to_profile(profile: dict[str, Any] | None, estate_manager: str) -> dict[str, Any]:
-    name = _text(estate_manager, field="楼盘经理", required=True, max_length=80)
+    name = _text(estate_manager, field="楼盘经理", max_length=80)
     next_profile = dict(profile or {})
     plan = dict(next_profile.get(MANAGER_PLAN_PROFILE_KEY) or {})
     plan["estateManager"] = name
@@ -238,7 +239,7 @@ def _estate_building_api_dict(item) -> dict[str, Any]:
         source=data.get("source", ""),
         detail_profile=data.get("detailProfile"),
     )
-    return data
+    return normalize_estate_building_api_dict(data)
 
 
 async def list_estate_buildings(
@@ -253,6 +254,7 @@ async def list_estate_buildings(
     branch_region: str | None = None,
     page: int | None = None,
     page_size: int | None = None,
+    allowed_building_ids: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     await ensure_default_estate_buildings(db)
     repo = EstateBuildingRepository(db)
@@ -275,10 +277,15 @@ async def list_estate_buildings(
 
     current_page = max(1, int(page or 1))
     size = min(MAX_ESTATE_LIST_PAGE_SIZE, max(1, int(page_size or DEFAULT_ESTATE_LIST_PAGE_SIZE)))
-    total = await repo.count_items(**count_kw)
+    scope_ids = allowed_building_ids
+    total = await repo.count_items(**count_kw, allowed_building_ids=scope_ids)
     region = (branch_region or "").strip() or None
     items = await repo.list_items(
-        **count_kw, branch_region=region, offset=(current_page - 1) * size, limit=size
+        **count_kw,
+        allowed_building_ids=scope_ids,
+        branch_region=region,
+        offset=(current_page - 1) * size,
+        limit=size,
     )
     buildings = [_estate_building_api_dict(item) for item in items]
     await apply_linked_erp_fields_to_api_buildings(db, buildings)
@@ -408,11 +415,30 @@ def _floor_plan_area_number(area_text: str) -> str:
     return match.group(0)
 
 
+def _resolve_floor_plan_label(raw: dict[str, Any]) -> str:
+    label = str(raw.get("label") or "").strip()
+    if label in FLOOR_PLAN_ROOM_LABELS:
+        return label
+    rooms_val = raw.get("rooms")
+    try:
+        rooms_n = int(rooms_val) if rooms_val is not None else 0
+    except (TypeError, ValueError):
+        rooms_n = 0
+    if rooms_n in _ROOM_LABEL:
+        return _ROOM_LABEL[rooms_n]
+    for text in (raw.get("layout"), raw.get("title"), label):
+        s = str(text or "").strip()
+        if not s:
+            continue
+        _, inferred = floor_plan_rooms(s)
+        if inferred in FLOOR_PLAN_ROOM_LABELS:
+            return inferred
+    raise ValueError("请选择几居")
+
+
 def coerce_floor_plan_item(raw: dict[str, Any]) -> dict[str, Any]:
     plan_id = str(raw.get("id") or "").strip() or f"fp-{uuid.uuid4().hex[:10]}"
-    label = str(raw.get("label") or "").strip()
-    if label not in FLOOR_PLAN_ROOM_LABELS:
-        raise ValueError("请选择几居")
+    label = _resolve_floor_plan_label(raw)
     area_num = _floor_plan_area_number(str(raw.get("area") or ""))
     image = str(raw.get("image") or raw.get("imageUrl") or "").strip()
     if not image:
@@ -463,6 +489,15 @@ async def patch_estate_building_manager(
     return {"building": building}
 
 
+async def _estate_building_after_floor_plan_change(db: AsyncSession, item: Any) -> dict[str, Any]:
+    building = _estate_building_api_dict(item)
+    await apply_linked_erp_fields_to_api_buildings(db, [building])
+    await apply_erp_unit_counts_to_api_buildings(db, [building])
+    await apply_estate_manager_contacts_to_api_buildings(db, [building])
+    apply_estate_households_display_to_api_buildings([building])
+    return {"building": building}
+
+
 async def replace_estate_building_floor_plans(
     db: AsyncSession, item_id: str, payload: EstateFloorPlansPut
 ) -> dict[str, Any]:
@@ -476,12 +511,93 @@ async def replace_estate_building_floor_plans(
         raise _error(422, "ESTATE_FLOOR_PLAN_INVALID", str(exc)) from exc
     await repo.update(item, {"floor_plans": plans})
     await db.commit()
-    building = _estate_building_api_dict(item)
-    await apply_linked_erp_fields_to_api_buildings(db, [building])
-    await apply_erp_unit_counts_to_api_buildings(db, [building])
-    await apply_estate_manager_contacts_to_api_buildings(db, [building])
-    apply_estate_households_display_to_api_buildings([building])
-    return {"building": building}
+    return await _estate_building_after_floor_plan_change(db, item)
+
+
+async def append_estate_building_floor_plan(
+    db: AsyncSession, item_id: str, payload: EstateFloorPlanInput
+) -> dict[str, Any]:
+    repo = EstateBuildingRepository(db)
+    item = await repo.get(item_id)
+    if item is None:
+        raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
+    try:
+        row = coerce_floor_plan_item(payload.model_dump())
+    except ValueError as exc:
+        raise _error(422, "ESTATE_FLOOR_PLAN_INVALID", str(exc)) from exc
+    plans = list(item.floor_plans or [])
+    key = str(row["id"])
+    if any(str(p.get("id") or "") == key for p in plans):
+        raise _error(422, "ESTATE_FLOOR_PLAN_INVALID", "户型已存在")
+    plans.append(row)
+    await repo.update(item, {"floor_plans": plans})
+    await db.commit()
+    return await _estate_building_after_floor_plan_change(db, item)
+
+
+def _floor_plan_row_index(plans: list[dict[str, Any]], plan_id: str) -> int:
+    pid = str(plan_id or "").strip()
+    if not pid:
+        return -1
+    for i, row in enumerate(plans):
+        rid = str(row.get("id") or "").strip()
+        if rid and rid == pid:
+            return i
+    if pid.isdigit():
+        alt = f"fp-{pid}"
+        for i, row in enumerate(plans):
+            if str(row.get("id") or "").strip() == alt:
+                return i
+        n = int(pid)
+        if 1 <= n <= len(plans):
+            row = plans[n - 1]
+            rid = str(row.get("id") or "").strip()
+            if rid in {pid, alt}:
+                return n - 1
+    return -1
+
+
+async def patch_estate_building_floor_plan(
+    db: AsyncSession, item_id: str, plan_id: str, payload: EstateFloorPlanInput
+) -> dict[str, Any]:
+    repo = EstateBuildingRepository(db)
+    item = await repo.get(item_id)
+    if item is None:
+        raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
+    pid = str(plan_id or "").strip()
+    plans = list(item.floor_plans or [])
+    idx = _floor_plan_row_index(plans, pid)
+    if idx < 0:
+        raise _error(404, "ESTATE_FLOOR_PLAN_NOT_FOUND", "户型不存在")
+    pid = str(plans[idx].get("id") or pid).strip() or pid
+    raw = payload.model_dump()
+    if not str(raw.get("id") or "").strip():
+        raw["id"] = pid
+    try:
+        row = coerce_floor_plan_item(raw)
+    except ValueError as exc:
+        raise _error(422, "ESTATE_FLOOR_PLAN_INVALID", str(exc)) from exc
+    plans[idx] = row
+    await repo.update(item, {"floor_plans": plans})
+    await db.commit()
+    return await _estate_building_after_floor_plan_change(db, item)
+
+
+async def delete_estate_building_floor_plan(
+    db: AsyncSession, item_id: str, plan_id: str
+) -> dict[str, Any]:
+    repo = EstateBuildingRepository(db)
+    item = await repo.get(item_id)
+    if item is None:
+        raise _error(404, "ESTATE_BUILDING_NOT_FOUND", "楼盘不存在")
+    plans = list(item.floor_plans or [])
+    idx = _floor_plan_row_index(plans, plan_id)
+    if idx < 0:
+        raise _error(404, "ESTATE_FLOOR_PLAN_NOT_FOUND", "户型不存在")
+    next_plans = [p for i, p in enumerate(plans) if i != idx]
+    await repo.update(item, {"floor_plans": next_plans})
+    await db.commit()
+    return await _estate_building_after_floor_plan_change(db, item)
 
 
 async def delete_estate_building(db: AsyncSession, item_id: str) -> dict[str, Any]:

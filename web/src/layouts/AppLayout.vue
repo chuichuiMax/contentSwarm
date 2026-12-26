@@ -13,10 +13,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   MessageCirclePlus,
-  Users,
   IdCard,
   SlidersHorizontal,
-  UserRoundPen,
   ShieldCheck,
   Layers,
   UsersRound,
@@ -237,14 +235,6 @@ const mainList = computed(() => {
     permissionAny: ['agent.view_list', 'agent.create', 'agent.view', 'agent.delete']
   })
 
-  items.push({
-    name: '账号管理',
-    path: '/model-manage/accounts',
-    icon: Users,
-    activeIcon: Users,
-    permissionAny: ['account.view_list', 'account.create', 'account.view', 'account.delete']
-  })
-
   if (userStore.isAdmin) {
     items.push({
       name: '员工管理',
@@ -305,13 +295,6 @@ const mainList = computed(() => {
     activeIcon: SlidersHorizontal,
     activePaths: ['/config-manage'],
     children: [
-      {
-        name: '人设管理',
-        path: '/config-manage/personas',
-        icon: UserRoundPen,
-        activeIcon: UserRoundPen,
-        permissionAny: ['persona.view_list', 'persona.create', 'persona.view', 'persona.delete']
-      },
       {
         name: '权限配置',
         path: '/config-manage/permissions',

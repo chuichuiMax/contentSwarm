@@ -48,7 +48,8 @@ async def upload_image_to_minio(
 
 
 UNIT_GALLERY_IMAGE_MAX_BYTES = 5 * 1024 * 1024
-UNIT_GALLERY_VIDEO_MAX_BYTES = 80 * 1024 * 1024
+UNIT_GALLERY_VIDEO_MAX_BYTES = 200 * 1024 * 1024
+BUILDING_NEWS_VIDEO_MAX_BYTES = 80 * 1024 * 1024
 UNIT_GALLERY_DOC_MAX_BYTES = 500 * 1024 * 1024
 _UNIT_GALLERY_IMAGE_EXT = frozenset({"jpg", "jpeg", "png", "webp", "gif", "heic", "heif"})
 _UNIT_GALLERY_VIDEO_EXT = frozenset({"mp4", "mov", "webm", "m4v"})
@@ -123,6 +124,11 @@ def _public_storage_site_path_once(url: str) -> str:
             "/images/estate-unit-gallery/",
             "/videos/estate-unit-gallery/",
             "/files/estate-unit-gallery/",
+            "/images/estate-",
+            "/videos/estate-",
+            "/files/estate-",
+            "/estate-huxing/",
+            "/estate-plans/",
         ):
             idx = path.find(marker)
             if idx >= 0:
@@ -166,7 +172,7 @@ async def upload_unit_gallery_media_to_minio(upload: UploadFile) -> tuple[str, s
     kind = classify_unit_gallery_upload(upload)
     if kind == "video":
         max_size = UNIT_GALLERY_VIDEO_MAX_BYTES
-        too_large = "视频大小不能超过 80MB"
+        too_large = "视频大小不能超过 200MB"
     elif kind == "image":
         max_size = UNIT_GALLERY_IMAGE_MAX_BYTES
         too_large = "图片大小不能超过 5MB"
@@ -205,7 +211,7 @@ async def upload_building_news_media_to_minio(upload: UploadFile) -> tuple[str, 
     if kind not in {"image", "video"}:
         raise ValueError("楼盘动态仅支持图片或视频")
     if kind == "video":
-        max_size = UNIT_GALLERY_VIDEO_MAX_BYTES
+        max_size = BUILDING_NEWS_VIDEO_MAX_BYTES
         too_large = "视频大小不能超过 80MB"
     else:
         max_size = UNIT_GALLERY_IMAGE_MAX_BYTES

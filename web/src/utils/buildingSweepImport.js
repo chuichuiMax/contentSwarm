@@ -34,8 +34,12 @@ function isInstructionRow(row) {
   return INSTRUCTION_MARKERS.some((mark) => head.includes(mark))
 }
 
-function isHeaderRow(row) {
+function isLegacyHeaderRow(row) {
   return cellText(row?.[0]) === '户型' && cellText(row?.[1]) === '门牌号'
+}
+
+function isSimpleHeaderRow(row) {
+  return cellText(row?.[0]) === '门牌号'
 }
 
 function normalizeLayout(raw) {
@@ -73,41 +77,51 @@ function mapSituation(tag, decorStatus) {
   return SWEEP_DEFAULT_SITUATION[decorStatus] || ''
 }
 
-/** 解析模板中单侧 6 列：户型、门牌、姓名、面积、装修方式、现状/竞品缩写 */
-export function parseSweepTemplateSide(row, startCol) {
-  const layout = normalizeLayout(row[startCol])
-  const doorNo = cellText(row[startCol + 1])
-  const customerName = cellText(row[startCol + 2])
-  const area = cellText(row[startCol + 3])
-  const decorRaw = row[startCol + 4]
-  const tag = row[startCol + 5]
-  if (!layout && !doorNo && !customerName) return null
-  if (!customerName || !doorNo || !area) return null
+/** 新模板单侧：门牌、装修方式、现状/竞品缩写 */
+function parseSweepSimpleSide(row, startCol) {
+  const doorNo = cellText(row[startCol])
+  const decorRaw = row[startCol + 1]
+  const tag = row[startCol + 2]
+  if (!doorNo) return null
   const decorStatus = mapDecorStatus(decorRaw)
   if (!decorStatus || !SWEEP_DECOR_OPTIONS.includes(decorStatus)) return null
   const situation = mapSituation(tag, decorStatus)
   const competitor = mapCompetitor(tag, decorStatus)
-  return {
-    layout,
-    doorNo,
-    customerName,
-    area,
-    decorStatus,
-    situation,
-    competitor
-  }
+  return { doorNo, decorStatus, situation, competitor }
+}
+
+/** 旧模板单侧 6 列（仅解析门牌与装修，忽略户型/姓名/面积） */
+export function parseSweepLegacySide(row, startCol) {
+  const doorNo = cellText(row[startCol + 1])
+  const decorRaw = row[startCol + 4]
+  const tag = row[startCol + 5]
+  if (!doorNo) return null
+  const decorStatus = mapDecorStatus(decorRaw)
+  if (!decorStatus || !SWEEP_DECOR_OPTIONS.includes(decorStatus)) return null
+  const situation = mapSituation(tag, decorStatus)
+  const competitor = mapCompetitor(tag, decorStatus)
+  return { doorNo, decorStatus, situation, competitor }
+}
+
+/** @deprecated 保留别名供测试引用 */
+export function parseSweepTemplateSide(row, startCol) {
+  return parseSweepLegacySide(row, startCol)
 }
 
 /** 从 xlsx 读出的二维数组解析扫楼表（支持左右双栏）。 */
 export function parseSweepTemplateMatrix(matrix) {
   const rows = Array.isArray(matrix) ? matrix : []
+  const header = rows[1]
+  const simple = isSimpleHeaderRow(header)
+  const startCols = simple ? [0, 4] : [0, 7]
+  const parseSide = simple ? parseSweepSimpleSide : parseSweepLegacySide
   const parsed = []
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]
     if (!Array.isArray(row) || isInstructionRow(row)) break
-    if (index <= 1 || isHeaderRow(row)) continue
-    for (const startCol of [0, 7]) {
-      const entry = parseSweepTemplateSide(row, startCol)
+    if (index <= 1 || isSimpleHeaderRow(row) || isLegacyHeaderRow(row)) continue
+    for (const startCol of startCols) {
+      const entry = parseSide(row, startCol)
       if (entry) parsed.push(entry)
     }
   }
@@ -163,39 +177,22 @@ function safeFileBaseName(name) {
 
 /** 生成与导入模板兼容的二维表（左右双栏）。 */
 export function buildSweepExportMatrix(rows, { buildingName = '' } = {}) {
-  const list = (Array.isArray(rows) ? rows : []).filter((row) => row && row.customerName)
+  const list = (Array.isArray(rows) ? rows : []).filter((row) => row && cellText(row.doorNo))
   const estate = String(buildingName || list[0]?.estate || 'xx楼盘').trim() || 'xx楼盘'
   const matrix = [
     [`${estate}扫楼表`],
-    [
-      '户型',
-      '门牌号',
-      '姓名',
-      '面积（㎡）',
-      '选择的\n装修方式',
-      '',
-      '',
-      '户型',
-      '门牌号',
-      '姓名',
-      '面积（㎡）',
-      '选择的\n装修方式',
-      ''
-    ]
+    ['门牌号', '选择的\n装修方式', '', '', '门牌号', '选择的\n装修方式', '']
   ]
   for (let i = 0; i < list.length; i += 2) {
-    const line = new Array(13).fill('')
+    const line = new Array(7).fill('')
     const fillSide = (row, startCol) => {
       if (!row) return
-      line[startCol] = layoutToTemplate(row.layout)
-      line[startCol + 1] = cellText(row.doorNo)
-      line[startCol + 2] = cellText(row.customerName)
-      line[startCol + 3] = cellText(row.area)
-      line[startCol + 4] = decorToTemplateCode(row.decorStatus)
-      line[startCol + 5] = situationTag(row)
+      line[startCol] = cellText(row.doorNo)
+      line[startCol + 1] = decorToTemplateCode(row.decorStatus)
+      line[startCol + 2] = situationTag(row)
     }
     fillSide(list[i], 0)
-    fillSide(list[i + 1], 7)
+    fillSide(list[i + 1], 4)
     matrix.push(line)
   }
   return matrix
@@ -216,21 +213,17 @@ export async function downloadSweepWorkbook(rows, { buildingName = '' } = {}) {
 }
 
 export const SWEEP_SEARCH_KEYS = [
-  'customerName',
   'doorNo',
-  'layout',
   'estate',
   'filler',
   'situation',
   'decorStatus',
   'competitor',
-  'area',
   'filledAt'
 ]
 
-export function filterSweepRows(rows, { layout, decor, keyword } = {}) {
+export function filterSweepRows(rows, { decor, keyword } = {}) {
   let list = Array.isArray(rows) ? [...rows] : []
-  if (layout) list = list.filter((row) => row.layout === layout)
   if (decor) list = list.filter((row) => row.decorStatus === decor)
   const q = String(keyword || '').trim().toLowerCase()
   if (q) {
@@ -251,10 +244,7 @@ export function buildSweepEntries(parsedRows, { building, filler, existingRows =
     id: nextId++,
     buildingId,
     estate,
-    layout: row.layout,
     doorNo: row.doorNo,
-    customerName: row.customerName,
-    area: row.area,
     decorStatus: row.decorStatus,
     situation: row.situation,
     competitor: row.competitor,

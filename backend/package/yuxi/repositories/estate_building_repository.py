@@ -61,7 +61,12 @@ class EstateBuildingRepository:
         building_type: str | None = None,
         link_tab: str | None = None,
         hidden_erp_codes: frozenset[str] | None = None,
+        allowed_building_ids: frozenset[str] | None = None,
     ):
+        if allowed_building_ids is not None:
+            if not allowed_building_ids:
+                return query.where(False)
+            query = query.where(EstateBuilding.id.in_(allowed_building_ids))
         query = apply_link_tab_filter(query, link_tab)
         query = apply_hide_rows_claimed_by_fang_link(query, hidden_erp_codes or frozenset())
         if city:
@@ -98,6 +103,7 @@ class EstateBuildingRepository:
         building_type: str | None = None,
         link_tab: str | None = None,
         hidden_erp_codes: frozenset[str] | None = None,
+        allowed_building_ids: frozenset[str] | None = None,
     ) -> int:
         query = self._apply_filters(
             select(func.count()).select_from(EstateBuilding),
@@ -108,6 +114,7 @@ class EstateBuildingRepository:
             building_type=building_type,
             link_tab=link_tab,
             hidden_erp_codes=hidden_erp_codes,
+            allowed_building_ids=allowed_building_ids,
         )
         result = await self.db.execute(query)
         return int(result.scalar_one() or 0)
@@ -122,6 +129,7 @@ class EstateBuildingRepository:
         building_type: str | None = None,
         link_tab: str | None = None,
         hidden_erp_codes: frozenset[str] | None = None,
+        allowed_building_ids: frozenset[str] | None = None,
         branch_region: str | None = None,
         offset: int = 0,
         limit: int | None = None,
@@ -135,6 +143,7 @@ class EstateBuildingRepository:
             building_type=building_type,
             link_tab=link_tab,
             hidden_erp_codes=hidden_erp_codes,
+            allowed_building_ids=allowed_building_ids,
         )
         price_sort = _price_per_sqm_sort_expr()
         query = apply_branch_region_order(

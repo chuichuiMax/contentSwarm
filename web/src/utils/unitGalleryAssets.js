@@ -1,6 +1,7 @@
 /** 与小程序 `admin-platform-unit-galleries.mjs` 保持一致 */
 
 import { unitGalleryMaterialNeedsSpace } from '@/constants/unitGalleryMaterialTabs'
+import { normalizeUnitGalleryScheme } from '@/constants/unitGallerySchemes'
 import { mergeListRows } from '@/utils/adminPlatformListMerge'
 import { resolveFileIconUrl } from '@/utils/file_icon'
 
@@ -153,12 +154,21 @@ export function parseUnitGallerySpaceSequence(name, space) {
   return matched ? Number(matched[1]) : 0
 }
 
-export function maxUnitGallerySpaceSequence(rows, space, materialType) {
+function unitGalleryRowsForScheme(rows, scheme) {
+  const target = normalizeUnitGalleryScheme(scheme)
+  return (Array.isArray(rows) ? rows : []).filter(
+    (row) => row && typeof row === 'object' && normalizeUnitGalleryScheme(row.scheme) === target
+  )
+}
+
+export function maxUnitGallerySpaceSequence(rows, space, materialType, scheme) {
   const room = String(space || '').trim()
   const type = String(materialType || '').trim()
   if (!room || !type) return 0
+  const scoped =
+    scheme != null && String(scheme).trim() ? unitGalleryRowsForScheme(rows, scheme) : rows
   let max = 0
-  for (const row of Array.isArray(rows) ? rows : []) {
+  for (const row of Array.isArray(scoped) ? scoped : []) {
     if (String(row.materialType || '').trim() !== type) continue
     const rowSpace = String(row.space || '').trim()
     if (rowSpace && rowSpace !== room) continue
@@ -173,12 +183,14 @@ function unitGalleryFileNamePrefix(materialType) {
   return type || '素材'
 }
 
-function maxUnitGalleryTypeSequence(rows, materialType) {
+function maxUnitGalleryTypeSequence(rows, materialType, scheme) {
   const type = String(materialType || '').trim()
   if (!type) return 0
   const prefix = unitGalleryFileNamePrefix(type)
+  const scoped =
+    scheme != null && String(scheme).trim() ? unitGalleryRowsForScheme(rows, scheme) : rows
   let max = 0
-  for (const row of Array.isArray(rows) ? rows : []) {
+  for (const row of Array.isArray(scoped) ? scoped : []) {
     if (String(row.materialType || '').trim() !== type) continue
     const label = String(row.name || '').trim()
     for (const head of [prefix, type]) {
@@ -189,16 +201,69 @@ function maxUnitGalleryTypeSequence(rows, materialType) {
   return max
 }
 
-export function nextUnitGallerySpaceFileNames({ space, materialType, existingRows, count }) {
+function parseUnitGalleryTypeSequence(name, materialType) {
+  const type = String(materialType || '').trim()
+  const label = String(name || '').trim()
+  if (!type || !label) return 0
+  const prefix = unitGalleryFileNamePrefix(type)
+  for (const head of [prefix, type]) {
+    const matched = new RegExp(`^${head}(\\d+)$`).exec(label)
+    if (matched) return Number(matched[1])
+  }
+  return 0
+}
+
+/** 按文件夹 + 方案 + 类型 (+ 空间) 重新编号展示名（客厅1、平面2…） */
+export function renumberUnitGalleryImageNames(rows) {
+  if (!Array.isArray(rows)) return []
+  const groupKey = (row) =>
+    [
+      String(row.folderId || ''),
+      normalizeUnitGalleryScheme(row.scheme),
+      String(row.materialType || '').trim(),
+      unitGalleryMaterialNeedsSpace(row.materialType) ? String(row.space || '').trim() : ''
+    ].join('\0')
+
+  const groups = new Map()
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue
+    const key = groupKey(row)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(row)
+  }
+
+  const byId = new Map(rows.map((row) => [String(row.id), { ...row }]))
+  for (const list of groups.values()) {
+    const sample = list[0]
+    const type = String(sample.materialType || '').trim()
+    const room = unitGalleryMaterialNeedsSpace(type) ? String(sample.space || '').trim() : ''
+    const sorted = [...list].sort((a, b) => {
+      const sa = room ? parseUnitGallerySpaceSequence(a.name, room) : parseUnitGalleryTypeSequence(a.name, type)
+      const sb = room ? parseUnitGallerySpaceSequence(b.name, room) : parseUnitGalleryTypeSequence(b.name, type)
+      if (sa !== sb) return sa - sb
+      return String(a.id || '').localeCompare(String(b.id || ''))
+    })
+    sorted.forEach((row, index) => {
+      const name = room
+        ? `${room}${index + 1}`
+        : `${unitGalleryFileNamePrefix(type)}${index + 1}`
+      const current = byId.get(String(row.id))
+      if (current) current.name = name
+    })
+  }
+  return rows.map((row) => byId.get(String(row.id)) || row)
+}
+
+export function nextUnitGallerySpaceFileNames({ space, materialType, existingRows, count, scheme }) {
   const total = Math.max(1, Number(count) || 1)
   const room = String(space || '').trim()
   const type = String(materialType || '').trim()
   if (!room || !unitGalleryMaterialNeedsSpace(materialType)) {
     const prefix = unitGalleryFileNamePrefix(type)
-    const start = maxUnitGalleryTypeSequence(existingRows, type)
+    const start = maxUnitGalleryTypeSequence(existingRows, type, scheme)
     return Array.from({ length: total }, (_, i) => `${prefix}${start + i + 1}`)
   }
-  const start = maxUnitGallerySpaceSequence(existingRows, room, type)
+  const start = maxUnitGallerySpaceSequence(existingRows, room, type, scheme)
   return Array.from({ length: total }, (_, i) => `${room}${start + i + 1}`)
 }
 

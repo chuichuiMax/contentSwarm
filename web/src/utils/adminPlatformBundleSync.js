@@ -1,6 +1,8 @@
 import { apiGet, apiPut } from '@/apis/base'
 import { DATASET_NAMES, exportAdminPlatformBundle } from '@/utils/adminPlatformBundle'
 import { mergeListRows } from '@/utils/adminPlatformListMerge'
+import { dedupeBuildingSweepBlocks } from '@/utils/buildingSweepBlocks'
+import { planRowTombstoned } from '@/utils/planFiles'
 
 const BUNDLE_URL = '/api/estate-buildings/admin-platform/bundle'
 
@@ -17,6 +19,7 @@ function savedBundle(bundle) {
 }
 
 const LIST_DATASETS = [
+  'plans',
   'buildingNews',
   'buildingSweeps',
   'buildingSweepBlocks',
@@ -24,12 +27,20 @@ const LIST_DATASETS = [
   'unitGalleryImages',
   'unitGalleryLinks'
 ]
-const PC_MASTER_DATASETS = ['plans']
+const PC_MASTER_DATASETS = []
 
 function rowKey(row) {
   if (!row || typeof row !== 'object') return ''
   if (row.id == null || row.id === '') return JSON.stringify(row)
   return String(row.id)
+}
+
+/** 前期产品：同 numeric id 可能出现在不同楼盘，合并须带楼盘维度 */
+function planRowKey(row) {
+  if (!row || typeof row !== 'object') return ''
+  if (row.id == null || row.id === '') return JSON.stringify(row)
+  const scope = String(row.buildingId || '').trim() || String(row.estate || '').trim()
+  return scope ? `${scope}::${String(row.id)}` : String(row.id)
 }
 
 function doorKey(row) {
@@ -47,8 +58,9 @@ function dropBlankIdDuplicates(rows) {
   })
 }
 
-function mergeLists(local, remote) {
-  return dropBlankIdDuplicates(mergeListRows(local, remote, { rowKey }))
+function mergeLists(local, remote, { listKey = '' } = {}) {
+  const pickKey = listKey === 'plans' ? planRowKey : rowKey
+  return dropBlankIdDuplicates(mergeListRows(local, remote, { rowKey: pickKey }))
 }
 
 function unionIds(left, right) {
@@ -75,7 +87,11 @@ function mergeBundles(local, remote) {
       continue
     }
     if (LIST_DATASETS.includes(name)) {
-      merged[name] = mergeLists(Array.isArray(left) ? left : [], Array.isArray(right) ? right : [])
+      let list = mergeLists(Array.isArray(left) ? left : [], Array.isArray(right) ? right : [], {
+        listKey: name
+      })
+      if (name === 'buildingSweepBlocks') list = dedupeBuildingSweepBlocks(list)
+      merged[name] = list
     } else if (right == null && left != null) {
       merged[name] = left
     }
@@ -91,13 +107,17 @@ function mergeBundles(local, remote) {
   for (const name of LIST_DATASETS) {
     const blocked = new Set(tombstones[name] || [])
     if (!blocked.size || !Array.isArray(merged[name])) continue
-    merged[name] = merged[name].filter((row) => row && !blocked.has(String(row.id)))
+    merged[name] = merged[name].filter((row) => {
+      if (!row) return false
+      if (name === 'plans') return !planRowTombstoned(row, blocked)
+      return !blocked.has(String(row.id))
+    })
   }
   return merged
 }
 
 function pushBundle(bundle) {
-  return apiPut(BUNDLE_URL, { bundle }).catch(() => {})
+  return apiPut(BUNDLE_URL, { bundle })
 }
 
 /** PC 保存 localStorage 后推送 bundle，供小程序详情页拉取 */

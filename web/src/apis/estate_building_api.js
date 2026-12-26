@@ -28,6 +28,7 @@ export const estateBuildingApi = {
       `/api/estate-buildings/${encodeURIComponent(buildingId)}/unit-galleries${encodeQuery(params)}`
     ),
   listBuildings: (params) => apiGet(`/api/estate-buildings${encodeQuery(params)}`),
+  getRosterAccess: () => apiGet('/api/estate-buildings/roster-access'),
   getBuilding: (itemId) => apiGet(`/api/estate-buildings/${encodeURIComponent(itemId)}`),
   listBuildingProjects: (buildingId, params) =>
     apiGet(`/api/estate-buildings/${buildingId}/projects${encodeQuery(params)}`),
@@ -66,5 +67,16 @@ export const estateBuildingApi = {
   putFloorPlans: (buildingId, floorPlans) =>
     apiPut(`/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans`, {
       floorPlans
-    })
+    }),
+  createFloorPlan: (buildingId, plan) =>
+    apiPost(`/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans`, plan),
+  patchFloorPlan: (buildingId, planId, plan) =>
+    apiPatch(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans/${encodeURIComponent(planId)}`,
+      plan
+    ),
+  deleteFloorPlan: (buildingId, planId) =>
+    apiDelete(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans/${encodeURIComponent(planId)}`
+    )
 }

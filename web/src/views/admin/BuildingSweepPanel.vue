@@ -8,7 +8,7 @@ import {
   filterSweepRows,
   readSweepWorkbook
 } from '@/utils/buildingSweepImport'
-import { SWEEP_DECOR_OPTIONS, SWEEP_LAYOUT_OPTIONS } from '@/data/adminPlatformSeed'
+import { SWEEP_DECOR_OPTIONS } from '@/data/adminPlatformSeed'
 import {
   SWEEP_DECOR_SIMPLE_OPTIONS,
   SWEEP_DECOR_SIMPLE_UNDECORATED,
@@ -41,7 +41,6 @@ const viewKind = ref('dynamics')
 const blockFormOpen = ref(false)
 const blockSaving = ref(false)
 const gridCellContext = ref(null)
-const filterLayout = ref()
 const filterDecor = ref()
 const filterKeyword = ref('')
 const editingId = ref(null)
@@ -50,16 +49,12 @@ const importing = ref(false)
 const exporting = ref(false)
 const fileInputRef = ref(null)
 
-const layoutOptions = SWEEP_LAYOUT_OPTIONS.map((v) => ({ label: v, value: v }))
 const decorFilterOptions = SWEEP_DECOR_OPTIONS.map((v) => ({ label: v, value: v }))
 const decorFormOptions = SWEEP_DECOR_SIMPLE_OPTIONS.map((v) => ({ label: v, value: v }))
 const situationOptions = SWEEP_SITUATION_OPTIONS.map((v) => ({ label: v, value: v }))
 
 const form = reactive({
-  customerName: '',
-  layout: undefined,
   doorNo: '',
-  area: '',
   decorStatus: undefined,
   situation: undefined,
   situationOther: ''
@@ -75,7 +70,6 @@ const blockForm = reactive({
 
 const filtered = computed(() =>
   filterSweepRows(rows.value, {
-    layout: filterLayout.value,
     decor: filterDecor.value,
     keyword: filterKeyword.value
   })
@@ -119,10 +113,7 @@ function persist(next) {
 
 function resetSweepForm() {
   Object.assign(form, {
-    customerName: '',
-    layout: undefined,
     doorNo: '',
-    area: '',
     decorStatus: SWEEP_DECOR_SIMPLE_UNDECORATED,
     situation: undefined,
     situationOther: ''
@@ -244,10 +235,7 @@ async function onFormOk() {
   const patch = {
     buildingId: props.building.id,
     estate: props.building.name,
-    layout: form.layout,
     doorNo: form.doorNo.trim(),
-    customerName: form.customerName.trim(),
-    area: form.area.trim(),
     decorStatus: form.decorStatus,
     situation: sweepSituationForSave(form),
     competitor: '',
@@ -459,13 +447,6 @@ onUnmounted(() => {
     <template v-else>
     <div class="section-toolbar sweep-toolbar">
       <a-select
-        v-model:value="filterLayout"
-        allow-clear
-        placeholder="请选择户型"
-        :options="layoutOptions"
-        class="filter-select"
-      />
-      <a-select
         v-model:value="filterDecor"
         allow-clear
         placeholder="请选择装修状态"
@@ -475,7 +456,7 @@ onUnmounted(() => {
       <a-input
         v-model:value="filterKeyword"
         allow-clear
-        placeholder="关键词：姓名/门牌/户型/填写人等"
+        placeholder="关键词：门牌/填写人等"
         class="filter-keyword"
       />
       <a-button :loading="importing" class="toolbar-add" @click="openImport">
@@ -509,10 +490,7 @@ onUnmounted(() => {
           <a-button type="link" class="link-cell">{{ record.estate }}</a-button>
         </template>
       </a-table-column>
-      <a-table-column title="户型" data-index="layout" key="layout" :width="96" />
       <a-table-column title="门牌号" data-index="doorNo" key="doorNo" :width="88" />
-      <a-table-column title="姓名" data-index="customerName" key="customerName" :width="88" />
-      <a-table-column title="面积(㎡)" data-index="area" key="area" :width="96" />
       <a-table-column title="装修状态" data-index="decorStatus" key="decorStatus" :width="150" />
       <a-table-column title="现状" data-index="situation" key="situation" :width="100" />
       <a-table-column title="填写人" data-index="filler" key="filler" :width="88" />
@@ -579,17 +557,6 @@ onUnmounted(() => {
         <a-form-item label="楼盘名称">
           <span class="static-name">{{ building.name }}</span>
         </a-form-item>
-        <a-form-item label="客户姓名" required>
-          <a-input v-model:value="form.customerName" placeholder="请输入客户姓名" maxlength="40" />
-        </a-form-item>
-        <a-form-item label="户型" required>
-          <a-select
-            v-model:value="form.layout"
-            placeholder="请选择户型"
-            :options="layoutOptions"
-            class="full-width"
-          />
-        </a-form-item>
         <a-form-item label="门牌号" required>
           <span v-if="doorNoLocked" class="static-name">{{ form.doorNo }}</span>
           <a-input
@@ -599,9 +566,6 @@ onUnmounted(() => {
             maxlength="20"
           />
         </a-form-item>
-        <a-form-item label="面积(m²)" required>
-          <a-input v-model:value="form.area" placeholder="请输入面积" maxlength="12" />
-        </a-form-item>
         <a-form-item label="装修方式" required>
           <a-select
             v-model:value="form.decorStatus"
@@ -610,9 +574,6 @@ onUnmounted(() => {
             class="full-width"
             @change="onDecorChange"
           />
-          <div class="field-hint">
-            选择「已装修」后需继续选择现状；「未装修」无需下一级选择
-          </div>
         </a-form-item>
         <a-form-item v-if="showSituationField" label="现状" required>
           <a-select
@@ -622,7 +583,6 @@ onUnmounted(() => {
             class="full-width"
             @change="onSituationChange"
           />
-          <div v-if="form.situation === '其他'" class="field-hint">选择「其他」后需填写名称</div>
         </a-form-item>
         <a-form-item v-if="showSituationOtherField" label="现状名称" required>
           <a-input
@@ -702,13 +662,6 @@ onUnmounted(() => {
 
 .sweep-form .full-width {
   width: 100%;
-}
-
-.sweep-form .field-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--gray-500);
-  line-height: 1.4;
 }
 
 :deep(.ant-modal-footer .ant-btn-default) {

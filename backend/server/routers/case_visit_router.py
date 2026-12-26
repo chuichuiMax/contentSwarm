@@ -10,6 +10,7 @@ from yuxi.repositories.case_visit_repository import CaseVisitRepository
 from yuxi.services.mp_service import MpContext
 from yuxi.storage.postgres.models_content import ContentCaseVisitLead
 from server.utils.public_url import request_public_base_url
+from yuxi.services.estate_person_share_service import EstatePersonShareCreate, create_estate_person_share
 from yuxi.services.case_visit_service import (
     MAX_AVATAR_BYTES,
     LeadRevision,
@@ -81,6 +82,15 @@ async def mp_lead_follow(
     lead_id: str, payload: LeadRevision, ctx: MpContext = Depends(get_mp_context), db: AsyncSession = Depends(get_db)
 ):
     return await change_mp_lead(db, ctx, lead_id, payload.revision, "follow")
+
+
+@case_visits.post("/mp/estate-person-shares")
+async def estate_person_share(
+    payload: EstatePersonShareCreate,
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    return await create_estate_person_share(db, ctx, payload)
 
 
 @case_visits.post("/mp/visitor-sessions")

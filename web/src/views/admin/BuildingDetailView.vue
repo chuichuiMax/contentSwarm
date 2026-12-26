@@ -4,12 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import { Plus, Search, Upload, X } from 'lucide-vue-next'
 import PlanFileUploadPicker from '@/components/admin/PlanFileUploadPicker.vue'
-import { BUILDING_MASTER_PLANS, BUILDING_PROFILE_DEFAULT } from '@/data/adminPlatformSeed'
+import { BUILDING_PROFILE_DEFAULT } from '@/data/adminPlatformSeed'
 import { adminPlatformStore } from '@/utils/adminPlatformStore'
-import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
+import { ensureAdminPlatformBundle, flushAdminPlatformBundleSync } from '@/utils/adminPlatformBundleSync'
 import { estateBuildingApi } from '@/apis/estate_building_api'
 import { employeeApi } from '@/apis/employee_api'
 import { assetUrl } from '@/utils/assetUrl'
+import { estateImageOriginalUrl, estateImageThumbUrl } from '@/utils/estatePublicImage'
 import {
   EARLY_STAGE_PRODUCT_TAB,
   EARLY_STAGE_PRODUCT_TYPE_OPTIONS,
@@ -28,6 +29,17 @@ import {
   BUILDING_NEWS_TYPE_OPTIONS,
   buildingNewsTypeLabel
 } from '@/constants/buildingNewsTypes'
+import { UNIT_GALLERY_MATERIAL_TABS } from '@/constants/unitGalleryMaterialTabs'
+import {
+  ensureUnitGalleryFolder,
+  folderHasMaterialType,
+  parseUnitGalleryPlanArea
+} from '@/utils/unitGalleryFolder'
+import { canManageEstateBuilding, loadEstateRosterAccess } from '@/utils/estateRosterAccess'
+import {
+  canDeleteEarlyStagePlan,
+  earlyStagePlanActorFromUserStore
+} from '@/utils/earlyStagePlanAccess'
 
 const DETAIL_TABS = ['楼盘详情', '户型', '楼盘动态', '楼盘相册', EARLY_STAGE_PRODUCT_TAB, '房源动态']
 const FLOOR_PLAN_ROOM_OPTIONS = ['一居', '二居', '三居', '四居', '五居', '六居']
@@ -39,9 +51,13 @@ const userStore = useUserStore()
 const activeTab = ref('楼盘详情')
 const building = ref(null)
 const unitRoomFilter = ref('全部')
-const albumSubTab = ref('总平面')
+const albumSubTab = ref('')
 const planKeyword = ref('')
 const planProductTypeFilter = ref()
+const rosterAccess = ref(null)
+const canUploadEstateContent = computed(() =>
+  canManageEstateBuilding(rosterAccess.value, buildingId.value)
+)
 
 const newsList = ref([])
 const newsTypeFilter = ref()
@@ -65,6 +81,10 @@ const floorPlanSaving = ref(false)
 const floorPlanImageUploading = ref(false)
 const floorPlanEditingId = ref(null)
 const floorPlanForm = ref({ area: '', label: undefined, image: '' })
+const seedFloorPlanHideTick = ref(0)
+
+const openingScheduleModalOpen = ref(false)
+const deliveryScheduleModalOpen = ref(false)
 
 const teamEditOpen = ref(false)
 const teamManagerSaving = ref(false)
@@ -103,23 +123,53 @@ const profile = computed(() => {
   }
 })
 
-const units = computed(() => {
+const openingSchedule = computed(() => {
+  const rows = building.value?.detailProfile?.openingSchedule
+  return Array.isArray(rows) ? rows : []
+})
+
+const deliverySchedule = computed(() => {
+  const rows = building.value?.detailProfile?.deliverySchedule
+  return Array.isArray(rows) ? rows : []
+})
+
+const hasDongtaiSchedule = computed(
+  () => openingSchedule.value.length > 0 || deliverySchedule.value.length > 0
+)
+
+const apiFloorPlans = computed(() => {
   if (floorPlans.value.length) return floorPlans.value
   const plans = building.value?.floorPlans
-  if (Array.isArray(plans) && plans.length) return plans
+  return Array.isArray(plans) && plans.length ? plans : []
+})
+
+const units = computed(() => {
+  void seedFloorPlanHideTick.value
+  if (apiFloorPlans.value.length) return apiFloorPlans.value
   return adminPlatformStore.unitsForBuilding(buildingId.value)
 })
+
+function floorPlanIsPersisted(planId) {
+  const key = String(planId ?? '').trim()
+  if (!key) return false
+  return apiFloorPlans.value.some((row) => String(row.id) === key)
+}
 const photoAlbum = computed(() => {
   const raw = building.value?.detailProfile?.photoAlbum
   if (raw && typeof raw === 'object') return raw
   return null
 })
-const masterPlan = computed(
-  () => photoAlbum.value?.masterPlan || BUILDING_MASTER_PLANS[buildingId.value] || ''
-)
 const albumTabs = computed(() => albumTabsFromPhotoAlbum(photoAlbum.value))
 const activeAlbumCategory = computed(() =>
   albumCategoryByName(photoAlbum.value, albumSubTab.value)
+)
+watch(
+  albumTabs,
+  (tabs) => {
+    if (!tabs?.length) return
+    if (!tabs.includes(albumSubTab.value)) albumSubTab.value = tabs[0]
+  },
+  { immediate: true }
 )
 
 const UNIT_FILTER_ROOM_KEYS = ['一居', '二居', '三居', '四居']
@@ -194,12 +244,39 @@ function goBack() {
   router.push({ name: 'AdminPlatformBuildings' })
 }
 
-function openUnitGallery(unit) {
+const UNIT_MATERIAL_TABS = UNIT_GALLERY_MATERIAL_TABS
+
+function openUnitMaterials(unit, tab = '平面图') {
+  const unitKey = unit?.id != null ? String(unit.id) : ''
+  if (!unitKey) return
+  const materialTab = UNIT_MATERIAL_TABS.includes(tab) ? tab : '平面图'
+  ensureUnitGalleryFolder(adminPlatformStore, {
+    buildingId: buildingId.value,
+    unit,
+    username: userStore.username || '当前用户',
+    estateName: building.value?.name
+  })
   router.push({
     name: 'AdminPlatformBuildingUnitGallery',
     params: { id: buildingId.value },
-    query: unit?.id != null ? { unit: String(unit.id) } : {}
+    query: { unit: unitKey, tab: materialTab }
   })
+}
+
+function unitMaterialHasContent(unit, materialType) {
+  const unitKey = unit?.id != null ? String(unit.id) : ''
+  if (!unitKey) return false
+  const folder = adminPlatformStore.unitGalleriesForBuilding(buildingId.value, unitKey)[0]
+  if (!folder) return false
+  return folderHasMaterialType(adminPlatformStore, folder.id, materialType)
+}
+
+function unitCardHeadTitle(unit) {
+  const title = String(unit?.title || '').trim()
+  if (title && !isAreaOnlyText(title)) return title
+  const area = parseUnitGalleryPlanArea(unit)
+  if (area) return `${area}㎡户型`
+  return '户型'
 }
 
 const imagePreviewOpen = ref(false)
@@ -208,7 +285,7 @@ const imagePreviewIndex = ref(0)
 
 function previewBuildingImage(path) {
   if (!path) return
-  imagePreviewUrls.value = [assetUrl(path)]
+  imagePreviewUrls.value = [estateImageOriginalUrl(path)]
   imagePreviewIndex.value = 0
   imagePreviewOpen.value = true
 }
@@ -217,7 +294,7 @@ function previewBuildingImageList(imagePaths, index = 0) {
   const urls = (Array.isArray(imagePaths) ? imagePaths : [])
     .map((p) => (typeof p === 'string' ? p : p?.image))
     .filter(Boolean)
-    .map((p) => assetUrl(p))
+    .map((p) => estateImageOriginalUrl(p))
   if (!urls.length) return
   imagePreviewIndex.value = Math.max(0, Math.min(index, urls.length - 1))
   imagePreviewUrls.value = urls
@@ -249,10 +326,20 @@ function unitLayoutTitle(unit) {
 }
 
 const GENERIC_UNIT_LAYOUT_TITLES = new Set(['户型', '户型图'])
+const GENERATED_FLAT_LAYOUT_TITLE_RE = /^\d+(\.\d+)?平户型$/
 
 function shouldShowUnitLayoutTitle(unit) {
   const text = unitLayoutTitle(unit).trim()
-  return Boolean(text) && !GENERIC_UNIT_LAYOUT_TITLES.has(text)
+  if (!text || GENERIC_UNIT_LAYOUT_TITLES.has(text)) return false
+  const head = unitCardHeadTitle(unit).trim()
+  if (text === head) return false
+  if (
+    GENERATED_FLAT_LAYOUT_TITLE_RE.test(text) &&
+    GENERATED_FLAT_LAYOUT_TITLE_RE.test(head)
+  ) {
+    return false
+  }
+  return true
 }
 
 function unitAreaLine(unit) {
@@ -265,13 +352,31 @@ function floorPlanAreaInput(unit) {
   return match ? match[0] : ''
 }
 
-function floorPlanPayloadRows(list) {
-  return list.map((row) => ({
-    id: String(row.id),
-    label: String(row.label || '').trim(),
-    area: floorPlanAreaInput(row) || String(row.area || '').trim(),
-    image: String(row.image || '').trim()
-  }))
+function floorPlanLabelForPayload(row) {
+  const label = String(row?.label || '').trim()
+  if (FLOOR_PLAN_ROOM_OPTIONS.includes(label)) return label
+  const rooms = Number(row?.rooms)
+  const byRooms = FLOOR_PLAN_ROOM_OPTIONS[rooms - 1]
+  if (rooms >= 1 && rooms <= 6 && byRooms) return byRooms
+  return label
+}
+
+function floorPlanFormPayload(planId) {
+  return {
+    id: String(planId),
+    label: floorPlanLabelForPayload({ label: floorPlanForm.value.label }),
+    area: String(floorPlanForm.value.area || '').trim(),
+    image: String(floorPlanForm.value.image || '').trim()
+  }
+}
+
+function applyBuildingFloorPlansFromResponse(data) {
+  const saved = data?.building?.floorPlans
+  if (!Array.isArray(saved)) return
+  floorPlans.value = saved.map((row) => ({ ...row }))
+  if (building.value) {
+    building.value = { ...building.value, floorPlans: floorPlans.value }
+  }
 }
 
 function openFloorPlanCreate() {
@@ -293,15 +398,6 @@ function openFloorPlanEdit(unit) {
 function closeFloorPlanForm() {
   floorPlanFormOpen.value = false
   floorPlanEditingId.value = null
-}
-
-async function persistFloorPlans(nextPayload) {
-  const data = await estateBuildingApi.putFloorPlans(buildingId.value, nextPayload)
-  const saved = data?.building?.floorPlans || nextPayload
-  floorPlans.value = saved.map((row) => ({ ...row }))
-  if (building.value) {
-    building.value = { ...building.value, floorPlans: floorPlans.value }
-  }
 }
 
 async function submitFloorPlanForm() {
@@ -327,12 +423,12 @@ async function submitFloorPlanForm() {
       floorPlanEditingId.value != null
         ? String(floorPlanEditingId.value)
         : `fp-${Date.now().toString(36)}`
-    const draft = { id: planId, area, label, image }
-    let next = [...floorPlans.value]
-    const index = next.findIndex((row) => String(row.id) === planId)
-    if (index >= 0) next[index] = { ...next[index], ...draft }
-    else next.push(draft)
-    await persistFloorPlans(floorPlanPayloadRows(next))
+    const payload = floorPlanFormPayload(planId)
+    const usePatch = floorPlanEditingId.value != null && floorPlanIsPersisted(planId)
+    const data = usePatch
+      ? await estateBuildingApi.patchFloorPlan(buildingId.value, planId, payload)
+      : await estateBuildingApi.createFloorPlan(buildingId.value, payload)
+    applyBuildingFloorPlansFromResponse(data)
     message.success(floorPlanEditingId.value != null ? '户型已更新' : '户型已添加')
     closeFloorPlanForm()
   } catch (err) {
@@ -400,17 +496,13 @@ async function searchEmployeesForManager(keyword) {
 }
 
 async function submitTeamManager() {
-  const name = String(teamManagerName.value || '').trim()
-  if (!name) {
-    message.warning('请选择楼盘经理')
-    return Promise.reject(new Error('validation'))
-  }
+  const name = String(teamManagerName.value ?? '').trim()
   if (teamManagerSaving.value) return Promise.reject(new Error('busy'))
   teamManagerSaving.value = true
   try {
     const data = await estateBuildingApi.patchEstateManager(buildingId.value, name)
     if (data?.building) building.value = data.building
-    message.success('楼盘经理已保存，将同步楼盘列表')
+    message.success(name ? '楼盘经理已保存，将同步楼盘列表' : '已清除楼盘经理')
     closeTeamEdit()
   } catch (err) {
     message.error(err?.message || '保存失败')
@@ -426,9 +518,15 @@ function confirmDeleteFloorPlan(unit) {
     content: `确认删除 ${unitAreaLine(unit)}？`,
     okType: 'danger',
     onOk: async () => {
-      const next = floorPlans.value.filter((row) => String(row.id) !== String(unit.id))
+      if (!floorPlanIsPersisted(unit.id)) {
+        adminPlatformStore.rememberHiddenSeedFloorPlan(buildingId.value, unit.id)
+        seedFloorPlanHideTick.value += 1
+        message.success('已删除默认户型')
+        return
+      }
       try {
-        await persistFloorPlans(floorPlanPayloadRows(next))
+        const data = await estateBuildingApi.deleteFloorPlan(buildingId.value, String(unit.id))
+        applyBuildingFloorPlansFromResponse(data)
         message.success('已删除')
       } catch (err) {
         message.error(err?.message || '删除失败')
@@ -688,7 +786,7 @@ async function submitPlanUpload() {
       const saved = await estateBuildingApi.uploadPlanFile(item.file)
       uploaded.push({ name: saved.name || item.name, url: saved.url, kind: item.kind })
     }
-    const startId = planRows.value.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1
+    const startId = adminPlatformStore.nextPlanId()
     const uploader = userStore.user?.name || userStore.user?.username || '当前用户'
     const uploadedAt = new Date().toLocaleString('zh-CN', { hour12: false }).replace(/\//g, '.')
     const newRows = planRecordsFromUploads(uploaded, {
@@ -701,10 +799,12 @@ async function submitPlanUpload() {
       productType: planUploadProductType.value,
       remark: planUploadRemark.value,
       uploader,
+      uploaderUid: userStore.uid,
       uploadedAt
     })
     planRows.value.unshift(...newRows)
     adminPlatformStore.savePlansForBuilding(b.id, b.name, planRows.value)
+    await flushAdminPlatformBundleSync()
     closePlanUpload()
     message.success(newRows.length > 1 ? `已上传 ${newRows.length} 个文件` : '上传成功')
   } catch (err) {
@@ -718,15 +818,29 @@ function viewPlan(record) {
   if (!openPlanFiles(record)) message.info('这条方案没有上传文件')
 }
 
+function canDeletePlan(record) {
+  return canDeleteEarlyStagePlan(record, earlyStagePlanActorFromUserStore(userStore))
+}
+
 function removePlan(row) {
+  if (!canDeletePlan(row)) {
+    message.warning('仅管理员或上传人可删除')
+    return
+  }
   Modal.confirm({
     title: '删除方案',
     content: `确认删除「${row.fileName}」？`,
     okType: 'danger',
-    onOk: () => {
+    onOk: async () => {
+      adminPlatformStore.rememberDeletedRow('plans', row.id, row)
       planRows.value = planRows.value.filter((item) => item.id !== row.id)
       adminPlatformStore.savePlansForBuilding(building.value.id, building.value.name, planRows.value)
-      message.success('已删除')
+      try {
+        await flushAdminPlatformBundleSync()
+        message.success('已删除')
+      } catch (err) {
+        message.error(err?.message || '已本地删除，同步服务器失败，请刷新后重试')
+      }
     }
   })
 }
@@ -737,7 +851,14 @@ function stateColor(state) {
 
 watch(() => route.params.id, loadBuilding, { immediate: false })
 
-onMounted(loadBuilding)
+onMounted(async () => {
+  try {
+    rosterAccess.value = await loadEstateRosterAccess()
+  } catch {
+    rosterAccess.value = null
+  }
+  await loadBuilding()
+})
 </script>
 
 <template>
@@ -767,6 +888,7 @@ onMounted(loadBuilding)
 
     <div class="page-body">
       <section v-if="activeTab === '楼盘详情'" class="info-section">
+        <div class="info-section-top">
         <div class="info-col">
           <h3>基本信息</h3>
           <ul class="info-list">
@@ -777,8 +899,8 @@ onMounted(loadBuilding)
             <li><span>建筑类别</span><b>{{ profile.buildingCategory }}</b></li>
             <li><span>产权年限</span><b>{{ profile.propertyYears }}</b></li>
             <li><span>环线位置</span><b>{{ profile.ringRoad }}</b></li>
-            <li><span>开盘时间</span><b>{{ profile.openingTime }}</b></li>
-            <li><span>交房时间</span><b>{{ profile.deliveryTime }}</b></li>
+            <li v-if="!hasDongtaiSchedule"><span>开盘时间</span><b>{{ profile.openingTime }}</b></li>
+            <li v-if="!hasDongtaiSchedule"><span>交房时间</span><b>{{ profile.deliveryTime }}</b></li>
             <li><span>开发商</span><b>{{ profile.developer }}</b></li>
             <li><span>楼盘地址</span><b>{{ profile.address }}</b></li>
           </ul>
@@ -798,14 +920,46 @@ onMounted(loadBuilding)
             <li><span>楼层状况</span><b>{{ profile.floorStatus }}</b></li>
           </ul>
         </div>
-        <div class="info-col team-col">
-          <div class="team-col-head">
-            <h3>团队成员</h3>
-            <button type="button" class="team-edit-link" @click="openTeamEdit">编辑</button>
+        </div>
+        <div class="info-section-bottom">
+          <div v-if="hasDongtaiSchedule" class="info-col dongtai-col">
+            <h3>开盘 / 交房时间</h3>
+            <ul class="info-list dongtai-links">
+              <li v-if="openingSchedule.length">
+                <span>开盘时间</span>
+                <span class="dongtai-value">
+                  <b>{{ profile.openingTime }}</b>
+                  <button type="button" class="dongtai-detail-link" @click="openingScheduleModalOpen = true">
+                    查看详情
+                  </button>
+                </span>
+              </li>
+              <li v-else>
+                <span>开盘时间</span><b>{{ profile.openingTime }}</b>
+              </li>
+              <li v-if="deliverySchedule.length">
+                <span>交房时间</span>
+                <span class="dongtai-value">
+                  <b>{{ profile.deliveryTime }}</b>
+                  <button type="button" class="dongtai-detail-link" @click="deliveryScheduleModalOpen = true">
+                    查看详情
+                  </button>
+                </span>
+              </li>
+              <li v-else>
+                <span>交房时间</span><b>{{ profile.deliveryTime }}</b>
+              </li>
+            </ul>
           </div>
-          <ul class="info-list">
-            <li><span>楼盘经理</span><b>{{ estateManagerDisplay }}</b></li>
-          </ul>
+          <div class="info-col team-col">
+            <div class="team-col-head">
+              <h3>团队成员</h3>
+              <button type="button" class="team-edit-link" @click="openTeamEdit">编辑</button>
+            </div>
+            <ul class="info-list">
+              <li><span>楼盘经理</span><b>{{ estateManagerDisplay }}</b></li>
+            </ul>
+          </div>
         </div>
       </section>
 
@@ -823,7 +977,7 @@ onMounted(loadBuilding)
               {{ item.key }}({{ item.count }})
             </button>
           </div>
-          <a-button type="primary" danger @click="openFloorPlanCreate">
+          <a-button v-if="canUploadEstateContent" type="primary" danger @click="openFloorPlanCreate">
             <template #icon><Plus :size="16" /></template>
             新增户型
           </a-button>
@@ -831,24 +985,40 @@ onMounted(loadBuilding)
         <div class="unit-grid">
           <article v-for="unit in filteredUnits" :key="unit.id" class="unit-card">
             <div class="unit-plan-frame">
-              <button type="button" class="unit-plan" aria-label="查看户型图库" @click="openUnitGallery(unit)">
-                <img v-if="unit.image" :src="assetUrl(unit.image)" class="unit-photo" :alt="unit.title" />
+              <button type="button" class="unit-plan" aria-label="查看户型素材" @click="openUnitMaterials(unit, '平面图')">
+                <img v-if="unit.image" :src="estateImageThumbUrl(unit.image, 480)" class="unit-photo" :alt="unit.title" />
                 <div v-else class="plan-mock" aria-hidden="true" />
               </button>
               <button
                 v-if="unit.image"
                 type="button"
-                class="media-preview-btn"
-                aria-label="预览大图"
+                class="unit-enlarge-btn"
+                aria-label="放大户型图"
                 @click.stop="previewBuildingImage(unit.image)"
               >
-                预览
+                放大
               </button>
+            </div>
+            <div class="unit-head">
+              <span class="unit-head-title">{{ unitCardHeadTitle(unit) }}</span>
+              <span v-if="unit.label" class="unit-room-tag">{{ unit.label }}</span>
             </div>
             <p v-if="shouldShowUnitLayoutTitle(unit)" class="unit-layout-line">{{ unitLayoutTitle(unit) }}</p>
             <p class="unit-meta" :class="{ 'unit-meta--lead': !shouldShowUnitLayoutTitle(unit) }">
               {{ unitAreaLine(unit) }}
             </p>
+            <div class="unit-materials">
+              <button
+                v-for="materialTab in UNIT_MATERIAL_TABS"
+                :key="materialTab"
+                type="button"
+                class="unit-material-btn"
+                :class="{ filled: unitMaterialHasContent(unit, materialTab) }"
+                @click="openUnitMaterials(unit, materialTab)"
+              >
+                {{ materialTab }}
+              </button>
+            </div>
             <div class="unit-card-foot">
               <button type="button" class="unit-card-action" @click="openFloorPlanEdit(unit)">编辑</button>
               <button type="button" class="unit-card-action danger" @click="confirmDeleteFloorPlan(unit)">
@@ -868,7 +1038,9 @@ onMounted(loadBuilding)
             :options="BUILDING_NEWS_TYPE_OPTIONS"
             class="news-type-filter"
           />
-          <a-button type="primary" @click="openNewsModal">新增动态</a-button>
+          <a-button v-if="canUploadEstateContent" type="primary" @click="openNewsModal">
+            新增动态
+          </a-button>
         </div>
         <p v-if="!filteredNewsList.length" class="news-empty">
           {{
@@ -897,9 +1069,13 @@ onMounted(loadBuilding)
                 />
                 <img
                   v-else
-                  :src="assetUrl(src)"
-                  class="news-thumb"
+                  :src="estateImageThumbUrl(src, 360)"
+                  class="news-thumb news-thumb-clickable"
                   alt=""
+                  role="button"
+                  tabindex="0"
+                  @click="previewBuildingImageList(item.mediaPreviews, mediaIndex)"
+                  @keydown.enter="previewBuildingImageList(item.mediaPreviews, mediaIndex)"
                 >
               </template>
             </div>
@@ -908,7 +1084,7 @@ onMounted(loadBuilding)
       </section>
 
       <section v-else-if="activeTab === '楼盘相册'">
-        <div class="album-subtabs">
+        <div v-if="albumTabs.length" class="album-subtabs">
           <button
             v-for="tab in albumTabs"
             :key="tab"
@@ -920,20 +1096,11 @@ onMounted(loadBuilding)
             {{ tab }}
           </button>
         </div>
-        <div class="album-frame">
-          <div v-if="albumSubTab === '总平面' && masterPlan" class="master-photo-wrap">
-            <img :src="assetUrl(masterPlan)" class="master-photo" alt="总平面">
-            <button
-              type="button"
-              class="media-preview-btn"
-              aria-label="预览大图"
-              @click.stop="previewBuildingImage(masterPlan)"
-            >
-              预览
-            </button>
-          </div>
-          <div v-else-if="albumSubTab === '总平面'" class="master-plan" />
-          <div v-else-if="activeAlbumCategory" class="album-grid">
+        <div v-else class="album-frame">
+          <p class="album-empty">暂无相册图片</p>
+        </div>
+        <div v-if="albumTabs.length" class="album-frame">
+          <div v-if="activeAlbumCategory" class="album-grid">
             <p v-if="!activeAlbumCategory.images?.length" class="album-empty">暂无图片</p>
             <figure
               v-for="(item, idx) in activeAlbumCategory.images"
@@ -941,7 +1108,7 @@ onMounted(loadBuilding)
               class="album-shot"
             >
               <div class="album-media-frame">
-                <img v-if="item.image" :src="assetUrl(item.image)" class="unit-photo small" :alt="item.title">
+                <img v-if="item.image" :src="estateImageThumbUrl(item.image, 480)" class="unit-photo small" :alt="item.title">
                 <div v-else class="plan-mock small" />
                 <button
                   v-if="item.image"
@@ -971,7 +1138,7 @@ onMounted(loadBuilding)
             :options="EARLY_STAGE_PRODUCT_TYPE_OPTIONS"
             class="plan-type-filter"
           />
-          <a-button type="primary" @click="openPlanUpload">
+          <a-button v-if="canUploadEstateContent" type="primary" @click="openPlanUpload">
             <template #icon><Upload :size="16" /></template>
             上传
           </a-button>
@@ -1019,7 +1186,13 @@ onMounted(loadBuilding)
           <a-table-column title="操作" key="action" fixed="right" :width="120">
             <template #default="{ record }">
               <a-button type="link" size="small" @click="viewPlan(record)">查看</a-button>
-              <a-button type="link" size="small" danger @click="removePlan(record)">删除</a-button>
+              <a-button
+                v-if="canDeletePlan(record)"
+                type="link"
+                size="small"
+                danger
+                @click="removePlan(record)"
+              >删除</a-button>
             </template>
           </a-table-column>
         </a-table>
@@ -1154,7 +1327,7 @@ onMounted(loadBuilding)
     >
       <div class="upload-form">
         <label class="upload-field">
-          <span class="upload-label required">楼盘经理</span>
+          <span class="upload-label">楼盘经理</span>
           <a-select
             v-model:value="teamManagerName"
             show-search
@@ -1245,6 +1418,37 @@ onMounted(loadBuilding)
         </div>
       </div>
     </a-modal>
+
+    <a-modal
+      v-model:open="openingScheduleModalOpen"
+      title="开盘时间详情"
+      :footer="null"
+      width="640px"
+    >
+      <div class="dongtai-modal-list">
+        <article v-for="(row, idx) in openingSchedule" :key="idx" class="dongtai-modal-card">
+          <h4>{{ row.date || '—' }}</h4>
+          <p v-if="row['开盘时间']"><span>开盘时间</span>{{ row['开盘时间'] }}</p>
+          <p v-if="row['开盘楼栋']"><span>开盘楼栋</span>{{ row['开盘楼栋'] }}</p>
+          <p v-if="row['开盘详情']"><span>开盘详情</span>{{ row['开盘详情'] }}</p>
+        </article>
+      </div>
+    </a-modal>
+    <a-modal
+      v-model:open="deliveryScheduleModalOpen"
+      title="交房时间详情"
+      :footer="null"
+      width="640px"
+    >
+      <div class="dongtai-modal-list">
+        <article v-for="(row, idx) in deliverySchedule" :key="idx" class="dongtai-modal-card">
+          <h4>{{ row.date || '—' }}</h4>
+          <p v-if="row['交房时间']"><span>交房时间</span>{{ row['交房时间'] }}</p>
+          <p v-if="row['交房楼栋']"><span>交房楼栋</span>{{ row['交房楼栋'] }}</p>
+          <p v-if="row['交房详情']"><span>交房详情</span>{{ row['交房详情'] }}</p>
+        </article>
+      </div>
+    </a-modal>
   </div>
 </template>
 
@@ -1298,15 +1502,28 @@ onMounted(loadBuilding)
 }
 
 .info-section {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 32px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
 
   h3 {
     margin: 0 0 16px;
     font-size: 16px;
     font-weight: 600;
   }
+}
+
+.info-section-top,
+.info-section-bottom {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px 40px;
+}
+
+.info-section-bottom:has(.dongtai-col:only-child),
+.info-section-bottom:has(.team-col:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 50%;
 }
 
 .team-col-head {
@@ -1466,6 +1683,98 @@ onMounted(loadBuilding)
   position: relative;
 }
 
+.unit-enlarge-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--gray-900) 72%, transparent);
+  color: var(--gray-0);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--gray-900) 85%, transparent);
+  }
+}
+
+.unit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--gray-50);
+  border-top: 1px solid var(--gray-100);
+  border-bottom: 1px solid var(--gray-100);
+}
+
+.unit-head-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gray-900);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unit-room-tag {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--main-100) 70%, var(--gray-0));
+  color: var(--main-700);
+  font-size: 11px;
+}
+
+.unit-materials {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 10px 10px;
+}
+
+.unit-material-btn {
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 1px solid var(--gray-200);
+  border-radius: 3px;
+  background: var(--gray-0);
+  color: var(--gray-600);
+  font-size: 12px;
+  line-height: 1.2;
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--main-300);
+    color: var(--main-700);
+  }
+
+  &.filled {
+    border-color: var(--color-error-500);
+    color: var(--color-error-700);
+    background: var(--color-error-50);
+    font-weight: 500;
+
+    &:hover {
+      border-color: var(--color-error-500);
+      color: var(--color-error-700);
+    }
+  }
+}
+
 .unit-photo {
   display: block;
   width: 100%;
@@ -1623,6 +1932,10 @@ onMounted(loadBuilding)
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.news-thumb-clickable {
+  cursor: pointer;
 }
 
 .news-thumb {
@@ -1895,9 +2208,79 @@ onMounted(loadBuilding)
   }
 }
 
+.dongtai-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  text-align: right;
+
+  b {
+    font-weight: 600;
+    color: var(--gray-900);
+  }
+}
+
+.dongtai-detail-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--main-color);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--main-700);
+  }
+}
+
+.dongtai-modal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.dongtai-modal-card {
+  padding: 16px;
+  border: 1px solid var(--gray-100);
+  border-radius: 8px;
+  background: var(--gray-10);
+
+  h4 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--color-error-500);
+  }
+
+  p {
+    margin: 0 0 8px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--gray-800);
+
+    span {
+      display: inline-block;
+      min-width: 72px;
+      margin-right: 8px;
+      color: var(--gray-500);
+    }
+  }
+}
+
 @media (max-width: 900px) {
-  .info-section {
+  .info-section-top,
+  .info-section-bottom {
     grid-template-columns: 1fr;
+  }
+
+  .info-section-bottom:has(.dongtai-col:only-child),
+  .info-section-bottom:has(.team-col:only-child) {
+    max-width: none;
   }
 }
 </style>

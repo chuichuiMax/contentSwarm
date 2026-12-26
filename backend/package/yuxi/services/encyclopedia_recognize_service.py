@@ -7,6 +7,7 @@ import io
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,6 +29,8 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from yuxi.agents import load_chat_model
 from yuxi.repositories.employee_repository import EmployeeRepository
+from yuxi.repositories.user_repository import UserRepository
+from yuxi.services.admin_platform_bundle_service import get_admin_platform_bundle
 from yuxi.repositories.encyclopedia_file_repository import EncyclopediaFileRepository, EncyclopediaShareRepository
 from yuxi.storage.minio.client import get_minio_client
 from yuxi.storage.oss.client import OssStorageClient, is_oss_storage_enabled
@@ -1077,18 +1080,41 @@ def _is_shareable_unit_gallery_asset(url: str, suffixes: tuple[str, ...]) -> boo
     return False
 
 
+def _is_shareable_estate_plan_asset(url: str, suffixes: tuple[str, ...]) -> bool:
+    path = _shareable_public_path(url)
+    if ".." in path or not path.lower().endswith(suffixes):
+        return False
+    if path.startswith("/public/estate-plans/"):
+        return True
+    if path.startswith("https://") and "estate-plans" in path:
+        return True
+    return False
+
+
 def _is_shareable_public_image_url(url: str) -> bool:
     suffixes = (".png", ".jpg", ".jpeg", ".webp", ".gif")
-    return _is_shareable_encyclopedia_asset(url, suffixes) or _is_shareable_unit_gallery_asset(url, suffixes)
+    return (
+        _is_shareable_encyclopedia_asset(url, suffixes)
+        or _is_shareable_unit_gallery_asset(url, suffixes)
+        or _is_shareable_estate_plan_asset(url, suffixes)
+    )
 
 
 def _is_shareable_public_video_url(url: str) -> bool:
     suffixes = (".mp4", ".mov", ".webm", ".m4v")
-    return _is_shareable_encyclopedia_asset(url, suffixes) or _is_shareable_unit_gallery_asset(url, suffixes)
+    return (
+        _is_shareable_encyclopedia_asset(url, suffixes)
+        or _is_shareable_unit_gallery_asset(url, suffixes)
+        or _is_shareable_estate_plan_asset(url, suffixes)
+    )
 
 
 def _is_shareable_public_pdf_url(url: str) -> bool:
-    return _is_shareable_encyclopedia_asset(url, (".pdf",)) or _is_shareable_unit_gallery_asset(url, (".pdf",))
+    return (
+        _is_shareable_encyclopedia_asset(url, (".pdf",))
+        or _is_shareable_unit_gallery_asset(url, (".pdf",))
+        or _is_shareable_estate_plan_asset(url, (".pdf",))
+    )
 
 
 def _normalize_sheet_kind(url: str, raw_kind: object | None) -> str:
@@ -1114,6 +1140,8 @@ def _is_shareable_sheet_url(url: str) -> bool:
     path = _shareable_public_path(url)
     if ".." in path:
         return False
+    if path.startswith("/public/estate-plans/"):
+        return True
     return path.lower().startswith(("http://", "https://"))
 
 
@@ -1142,6 +1170,128 @@ def _clean_sheets(raw_sheets) -> list[dict]:
     return sheets
 
 
+_EARLY_PLAN_PART_TITLE = "前期产品"
+_FILE_LINE_RE = re.compile(r"^文件：(.+)$")
+
+
+def _parse_early_stage_plan_share_parts(parts: list) -> tuple[str, list[str]]:
+    estate = ""
+    labels: list[str] = []
+    for part in parts or []:
+        if not isinstance(part, dict):
+            continue
+        if str(part.get("title") or "").strip() != _EARLY_PLAN_PART_TITLE:
+            continue
+        for item in part.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            for line in str(item.get("content") or "").splitlines():
+                line = line.strip()
+                if line.startswith("楼盘："):
+                    estate = line.removeprefix("楼盘：").strip()
+                match = _FILE_LINE_RE.match(line)
+                if match:
+                    labels.append(match.group(1).strip())
+    return estate, labels
+
+
+def _plan_display_label(plan: dict) -> str:
+    remark = str(plan.get("remark") or "").strip()
+    if remark:
+        return remark if len(remark) <= 24 else f"{remark[:24]}…"
+    file_name = str(plan.get("fileName") or "").strip()
+    if not file_name or file_name.lower().startswith("tmp_"):
+        product = str(plan.get("productType") or "").strip()
+        return product or "前期产品"
+    stem = re.sub(r"\.[^.]+$", "", file_name)
+    return stem or "前期产品"
+
+
+def _plan_file_entries(plan: dict) -> list[dict]:
+    entries: list[dict] = []
+    for row in plan.get("files") or []:
+        if isinstance(row, dict) and str(row.get("url") or "").strip():
+            entries.append(row)
+    if not entries:
+        url = str(plan.get("fileUrl") or "").strip()
+        if url:
+            entries.append({"name": plan.get("fileName") or "文件", "url": url, "kind": ""})
+    return entries
+
+
+def _plan_labels_for_match(plan: dict) -> set[str]:
+    labels = {_plan_display_label(plan)}
+    product = str(plan.get("productType") or "").strip()
+    if product:
+        labels.add(product)
+    remark = str(plan.get("remark") or "").strip()
+    if remark:
+        labels.add(remark)
+        if len(remark) > 24:
+            labels.add(f"{remark[:24]}…")
+    return {label for label in labels if label}
+
+
+def _sheet_rows_from_plan(plan: dict) -> list[dict]:
+    rows: list[dict] = []
+    title = _plan_display_label(plan)
+    for file in _plan_file_entries(plan):
+        url = str(file.get("url") or "").strip().split("?", 1)[0].split("#", 1)[0]
+        if not url:
+            continue
+        kind = _normalize_sheet_kind(url, file.get("kind"))
+        rows.append({"title": title, "url": url, "kind": kind})
+    return rows
+
+
+def sheets_from_bundle_plans(plan_rows: list, estate: str, labels: list[str]) -> list[dict]:
+    """按楼盘名与 parts 内「文件：」行，从 bundle plans 生成分享 sheets（单测用）。"""
+    candidates = [
+        row for row in plan_rows if isinstance(row, dict) and str(row.get("estate") or "").strip() == estate
+    ]
+    if not candidates:
+        return []
+    sheets: list[dict] = []
+    seen_urls: set[str] = set()
+    wanted = [label for label in labels if label]
+
+    def append_plan(plan: dict) -> None:
+        for row in _sheet_rows_from_plan(plan):
+            url = row["url"]
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
+            sheets.append(row)
+
+    if wanted:
+        for label in wanted:
+            for plan in candidates:
+                if label not in _plan_labels_for_match(plan):
+                    continue
+                append_plan(plan)
+                break
+    else:
+        for plan in candidates:
+            append_plan(plan)
+    return sheets
+
+
+async def _hydrate_early_stage_plan_sheets(
+    db: AsyncSession, parts: list, sheets: list | None
+) -> list | None:
+    incoming = sheets if isinstance(sheets, list) else []
+    if _clean_sheets(incoming):
+        return incoming
+    estate, labels = _parse_early_stage_plan_share_parts(parts)
+    if not estate:
+        return incoming
+    data = await get_admin_platform_bundle(db)
+    bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
+    plan_rows = bundle.get("plans") if isinstance(bundle.get("plans"), list) else []
+    built = sheets_from_bundle_plans(plan_rows, estate, labels)
+    return built if built else incoming
+
+
 def prepare_share_outline(title: str, parts: list, sheets: list | None = None) -> dict:
     fallback = str(title or "").strip() or "鸿扬百科"
     cleaned_sheets = _clean_sheets(sheets)
@@ -1156,15 +1306,23 @@ def prepare_share_outline(title: str, parts: list, sheets: list | None = None) -
     return outline
 
 
+async def _user_for_encyclopedia_share_creator(db: AsyncSession, created_by: str | None) -> User | None:
+    uid = str(created_by or "").strip()
+    if not uid:
+        return None
+    return await UserRepository().get_by_uid_with_db(db, uid)
+
+
 async def sharer_contact(db: AsyncSession, user: User) -> dict:
     phone = (user.phone_number or "").strip()
     repo = EmployeeRepository(db)
     employee = await repo.get_by_login_account(phone) if phone else None
     if employee is None and (user.username or "").strip():
         employee = await repo.get_by_login_account(user.username.strip())
+    role = str(employee.role if employee and employee.role else "").strip() or "家装顾问"
     return {
         "name": ((employee.name if employee else "") or (user.username or ""))[:80],
-        "role": (employee.role if employee else "")[:64],
+        "role": role[:64],
         "branch": ((employee.current_branch if employee else "") or (employee.current_department if employee else "") or "")[:80],
         "phone": ((employee.login_account if employee else "") or phone)[:32],
     }
@@ -1173,6 +1331,7 @@ async def sharer_contact(db: AsyncSession, user: User) -> dict:
 async def create_encyclopedia_share(
     db: AsyncSession, user: User, title: str, parts: list, sheets: list | None = None
 ) -> dict:
+    sheets = await _hydrate_early_stage_plan_sheets(db, parts, sheets)
     outline = prepare_share_outline(title, parts, sheets)
     outline["sharer"] = await sharer_contact(db, user)
     item = await EncyclopediaShareRepository(db).create(
@@ -1193,11 +1352,22 @@ async def get_encyclopedia_share(db: AsyncSession, share_id: str) -> dict:
     # 始终以 DB outline 为准；测试机旧版 to_public_dict 只返回嵌套 outline，顶层 sheets 为空会导致 H5 白屏。
     outline = item.outline if isinstance(item.outline, dict) else {}
     sharer = outline.get("sharer") if isinstance(outline.get("sharer"), dict) else {}
+    if not str(sharer.get("name") or "").strip() and not str(sharer.get("phone") or "").strip():
+        creator = await _user_for_encyclopedia_share_creator(db, item.created_by)
+        if creator is not None:
+            sharer = await sharer_contact(db, creator)
+    parts = outline.get("parts") if isinstance(outline.get("parts"), list) else []
+    sheets = outline.get("sheets") if isinstance(outline.get("sheets"), list) else []
+    if not sheets:
+        hydrated = await _hydrate_early_stage_plan_sheets(db, parts, sheets)
+        cleaned = _clean_sheets(hydrated)
+        if cleaned:
+            sheets = cleaned
     data = {
         "id": item.id,
         "title": str(outline.get("title") or item.title or "鸿扬百科")[:80],
-        "parts": outline.get("parts") if isinstance(outline.get("parts"), list) else [],
-        "sheets": outline.get("sheets") if isinstance(outline.get("sheets"), list) else [],
+        "parts": parts,
+        "sheets": sheets,
         "sharer": {
             "name": str(sharer.get("name") or "")[:80],
             "role": str(sharer.get("role") or "")[:64],

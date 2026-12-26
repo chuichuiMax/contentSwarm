@@ -8,6 +8,9 @@ import { adminPlatformStore } from '@/utils/adminPlatformStore'
 import { ensureAdminPlatformBundle } from '@/utils/adminPlatformBundleSync'
 import { useUserStore } from '@/stores/user'
 import BuildingUnitFolderView from '@/views/admin/BuildingUnitFolderView.vue'
+import { UNIT_GALLERY_MATERIAL_TABS } from '@/constants/unitGalleryMaterialTabs'
+import { normalizeUnitGalleryViewScheme } from '@/constants/unitGallerySchemes'
+import { ensureUnitGalleryFolder } from '@/utils/unitGalleryFolder'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,9 +30,28 @@ const form = reactive({
 
 const buildingId = computed(() => String(route.params.id || ''))
 const unitId = computed(() => String(route.query.unit || ''))
-const currentUnit = computed(() =>
-  adminPlatformStore.unitsForBuilding(buildingId.value).find((unit) => String(unit.id) === unitId.value) || null
-)
+const showFolderList = computed(() => !unitId.value)
+
+function floorPlanUnit(id) {
+  const key = String(id || '')
+  if (!key) return null
+  const plans = building.value?.floorPlans
+  if (Array.isArray(plans)) {
+    const hit = plans.find((unit) => String(unit.id) === key)
+    if (hit) return hit
+  }
+  return adminPlatformStore.unitsForBuilding(buildingId.value).find((unit) => String(unit.id) === key) || null
+}
+
+const currentUnit = computed(() => (unitId.value ? floorPlanUnit(unitId.value) : null))
+
+function queryMaterialTab() {
+  const tab = String(route.query.tab || '').trim()
+  return UNIT_GALLERY_MATERIAL_TABS.includes(tab) ? tab : '平面图'
+}
+
+const materialTab = computed(() => queryMaterialTab())
+const materialScheme = computed(() => normalizeUnitGalleryViewScheme(route.query.scheme))
 
 const activeFolder = computed(() => {
   const folderId = String(route.query.folder || '')
@@ -63,6 +85,8 @@ function loadFolders() {
 function galleryLocation(extra = {}) {
   const query = {}
   if (unitId.value) query.unit = unitId.value
+  if (unitId.value && !extra.tab && route.query.tab) query.tab = materialTab.value
+  if (unitId.value && !extra.scheme && route.query.scheme) query.scheme = materialScheme.value
   return {
     name: 'AdminPlatformBuildingUnitGallery',
     params: { id: buildingId.value },
@@ -84,8 +108,45 @@ async function loadBuilding() {
     router.replace({ name: 'AdminPlatformBuildings' })
     return
   }
+  if (unitId.value) {
+    const unit = floorPlanUnit(unitId.value) || { id: unitId.value }
+    ensureUnitGalleryFolder(adminPlatformStore, {
+      buildingId: buildingId.value,
+      unit,
+      username: userStore.username || '当前用户',
+      estateName: building.value?.name
+    })
+  }
   loadFolders()
+
   const folderId = String(route.query.folder || '')
+  if (unitId.value) {
+    const defaultFolder =
+      folders.value[0] ||
+      ensureUnitGalleryFolder(adminPlatformStore, {
+        buildingId: buildingId.value,
+        unit: floorPlanUnit(unitId.value) || { id: unitId.value },
+        username: userStore.username || '当前用户',
+        estateName: building.value?.name
+      })
+    const targetFolderId = folderId || (defaultFolder ? String(defaultFolder.id) : '')
+    if (targetFolderId) {
+      const nextQuery = {
+        folder: targetFolderId,
+        tab: materialTab.value,
+        scheme: materialScheme.value
+      }
+      if (
+        folderId !== targetFolderId ||
+        String(route.query.tab || '') !== nextQuery.tab ||
+        normalizeUnitGalleryViewScheme(route.query.scheme) !== nextQuery.scheme
+      ) {
+        router.replace(galleryLocation(nextQuery))
+      }
+    }
+    return
+  }
+
   if (folderId && !folders.value.some((row) => String(row.id) === folderId)) {
     message.warning('未找到该户型图库')
     router.replace(galleryLocation())
@@ -117,6 +178,10 @@ function openFolder(folder) {
 }
 
 function closeFolder() {
+  if (unitId.value) {
+    goBack()
+    return
+  }
   router.push(galleryLocation())
 }
 
@@ -306,7 +371,10 @@ function submitSave() {
   message.success('户型图库已创建')
 }
 
-watch(() => [route.params.id, route.query.unit], loadBuilding)
+watch(
+  () => [route.params.id, route.query.unit, route.query.folder, route.query.tab, route.query.scheme],
+  loadBuilding
+)
 
 onMounted(loadBuilding)
 </script>
@@ -316,9 +384,14 @@ onMounted(loadBuilding)
     v-if="building && activeFolder"
     :building="building"
     :folder="activeFolder"
+    :initial-tab="materialTab"
+    :initial-scheme="materialScheme"
+    :unit-material-mode="Boolean(unitId)"
     @back="closeFolder"
+    @tab-change="(tab) => router.replace(galleryLocation({ folder: activeFolder.id, tab }))"
+    @scheme-change="(scheme) => router.replace(galleryLocation({ folder: activeFolder.id, scheme }))"
   />
-  <div v-else-if="building" class="admin-platform-page">
+  <div v-else-if="building && showFolderList" class="admin-platform-page">
     <div class="gallery-head">
       <a-breadcrumb>
         <a-breadcrumb-item>工作区</a-breadcrumb-item>

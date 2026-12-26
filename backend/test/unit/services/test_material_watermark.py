@@ -5,6 +5,7 @@ import io
 from PIL import Image
 
 from yuxi.config.app import Config
+from yuxi.image_design.brand_watermark import LEGACY_LOGO_WIDTH_RATIO, LOGO_WIDTH_RATIO
 from yuxi.services.material_watermark import watermark_upload_bytes
 
 
@@ -27,6 +28,10 @@ def test_persisted_watermark_gallery_is_read_from_config_file(tmp_path):
     loaded = Config(save_dir=str(tmp_path))
 
     assert loaded.resolve_material_watermark_gallery() == ("cmc_case", "owner-1")
+
+
+def test_gallery_watermark_logo_width_is_half_of_legacy():
+    assert LOGO_WIDTH_RATIO == LEGACY_LOGO_WIDTH_RATIO * 0.5
 
 
 def test_watermark_upload_bytes_skips_other_galleries(monkeypatch):

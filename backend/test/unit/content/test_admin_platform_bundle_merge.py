@@ -83,13 +83,64 @@ def test_deleted_sweep_is_not_restored_by_a_later_push():
     assert [row["id"] for row in merged["buildingSweeps"]] == [2]
 
 
-def test_pc_plans_replace_the_shared_list():
+def test_plans_merge_by_id_like_other_lists():
     current = {"plans": [{"id": 1, "estate": "洋湖天序"}, {"id": 9, "estate": "中铁·岭南府"}]}
     incoming = {"plans": [{"id": 9, "estate": "中铁·岭南府", "fileName": "岭南府方案"}]}
 
     merged = merge_bundle_payload(current, incoming)
 
-    assert merged["plans"] == incoming["plans"]
+    by_id = {row["id"]: row for row in merged["plans"]}
+    assert by_id[1]["estate"] == "洋湖天序"
+    assert by_id[9]["fileName"] == "岭南府方案"
+
+
+def test_plans_merge_keeps_same_numeric_id_on_different_estates():
+    current = {
+        "plans": [
+            {
+                "id": 1,
+                "buildingId": "estate-a",
+                "estate": "洋湖天序",
+                "fileName": "a.pdf",
+            }
+        ]
+    }
+    incoming = {
+        "plans": [
+            {
+                "id": 1,
+                "buildingId": "fde3f1f1-3e13-4dd7-8d0d-86e3976a2f72",
+                "estate": "平江县三墩乡振华大道侧",
+                "fileName": "b.pdf",
+            }
+        ]
+    }
+
+    merged = merge_bundle_payload(current, incoming)
+
+    assert len(merged["plans"]) == 2
+    names = sorted(str(row.get("fileName") or "") for row in merged["plans"])
+    assert names == ["a.pdf", "b.pdf"]
+
+
+def test_plan_scoped_tombstone_does_not_drop_other_estate_same_id():
+    current = {
+        "plans": [
+            {
+                "id": 1,
+                "buildingId": "bde-a",
+                "estate": "洋湖天序",
+                "fileName": "keep.pdf",
+            }
+        ],
+        "deletedRowIds": {"plans": ["bde-b::1"]},
+    }
+    incoming = {"plans": []}
+
+    merged = merge_bundle_payload(current, incoming)
+
+    assert len(merged["plans"]) == 1
+    assert merged["plans"][0]["fileName"] == "keep.pdf"
 
 
 def test_ignored_plans_keep_the_pc_list():
