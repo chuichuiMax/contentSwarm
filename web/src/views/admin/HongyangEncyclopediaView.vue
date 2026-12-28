@@ -943,6 +943,7 @@ onMounted(loadFiles)
     width: 100%;
     height: 100%;
     object-fit: cover;
+    object-position: top center;
     transition: transform .25s;
   }
 
@@ -1072,13 +1073,17 @@ onMounted(loadFiles)
   img,
   .gallery-thumb-video {
     width: 100%;
-    height: 140px;
+    aspect-ratio: 3 / 4;
+    height: auto;
     object-fit: cover;
+    object-position: top center;
     background: var(--gray-50);
   }
 
   &.is-file .gallery-file-thumb {
-    height: 140px;
+    aspect-ratio: 3 / 4;
+    height: auto;
+    min-height: 200px;
   }
 }
 
@@ -1088,7 +1093,8 @@ onMounted(loadFiles)
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 140px;
+  aspect-ratio: 3 / 4;
+  min-height: 200px;
   padding: 12px;
   color: var(--gray-600);
   background: var(--gray-50);

@@ -1,5 +1,7 @@
 # 未发布
 
+- 小程序鸿扬百科列表：图库/文档入口由文件夹宫格改为**白底列表卡片**（主标题为图库名称 + 右侧箭头，样式对齐房源楼栋列表；`encyclopedia-file-list.vue`，`ai-acquireCustomers` 需发版）。
+- 鸿扬百科图库：文件夹内长图缩略改为 **3:4 竖向视窗 + 顶部对齐裁切**（原约 140px/120px 固定高度），长海报可露出更多顶部内容；PC 与小程序图库页一致。
 - 小程序前期产品图：修复仍走私有 OSS 直链（`estate-plans/*` AccessDenied）；`estate-public-image` 与 PC 一致改为 `apiBase + /public/estate-plans/…` 反代，楼盘详情页缩略图/预览先经 `planSharePublicPath` 规范化（`ai-acquireCustomers` 需发版）。
 - 户型图库（毛坯图 / 效果图 / 平面图）：视频上传上限由 80MB 调整为 **200MB**（后端 `UNIT_GALLERY_VIDEO_MAX_BYTES`；PC `unitGalleryUploadRules.js` + `BuildingUnitFolderView` 选文件校验；小程序对齐 `docs/mp-reference/building-unit-galleries/utils/unitGalleryUploadRules.mjs`，`ai-acquireCustomers` 需发版）。
 - 楼盘公开图（户型/相册/动态/前期产品/户型素材）：PC `estatePublicImage.js` 统一走站点 `/public/` 反代（修复私有 OSS 桶浏览器直连 AccessDenied）；`GET /api/system/info` 仍返回 `storage.oss_public_base_url` 供其它场景；**小程序** `GET /api/mp/estate-buildings` / 详情出站将户型、相册图改为 **`https://站点/public/...` 绝对地址**（避免前端用 `OSS_PUBLIC_BASE_URL` 拼私有桶 `AccessDenied`）；**户型案例图库** `GET /api/mp/admin-platform/unit-gallery-images`、上传返回同源绝对 URL；**楼盘动态 / 前期产品** `GET /api/mp/admin-platform/bundle` 内 `buildingNewsMedia`、`plans[].fileUrl/files`、动态/图库/前期产品上传接口同上；PC 接口仍为相对 `/public/...`；参考 `docs/mp-reference/estate-public-image/`。
