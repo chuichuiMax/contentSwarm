@@ -284,9 +284,9 @@ const activeMaterialGalleryParent = computed(
 const caseRootHasFolders = (gallery) =>
   Boolean(
     gallery &&
-      isEnterpriseCaseGallery(gallery) &&
-      !gallery.parent_id &&
-      materialGalleries.value.some((item) => item.parent_id === gallery.id)
+    isEnterpriseCaseGallery(gallery) &&
+    !gallery.parent_id &&
+    materialGalleries.value.some((item) => item.parent_id === gallery.id)
   )
 const showingCaseFolders = computed(() => caseRootHasFolders(activeMaterialGallery.value))
 const selectedMaterialRootId = computed(
@@ -358,7 +358,8 @@ const applyManagedCreativeStyle = (sameType) => {
   const savedStyle = sameType
     ? styleOptions.find((item) => item.value === savedCreativeStyle) || null
     : null
-  const defaultStyle = savedStyle || styleOptions.find((item) => item.prompt) || styleOptions[0] || null
+  const defaultStyle =
+    savedStyle || styleOptions.find((item) => item.prompt) || styleOptions[0] || null
   selectedCreativeStyle.value = defaultStyle?.value || ''
   const savedPrompt = sameType ? String(saved.generation_prompt ?? '').trim() : ''
   const typePrompt = defaultGenerationPrompt(
@@ -420,7 +421,10 @@ const builtinCoverTemplates = computed(() => {
 })
 const builtinCoverEmptyText = computed(() => {
   const typeName = selectedStudioContentType.value?.name || formValues.mp_content_type_name || ''
-  if (typeName && hycanvasTemplates.value.some((item) => item.zone !== 'featured' && item.category_name)) {
+  if (
+    typeName &&
+    hycanvasTemplates.value.some((item) => item.zone !== 'featured' && item.category_name)
+  ) {
     return `当前内容类型暂无封面模板，请在「${typeName}」或「通用」分类下保存模板`
   }
   return 'HyCanvas 尚未配置或暂无内置封面模板'
@@ -779,8 +783,7 @@ const directionOptions = computed(() =>
       name: selectedIndustryPack.value?.content_type_aliases?.[item.code] || item.name
     }))
 )
-const directionOptionLabel = (item) =>
-  [item.name, item.description].filter(Boolean).join(' · ')
+const directionOptionLabel = (item) => [item.name, item.description].filter(Boolean).join(' · ')
 const studioServiceEntry = computed(
   () => store.task?.brief?.form_values?.mp_service_entry || '装修家居'
 )
@@ -807,6 +810,7 @@ const studioContentTypeCode = computed(
   () => CONTENT_TYPE_NAME_TO_CODE[selectedStudioContentType.value?.name] || ''
 )
 const PROCESS_NAME_GUARD_HINT = '请先选择工艺类型，或没有工艺类型，请联系管理员配置'
+const PROCESS_NAME_STAGE_GUARD_HINT = '请先选择项目阶段和工艺类型，或没有对应配置，请联系管理员配置'
 const FIELD_SELECT_OPTIONS = {
   设计风格: [
     '复合写意',
@@ -840,7 +844,15 @@ const FIELD_PLACEHOLDERS = {
   项目阶段: '请选择项目阶段'
 }
 const DECORATION_QUOTE_KEYS = ['基础', '木制品', '主材']
-const FORM_FIELD_PRIORITY_KEYS = ['外框面积', '基础', '木制品', '主材']
+const FORM_FIELD_PRIORITY_KEYS = [
+  '外框面积',
+  '基础',
+  '木制品',
+  '主材',
+  '项目阶段',
+  '工艺类型',
+  '工艺名称'
+]
 const FRAME_AREA_QUOTES = {
   '50-70㎡': { 基础: '4-5万', 木制品: '2-3万', 主材: '2-3万' },
   '90-110㎡': { 基础: '7-8万', 木制品: '3-4万', 主材: '4-5万' },
@@ -922,15 +934,51 @@ const targetAudienceOptions = computed(() => store.bootstrap?.target_audiences |
 const residentPopulationOptions = computed(() => store.bootstrap?.resident_populations || [])
 const processTypeOptions = computed(() => store.bootstrap?.process_types || [])
 const processNamesByType = computed(() => store.bootstrap?.process_names_by_type || {})
+const processCatalog = computed(() => store.bootstrap?.process_catalog || [])
+const projectStageOptions = computed(() => store.bootstrap?.project_stages || [])
+const hasProjectStageField = computed(() =>
+  (store.businessVariableBindings || []).some((item) => {
+    if (!item.enabled || item.service_entry !== studioServiceEntry.value) return false
+    if (!(item.ports || []).includes('pc')) return false
+    if (item.variable_name !== '项目阶段') return false
+    if (studioServiceEntry.value === '好评笔记') return !item.content_type_id
+    return (
+      Boolean(selectedContentTypeId.value) && item.content_type_id === selectedContentTypeId.value
+    )
+  })
+)
+const allowedProcessNames = (processType, projectStage) => {
+  const selectedType = String(processType || '').trim()
+  const selectedStage = String(projectStage || '').trim()
+  if (!selectedType) return []
+  if (processCatalog.value.length) {
+    return processCatalog.value
+      .filter((item) => {
+        if (String(item.name || '').trim() !== selectedType) return false
+        const stages = item.project_stages || []
+        if (!stages.length) return false
+        if (!hasProjectStageField.value) return true
+        return Boolean(selectedStage) && stages.includes(selectedStage)
+      })
+      .map((item) => item.detail)
+      .filter(Boolean)
+  }
+  if (hasProjectStageField.value && !selectedStage) return []
+  return processNamesByType.value[selectedType] || []
+}
 const fieldSelectOptions = computed(() => {
-  const selectedType = String(formValues['工艺类型'] || '').trim()
-  const processNames = selectedType ? processNamesByType.value[selectedType] || [] : []
-  const hasProcessCatalog = Object.keys(processNamesByType.value).length > 0
+  const processNames = allowedProcessNames(formValues['工艺类型'], formValues['项目阶段'])
+  const hasProcessCatalog =
+    Array.isArray(store.bootstrap?.process_catalog) ||
+    Object.keys(processNamesByType.value).length > 0
   return {
     ...FIELD_SELECT_OPTIONS,
     ...(targetAudienceOptions.value.length ? { 目标人群: targetAudienceOptions.value } : {}),
-    ...(residentPopulationOptions.value.length ? { 居住人口: residentPopulationOptions.value } : {}),
+    ...(residentPopulationOptions.value.length
+      ? { 居住人口: residentPopulationOptions.value }
+      : {}),
     ...(processTypeOptions.value.length ? { 工艺类型: processTypeOptions.value } : {}),
+    ...(projectStageOptions.value.length ? { 项目阶段: projectStageOptions.value } : {}),
     ...(hasProcessCatalog ? { 工艺名称: processNames } : {})
   }
 })
@@ -947,7 +995,9 @@ const activeFields = computed(() => {
     })
     .map((item) => {
       const name = item.variable_name
-      const hasProcessNameCatalog = Object.keys(processNamesByType.value).length > 0
+      const hasProcessNameCatalog =
+        Array.isArray(store.bootstrap?.process_catalog) ||
+        Object.keys(processNamesByType.value).length > 0
       const options =
         name === '工艺名称' && hasProcessNameCatalog
           ? fieldSelectOptions.value[name] || []
@@ -971,8 +1021,13 @@ const activeFields = computed(() => {
 const processNameNeedsTypeHint = computed(() => {
   const hasTypeField = activeFields.value.some((field) => field.key === '工艺类型')
   const selectedType = String(formValues['工艺类型'] || '').trim()
-  return !hasTypeField || !selectedType
+  const selectedStage = String(formValues['项目阶段'] || '').trim()
+  if (!hasTypeField || !selectedType) return true
+  return hasProjectStageField.value && !selectedStage
 })
+const processNameGuardHint = computed(() =>
+  hasProjectStageField.value ? PROCESS_NAME_STAGE_GUARD_HINT : PROCESS_NAME_GUARD_HINT
+)
 const isQuickMode = computed(() => (store.task ? store.task.mode : creation.mode) === 'quick')
 const historicalOriginal = computed(
   () => store.task && store.task.runtime_config_snapshot?.creation_mode !== 'viral_rewrite'
@@ -1343,7 +1398,9 @@ const initializeFormValues = () => {
     )
     if (matched) selectedContentTypeId.value = matched.id
   }
-  const contentType = studioContentTypes.value.find((item) => item.id === selectedContentTypeId.value)
+  const contentType = studioContentTypes.value.find(
+    (item) => item.id === selectedContentTypeId.value
+  )
   formValues.mp_content_type_id = selectedContentTypeId.value
   formValues.mp_content_type_name = contentType?.name || saved.mp_content_type_name || ''
   modelSpec.value = Object.prototype.hasOwnProperty.call(saved, 'model_spec')
@@ -1364,7 +1421,9 @@ const initializeFormValues = () => {
 const onContentTypeChange = (value) => {
   selectedContentTypeId.value = value || ''
   const saved = store.task?.brief?.form_values || {}
-  const contentType = studioContentTypes.value.find((item) => item.id === selectedContentTypeId.value)
+  const contentType = studioContentTypes.value.find(
+    (item) => item.id === selectedContentTypeId.value
+  )
   formValues.mp_service_entry = '装修家居'
   formValues.mp_content_type_id = selectedContentTypeId.value
   formValues.mp_content_type_name = contentType?.name || ''
@@ -1372,7 +1431,8 @@ const onContentTypeChange = (value) => {
   Object.keys(formValues).forEach((key) => {
     if (!keepKeys.has(key)) delete formValues[key]
   })
-  const sameType = String(saved.mp_content_type_id || '') === String(selectedContentTypeId.value || '')
+  const sameType =
+    String(saved.mp_content_type_id || '') === String(selectedContentTypeId.value || '')
   selectedCreativeStyle.value = ''
   selectedViralAssetId.value = saved.viral_asset_id || ''
   const hasSavedValues = Object.values(saved).some(
@@ -1404,7 +1464,9 @@ const onContentTypeChange = (value) => {
 
 const applyFrameAreaTemporaryQuotes = (frameArea) => {
   const presentKeys = new Set(
-    activeFields.value.map((field) => field.key).filter((key) => DECORATION_QUOTE_KEYS.includes(key))
+    activeFields.value
+      .map((field) => field.key)
+      .filter((key) => DECORATION_QUOTE_KEYS.includes(key))
   )
   if (!presentKeys.size) return
   const quotes = FRAME_AREA_QUOTES[frameArea]
@@ -1431,7 +1493,9 @@ const syncFrameAreaQuotes = (value, { warn = false } = {}) => {
     return
   }
   if (band === appliedFrameAreaBand) return
-  const quotesAlreadyFilled = DECORATION_QUOTE_KEYS.some((key) => String(formValues[key] || '').trim())
+  const quotesAlreadyFilled = DECORATION_QUOTE_KEYS.some((key) =>
+    String(formValues[key] || '').trim()
+  )
   if (!appliedFrameAreaBand && quotesAlreadyFilled) {
     appliedFrameAreaBand = band
     return
@@ -1453,8 +1517,11 @@ const onBusinessSelectChange = (key, value) => {
     void refreshTargetAudienceTags(value)
     return
   }
-  if (key === '工艺类型') {
-    const allowed = processNamesByType.value[value] || []
+  if (key === '工艺类型' || key === '项目阶段') {
+    const allowed = allowedProcessNames(
+      key === '工艺类型' ? value : formValues['工艺类型'],
+      key === '项目阶段' ? value : formValues['项目阶段']
+    )
     const currentName = String(formValues['工艺名称'] || '').trim()
     if (currentName && !allowed.includes(currentName)) formValues['工艺名称'] = undefined
   }
@@ -1462,7 +1529,7 @@ const onBusinessSelectChange = (key, value) => {
 
 const guardProcessNameSelect = (fieldKey, open) => {
   if (!open || fieldKey !== '工艺名称') return
-  if (processNameNeedsTypeHint.value) message.warning(PROCESS_NAME_GUARD_HINT)
+  if (processNameNeedsTypeHint.value) message.warning(processNameGuardHint.value)
 }
 
 const revokePreviewUrls = (urls) => {
@@ -1879,7 +1946,7 @@ const loadVisualMaterials = async () => {
       materialLibraryApi.listGalleries(selectedIndustrySlug.value),
       contentApi.getPhotoLayouts(),
       loadHyCanvasTemplates(),
-      loadAiCoverPromptCatalog(),
+      loadAiCoverPromptCatalog()
     ])
     materialGalleries.value = galleryResponse.galleries || []
     photoLayouts.value = layoutResponse.layouts || []
@@ -2603,7 +2670,8 @@ const buildBrief = () => ({
           hycanvas_template_id:
             coverTemplateTab.value === 'builtin' ? selectedHyCanvasTemplateId.value || null : null,
           featured_cover_template_id: null,
-          ai_cover_prompt_random: coverTemplateTab.value === 'ai' ? aiCoverPromptIsRandom.value : null,
+          ai_cover_prompt_random:
+            coverTemplateTab.value === 'ai' ? aiCoverPromptIsRandom.value : null,
           ai_cover_prompt_variant:
             coverTemplateTab.value === 'ai' && !aiCoverPromptIsRandom.value
               ? selectedAiCoverPromptVariant.value || null
@@ -2763,7 +2831,10 @@ const submitContentOnlyCreation = async () => {
     return
   }
   if (coverTemplateTab.value === 'builtin' && !selectedHandwrittenQuoteTemplate.value) {
-    const missingCoverFields = missingCoverRequiredFieldLabels(selectedHyCanvasTemplate.value, formValues)
+    const missingCoverFields = missingCoverRequiredFieldLabels(
+      selectedHyCanvasTemplate.value,
+      formValues
+    )
     if (missingCoverFields.length) {
       message.warning(`请填写封面必填信息：${missingCoverFields.join('、')}`)
       return
@@ -3213,7 +3284,6 @@ const returnToContentCreation = async () => {
                 创建任务并填写素材
               </a-button>
             </div>
-
           </template>
 
           <template v-else>
@@ -3241,7 +3311,9 @@ const returnToContentCreation = async () => {
                         :value="selectedContentTypeId"
                         allow-clear
                         placeholder="请选择内容类型"
-                        :options="studioContentTypes.map((item) => ({ label: item.name, value: item.id }))"
+                        :options="
+                          studioContentTypes.map((item) => ({ label: item.name, value: item.id }))
+                        "
                         @change="onContentTypeChange"
                       />
                     </label>
@@ -3250,48 +3322,52 @@ const returnToContentCreation = async () => {
                       class="content-type-data-spin"
                       tip="正在加载内容类型数据"
                     >
-                    <div
-                      v-if="selectedContentTypeId && !contentTypeDataLoading && availableCreativeStyleOptions.length"
-                      class="field-block creative-style-field"
-                    >
-                      <div class="creative-style-heading">
-                        <span id="creative-style-label">创作风格</span>
-                        <small>选择后填入对应提示词，可再修改</small>
-                      </div>
-                      <a-radio-group
-                        v-model:value="selectedCreativeStyle"
-                        class="creative-style-options"
-                        :disabled="briefLocked || creationSubmitting"
-                        aria-labelledby="creative-style-label"
-                        @change="onCreativeStyleChange"
+                      <div
+                        v-if="
+                          selectedContentTypeId &&
+                          !contentTypeDataLoading &&
+                          availableCreativeStyleOptions.length
+                        "
+                        class="field-block creative-style-field"
                       >
-                        <a-radio-button
-                          v-for="item in availableCreativeStyleOptions"
-                          :key="item.value"
-                          :value="item.value"
-                          class="creative-style-option"
+                        <div class="creative-style-heading">
+                          <span id="creative-style-label">创作风格</span>
+                          <small>选择后填入对应提示词，可再修改</small>
+                        </div>
+                        <a-radio-group
+                          v-model:value="selectedCreativeStyle"
+                          class="creative-style-options"
+                          :disabled="briefLocked || creationSubmitting"
+                          aria-labelledby="creative-style-label"
+                          @change="onCreativeStyleChange"
                         >
-                          <strong>{{ item.label }}</strong>
-                          <small v-if="item.description">{{ item.description }}</small>
-                        </a-radio-button>
-                      </a-radio-group>
-                    </div>
-                    <div
-                      v-if="selectedContentTypeId && !contentTypeDataLoading"
-                      class="field-block direct-generation-prompt"
-                    >
-                      <label id="direct-generation-prompt-label" for="direct-generation-prompt">
-                        生成提示词
-                      </label>
-                      <a-textarea
-                        id="direct-generation-prompt"
-                        v-model:value="formValues.generation_prompt"
-                        :rows="8"
-                        :readonly="briefLocked"
-                        aria-labelledby="direct-generation-prompt-label"
-                        placeholder="请输入新生成时交给大模型的写作要求"
-                      />
-                    </div>
+                          <a-radio-button
+                            v-for="item in availableCreativeStyleOptions"
+                            :key="item.value"
+                            :value="item.value"
+                            class="creative-style-option"
+                          >
+                            <strong>{{ item.label }}</strong>
+                            <small v-if="item.description">{{ item.description }}</small>
+                          </a-radio-button>
+                        </a-radio-group>
+                      </div>
+                      <div
+                        v-if="selectedContentTypeId && !contentTypeDataLoading"
+                        class="field-block direct-generation-prompt"
+                      >
+                        <label id="direct-generation-prompt-label" for="direct-generation-prompt">
+                          生成提示词
+                        </label>
+                        <a-textarea
+                          id="direct-generation-prompt"
+                          v-model:value="formValues.generation_prompt"
+                          :rows="8"
+                          :readonly="briefLocked"
+                          aria-labelledby="direct-generation-prompt-label"
+                          placeholder="请输入新生成时交给大模型的写作要求"
+                        />
+                      </div>
                     </a-spin>
                   </section>
 
@@ -3327,12 +3403,17 @@ const returnToContentCreation = async () => {
                           v-model:value="formValues[field.key]"
                           allow-clear
                           :placeholder="field.placeholder || `请选择${field.label}`"
-                          :options="(field.options || []).map((item) => ({ label: item, value: item }))"
+                          :options="
+                            (field.options || []).map((item) => ({ label: item, value: item }))
+                          "
                           @openChange="(open) => guardProcessNameSelect(field.key, open)"
                           @change="(value) => onBusinessSelectChange(field.key, value)"
                         >
-                          <template v-if="field.key === '工艺名称' && processNameNeedsTypeHint" #notFoundContent>
-                            <span class="process-name-empty-hint">{{ PROCESS_NAME_GUARD_HINT }}</span>
+                          <template
+                            v-if="field.key === '工艺名称' && processNameNeedsTypeHint"
+                            #notFoundContent
+                          >
+                            <span class="process-name-empty-hint">{{ processNameGuardHint }}</span>
                           </template>
                         </a-select>
                         <a-select
@@ -3368,7 +3449,11 @@ const returnToContentCreation = async () => {
                         :class="{ expanded: contentRequestExpanded }"
                       />
                     </button>
-                    <div v-show="contentRequestExpanded" id="content-request-json" class="content-request-body">
+                    <div
+                      v-show="contentRequestExpanded"
+                      id="content-request-json"
+                      class="content-request-body"
+                    >
                       <a-textarea
                         :value="formValues.user_request"
                         :rows="12"
@@ -3380,417 +3465,437 @@ const returnToContentCreation = async () => {
                   </section>
                 </div>
               </div>
-            <fieldset
-              class="creation-fields"
-              :disabled="creationSubmitting || briefLocked"
-              :inert="creationSubmitting || briefLocked"
-            >
-            <div class="field-block creation-request">
-              <div class="creation-request-heading">
-                <label id="content-request-label" for="content-request">内容需求</label>
-                <a-select
-                  v-model:value="selectedContentTestCaseId"
-                  allow-clear
-                  :disabled="quoteTestCaseTypeSyncing || !currentContentType || briefLocked"
-                  placeholder="载入案例"
-                  aria-label="选择具体案例"
-                  @change="applyContentTestCase"
-                >
-                  <a-select-option
-                    v-for="testCase in availableContentTestCases"
-                    :key="testCase.id"
-                    :value="testCase.id"
-                  >
-                    {{ testCase.label }}
-                  </a-select-option>
-                </a-select>
-              </div>
-              <a-textarea
-                id="content-request"
-                v-model:value="formValues.user_request"
-                :rows="6"
-                :readonly="briefLocked"
-                aria-labelledby="content-request-label"
-                placeholder="请直接描述想要生成的内容、业务信息和特殊要求"
-              />
-            </div>
-            <section class="visual-material-card">
-              <a-spin :spinning="materialSelectorLoading">
-                <div class="material-selector-block">
-                  <div class="material-selector-title">
-                    <div><Image :size="18" /><strong>图库图片</strong></div>
-                    <a-button type="text" size="small" @click="router.push('/materials/images')">
-                      <FolderOpen :size="15" />管理素材库
-                    </a-button>
-                  </div>
-                  <div
-                    v-if="rootMaterialGalleries.length"
-                    class="gallery-folder-grid"
-                    aria-label="素材图库"
-                  >
-                    <button
-                      v-for="gallery in rootMaterialGalleries"
-                      :key="gallery.id"
-                      type="button"
-                      class="gallery-folder-card"
-                      :class="{
-                        selected: selectedImageItemId && selectedImageRootGalleryId === gallery.id
-                      }"
-                      @click="openGallery(gallery.id)"
+              <fieldset
+                class="creation-fields"
+                :disabled="creationSubmitting || briefLocked"
+                :inert="creationSubmitting || briefLocked"
+              >
+                <div class="field-block creation-request">
+                  <div class="creation-request-heading">
+                    <label id="content-request-label" for="content-request">内容需求</label>
+                    <a-select
+                      v-model:value="selectedContentTestCaseId"
+                      allow-clear
+                      :disabled="quoteTestCaseTypeSyncing || !currentContentType || briefLocked"
+                      placeholder="载入案例"
+                      aria-label="选择具体案例"
+                      @change="applyContentTestCase"
                     >
-                      <span class="gallery-folder-icon"><Folder :size="20" /></span>
-                      <span class="gallery-folder-copy">
-                        <strong>{{ gallery.name }}</strong>
-                        <small>{{ gallery.count }} 张图片素材</small>
-                      </span>
-                      <span
-                        v-if="selectedImageItemId && selectedImageRootGalleryId === gallery.id"
-                        class="gallery-selected-badge"
+                      <a-select-option
+                        v-for="testCase in availableContentTestCases"
+                        :key="testCase.id"
+                        :value="testCase.id"
                       >
-                        已选择
-                      </span>
-                    </button>
+                        {{ testCase.label }}
+                      </a-select-option>
+                    </a-select>
                   </div>
-                  <a-empty v-else description="素材库中还没有图库" />
-                  <ContentPhotoComposition
-                    v-if="coverTemplateTab === 'builtin'"
-                    v-model="photoComposition"
-                    v-model:primary-image-id="selectedImageItemId"
-                    :layouts="photoLayouts"
-                    @select="selectCompositionImage"
+                  <a-textarea
+                    id="content-request"
+                    v-model:value="formValues.user_request"
+                    :rows="6"
+                    :readonly="briefLocked"
+                    aria-labelledby="content-request-label"
+                    placeholder="请直接描述想要生成的内容、业务信息和特殊要求"
                   />
-                  <div v-if="selectedImageItemId" class="selected-gallery-image">
-                    <div
-                      class="selected-gallery-preview-grid"
-                      :class="{ single: coverTemplateTab === 'ai' }"
-                      aria-label="封面预览"
-                    >
-                      <div class="selected-gallery-preview-card">
-                        <span class="selected-gallery-preview-media">
-                          <LoaderCircle
-                            v-if="selectedImagePreviewLoading"
-                            class="spin"
-                            :size="18"
-                          />
-                          <button
-                            v-else-if="selectedImagePreviewUrl"
-                            type="button"
-                            class="selected-gallery-preview-trigger"
-                            aria-label="放大查看封面原图"
-                            @click="
-                              openImagePreview(
-                                selectedImagePreviewUrl,
-                                '封面原图',
-                                selectedImageSummary?.name || '封面原图预览'
-                              )
-                            "
-                          >
-                            <img
-                              :src="selectedImagePreviewUrl"
-                              :alt="selectedImageSummary?.name || '封面原图预览'"
-                            />
-                            <span class="selected-gallery-preview-zoom" aria-hidden="true">
-                              <ZoomIn :size="20" />
-                            </span>
-                          </button>
-                          <Image v-else :size="20" />
-                        </span>
-                        <strong>封面原图</strong>
+                </div>
+                <section class="visual-material-card">
+                  <a-spin :spinning="materialSelectorLoading">
+                    <div class="material-selector-block">
+                      <div class="material-selector-title">
+                        <div><Image :size="18" /><strong>图库图片</strong></div>
+                        <a-button
+                          type="text"
+                          size="small"
+                          @click="router.push('/materials/images')"
+                        >
+                          <FolderOpen :size="15" />管理素材库
+                        </a-button>
                       </div>
                       <div
-                        v-if="coverTemplateTab === 'builtin'"
-                        class="selected-gallery-preview-card"
+                        v-if="rootMaterialGalleries.length"
+                        class="gallery-folder-grid"
+                        aria-label="素材图库"
                       >
-                        <span class="selected-gallery-preview-media">
-                          <LoaderCircle
-                            v-if="hycanvasCompositePreviewLoading"
-                            class="spin"
-                            :size="18"
-                          />
-                          <button
-                            v-else-if="hycanvasCompositePreviewUrl"
-                            type="button"
-                            class="selected-gallery-preview-trigger"
-                            aria-label="放大查看模板叠加效果"
-                            @click="
-                              openImagePreview(
-                                hycanvasCompositePreviewUrl,
-                                '模板叠加效果',
-                                `${selectedHyCanvasTemplate?.title || '模板'}合成效果`
-                              )
-                            "
+                        <button
+                          v-for="gallery in rootMaterialGalleries"
+                          :key="gallery.id"
+                          type="button"
+                          class="gallery-folder-card"
+                          :class="{
+                            selected:
+                              selectedImageItemId && selectedImageRootGalleryId === gallery.id
+                          }"
+                          @click="openGallery(gallery.id)"
+                        >
+                          <span class="gallery-folder-icon"><Folder :size="20" /></span>
+                          <span class="gallery-folder-copy">
+                            <strong>{{ gallery.name }}</strong>
+                            <small>{{ gallery.count }} 张图片素材</small>
+                          </span>
+                          <span
+                            v-if="selectedImageItemId && selectedImageRootGalleryId === gallery.id"
+                            class="gallery-selected-badge"
                           >
-                            <img
-                              :src="hycanvasCompositePreviewUrl"
-                              :alt="`${selectedHyCanvasTemplate?.title || '模板'}合成效果`"
-                            />
-                            <span class="selected-gallery-preview-zoom" aria-hidden="true">
-                              <ZoomIn :size="20" />
+                            已选择
+                          </span>
+                        </button>
+                      </div>
+                      <a-empty v-else description="素材库中还没有图库" />
+                      <ContentPhotoComposition
+                        v-if="coverTemplateTab === 'builtin'"
+                        v-model="photoComposition"
+                        v-model:primary-image-id="selectedImageItemId"
+                        :layouts="photoLayouts"
+                        @select="selectCompositionImage"
+                      />
+                      <div v-if="selectedImageItemId" class="selected-gallery-image">
+                        <div
+                          class="selected-gallery-preview-grid"
+                          :class="{ single: coverTemplateTab === 'ai' }"
+                          aria-label="封面预览"
+                        >
+                          <div class="selected-gallery-preview-card">
+                            <span class="selected-gallery-preview-media">
+                              <LoaderCircle
+                                v-if="selectedImagePreviewLoading"
+                                class="spin"
+                                :size="18"
+                              />
+                              <button
+                                v-else-if="selectedImagePreviewUrl"
+                                type="button"
+                                class="selected-gallery-preview-trigger"
+                                aria-label="放大查看封面原图"
+                                @click="
+                                  openImagePreview(
+                                    selectedImagePreviewUrl,
+                                    '封面原图',
+                                    selectedImageSummary?.name || '封面原图预览'
+                                  )
+                                "
+                              >
+                                <img
+                                  :src="selectedImagePreviewUrl"
+                                  :alt="selectedImageSummary?.name || '封面原图预览'"
+                                />
+                                <span class="selected-gallery-preview-zoom" aria-hidden="true">
+                                  <ZoomIn :size="20" />
+                                </span>
+                              </button>
+                              <Image v-else :size="20" />
                             </span>
-                          </button>
-                          <LayoutTemplate v-else :size="22" />
-                        </span>
-                        <strong>模板叠加效果</strong>
-                        <small>{{ selectedHyCanvasTemplate?.title || '选择模板后生成' }}</small>
+                            <strong>封面原图</strong>
+                          </div>
+                          <div
+                            v-if="coverTemplateTab === 'builtin'"
+                            class="selected-gallery-preview-card"
+                          >
+                            <span class="selected-gallery-preview-media">
+                              <LoaderCircle
+                                v-if="hycanvasCompositePreviewLoading"
+                                class="spin"
+                                :size="18"
+                              />
+                              <button
+                                v-else-if="hycanvasCompositePreviewUrl"
+                                type="button"
+                                class="selected-gallery-preview-trigger"
+                                aria-label="放大查看模板叠加效果"
+                                @click="
+                                  openImagePreview(
+                                    hycanvasCompositePreviewUrl,
+                                    '模板叠加效果',
+                                    `${selectedHyCanvasTemplate?.title || '模板'}合成效果`
+                                  )
+                                "
+                              >
+                                <img
+                                  :src="hycanvasCompositePreviewUrl"
+                                  :alt="`${selectedHyCanvasTemplate?.title || '模板'}合成效果`"
+                                />
+                                <span class="selected-gallery-preview-zoom" aria-hidden="true">
+                                  <ZoomIn :size="20" />
+                                </span>
+                              </button>
+                              <LayoutTemplate v-else :size="22" />
+                            </span>
+                            <strong>模板叠加效果</strong>
+                            <small>{{ selectedHyCanvasTemplate?.title || '选择模板后生成' }}</small>
+                          </div>
+                        </div>
+                        <div class="selected-gallery-actions">
+                          <a-tooltip v-if="selectedImageGalleryId" title="更换图库图片">
+                            <a-button
+                              type="text"
+                              aria-label="更换图库图片"
+                              @click="openGallery(selectedImageGalleryId)"
+                            >
+                              <PencilLine :size="16" />
+                            </a-button>
+                          </a-tooltip>
+                          <a-tooltip title="清除图库图片">
+                            <a-button
+                              type="text"
+                              danger
+                              aria-label="清除图库图片"
+                              @click="clearSelectedGalleryImage"
+                            >
+                              <X :size="16" />
+                            </a-button>
+                          </a-tooltip>
+                        </div>
                       </div>
                     </div>
-                    <div class="selected-gallery-actions">
-                      <a-tooltip v-if="selectedImageGalleryId" title="更换图库图片">
-                        <a-button
-                          type="text"
-                          aria-label="更换图库图片"
-                          @click="openGallery(selectedImageGalleryId)"
-                        >
-                          <PencilLine :size="16" />
-                        </a-button>
-                      </a-tooltip>
-                      <a-tooltip title="清除图库图片">
-                        <a-button
-                          type="text"
-                          danger
-                          aria-label="清除图库图片"
-                          @click="clearSelectedGalleryImage"
-                        >
-                          <X :size="16" />
-                        </a-button>
-                      </a-tooltip>
-                    </div>
-                  </div>
-                </div>
 
-                <div class="material-selector-block template-selector-block">
-                  <div class="material-selector-title">
-                    <div><LayoutTemplate :size="18" /><strong>封面方式</strong></div>
-                    <a-radio-group v-model:value="coverTemplateTab" size="small">
-                      <a-radio-button value="builtin">内置封面</a-radio-button>
-                      <a-radio-button value="ai">AI 封面</a-radio-button>
-                    </a-radio-group>
-                  </div>
-                  <div v-if="coverTemplateTab === 'builtin'" class="poster-choice-grid">
-                    <button
-                      v-for="item in builtinCoverTemplates"
-                      :key="item.id"
-                      :ref="(element) => observeHyCanvasPreview(element, item.id)"
-                      type="button"
-                      class="poster-choice"
-                      :class="{ selected: selectedHyCanvasTemplateId === item.id }"
-                      :aria-pressed="selectedHyCanvasTemplateId === item.id"
-                      @click="selectedHyCanvasTemplateId = item.id"
-                    >
-                      <span class="poster-preview">
-                        <img
-                          v-if="hycanvasTemplateUrls[item.id]"
-                          :src="hycanvasTemplateUrls[item.id]"
-                          :alt="item.title"
-                        />
-                        <LayoutTemplate v-else :size="24" />
-                      </span>
-                      <strong>{{ item.title }}</strong>
-                      <small>{{ item.format?.width }} × {{ item.format?.height }}</small>
-                      <CheckCircle2
-                        v-if="selectedHyCanvasTemplateId === item.id"
-                        class="choice-check"
-                        :size="20"
-                      />
-                    </button>
-                  </div>
-                  <a-empty
-                    v-if="coverTemplateTab === 'builtin' && !builtinCoverTemplates.length"
-                    :description="builtinCoverEmptyText"
-                  />
-                  <template v-if="coverTemplateTab === 'ai'">
-                    <div class="material-selector-title ai-cover-prompt-header">
-                      <div><LayoutTemplate :size="18" /><strong>选择封面模板</strong></div>
-                    </div>
-                    <a-spin :spinning="aiCoverPromptCatalogLoading">
-                      <div class="poster-choice-grid ai-cover-prompt-grid">
+                    <div class="material-selector-block template-selector-block">
+                      <div class="material-selector-title">
+                        <div><LayoutTemplate :size="18" /><strong>封面方式</strong></div>
+                        <a-radio-group v-model:value="coverTemplateTab" size="small">
+                          <a-radio-button value="builtin">内置封面</a-radio-button>
+                          <a-radio-button value="ai">AI 封面</a-radio-button>
+                        </a-radio-group>
+                      </div>
+                      <div v-if="coverTemplateTab === 'builtin'" class="poster-choice-grid">
                         <button
-                          v-for="item in aiCoverPromptCatalogList"
-                          :key="`${item.variant}-${item.label}`"
+                          v-for="item in builtinCoverTemplates"
+                          :key="item.id"
+                          :ref="(element) => observeHyCanvasPreview(element, item.id)"
                           type="button"
                           class="poster-choice"
-                          :class="{
-                            selected: selectedAiCoverPromptVariant === item.variant,
-                            disabled: !item.selectable
-                          }"
-                          :disabled="!item.selectable"
-                          :aria-pressed="selectedAiCoverPromptVariant === item.variant"
-                          @click="item.selectable && (selectedAiCoverPromptVariant = item.variant)"
+                          :class="{ selected: selectedHyCanvasTemplateId === item.id }"
+                          :aria-pressed="selectedHyCanvasTemplateId === item.id"
+                          @click="selectedHyCanvasTemplateId = item.id"
                         >
                           <span class="poster-preview">
-                            <img :src="item.previewUrl" :alt="item.title" loading="lazy" />
+                            <img
+                              v-if="hycanvasTemplateUrls[item.id]"
+                              :src="hycanvasTemplateUrls[item.id]"
+                              :alt="item.title"
+                            />
+                            <LayoutTemplate v-else :size="24" />
                           </span>
-                          <strong v-if="item.label" class="ai-cover-prompt-label">{{ item.label }}</strong>
-                          <small v-if="item.title">{{ item.title }}</small>
+                          <strong>{{ item.title }}</strong>
+                          <small>{{ item.format?.width }} × {{ item.format?.height }}</small>
                           <CheckCircle2
-                            v-if="selectedAiCoverPromptVariant === item.variant"
+                            v-if="selectedHyCanvasTemplateId === item.id"
                             class="choice-check"
                             :size="20"
                           />
                         </button>
                       </div>
                       <a-empty
-                        v-if="!aiCoverPromptCatalogLoading && !aiCoverPromptCatalogList.some((item) => item.selectable)"
-                        description="当前内容类型暂无可用 AI 封面"
+                        v-if="coverTemplateTab === 'builtin' && !builtinCoverTemplates.length"
+                        :description="builtinCoverEmptyText"
                       />
-                    </a-spin>
-                    <div
-                      v-if="!aiCoverPromptIsRandom && selectedAiCoverPromptOption"
-                      class="ai-cover-prompt-detail"
-                    >
-                      <p v-if="selectedAiCoverPromptOption.description" class="ai-cover-prompt-hint">
-                        {{ selectedAiCoverPromptOption.description }}
-                      </p>
-                      <div v-if="selectedAiCoverPromptOption.promptBody" class="ai-cover-prompt-body-wrap">
-                        <div class="ai-cover-prompt-body-head">
-                          <span>{{ selectedAiCoverPromptOption.label || '提示词' }}</span>
-                          <small>正文（示例标题/副标题或案例字段填充，仅供预览）</small>
+                      <template v-if="coverTemplateTab === 'ai'">
+                        <div class="material-selector-title ai-cover-prompt-header">
+                          <div><LayoutTemplate :size="18" /><strong>选择封面模板</strong></div>
                         </div>
-                        <pre class="ai-cover-prompt-body">{{ selectedAiCoverPromptOption.promptBody }}</pre>
-                      </div>
+                        <a-spin :spinning="aiCoverPromptCatalogLoading">
+                          <div class="poster-choice-grid ai-cover-prompt-grid">
+                            <button
+                              v-for="item in aiCoverPromptCatalogList"
+                              :key="`${item.variant}-${item.label}`"
+                              type="button"
+                              class="poster-choice"
+                              :class="{
+                                selected: selectedAiCoverPromptVariant === item.variant,
+                                disabled: !item.selectable
+                              }"
+                              :disabled="!item.selectable"
+                              :aria-pressed="selectedAiCoverPromptVariant === item.variant"
+                              @click="
+                                item.selectable && (selectedAiCoverPromptVariant = item.variant)
+                              "
+                            >
+                              <span class="poster-preview">
+                                <img :src="item.previewUrl" :alt="item.title" loading="lazy" />
+                              </span>
+                              <strong v-if="item.label" class="ai-cover-prompt-label">{{
+                                item.label
+                              }}</strong>
+                              <small v-if="item.title">{{ item.title }}</small>
+                              <CheckCircle2
+                                v-if="selectedAiCoverPromptVariant === item.variant"
+                                class="choice-check"
+                                :size="20"
+                              />
+                            </button>
+                          </div>
+                          <a-empty
+                            v-if="
+                              !aiCoverPromptCatalogLoading &&
+                              !aiCoverPromptCatalogList.some((item) => item.selectable)
+                            "
+                            description="当前内容类型暂无可用 AI 封面"
+                          />
+                        </a-spin>
+                        <div
+                          v-if="!aiCoverPromptIsRandom && selectedAiCoverPromptOption"
+                          class="ai-cover-prompt-detail"
+                        >
+                          <p
+                            v-if="selectedAiCoverPromptOption.description"
+                            class="ai-cover-prompt-hint"
+                          >
+                            {{ selectedAiCoverPromptOption.description }}
+                          </p>
+                          <div
+                            v-if="selectedAiCoverPromptOption.promptBody"
+                            class="ai-cover-prompt-body-wrap"
+                          >
+                            <div class="ai-cover-prompt-body-head">
+                              <span>{{ selectedAiCoverPromptOption.label || '提示词' }}</span>
+                              <small>正文（示例标题/副标题或案例字段填充，仅供预览）</small>
+                            </div>
+                            <pre class="ai-cover-prompt-body">{{
+                              selectedAiCoverPromptOption.promptBody
+                            }}</pre>
+                          </div>
+                        </div>
+                      </template>
                     </div>
-                  </template>
-                </div>
-              </a-spin>
-            </section>
-          </fieldset>
+                  </a-spin>
+                </section>
+              </fieldset>
             </div>
-          <a-spin v-if="usesDeterministicPlan && briefLocked" :spinning="creationPlanLoading">
-            <section v-if="creationPlan" class="creation-plan-preview">
-              <header>
-                <strong>创作计划预览</strong><span>{{ creationPlan.rule_version_id }}</span>
-              </header>
-              <dl>
-                <div>
-                  <dt>创作类型</dt>
-                  <dd>{{ creationPlanTypeName }}</dd>
-                </div>
-                <div>
-                  <dt>标题公式</dt>
-                  <dd>
-                    {{ creationPlan.title_formula?.code || '待补资料' }} ·
-                    {{ creationPlan.title_formula?.name || '—' }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>正文公式</dt>
-                  <dd>
-                    {{ creationPlan.body_formula?.code || '待补资料' }} ·
-                    {{ creationPlan.body_formula?.name || '—' }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>创作手法</dt>
-                  <dd>
-                    {{
-                      creationPlan.creation_methods
-                        ?.map((item) => `${item.code} · ${item.name}`)
-                        .join('、') || '—'
-                    }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>爆款参考</dt>
-                  <dd>
-                    {{
-                      creationPlan.reference?.title ||
-                      (creationPlanPreview?.requires_fact_extraction
-                        ? '事实抽取后按固定规则确定'
-                        : '没有同类型可填充资产')
-                    }}
-                  </dd>
-                </div>
-                <div>
-                  <dt>事实槽位</dt>
-                  <dd>{{ creationPlan.reference?.mapped_slots?.join('、') || '—' }}</dd>
-                </div>
-                <div>
-                  <dt>标准物料</dt>
-                  <dd>
-                    共 {{ creationMaterialSummary.total }} 项 · 当前就绪
-                    {{ creationMaterialSummary.ready }} 项 · 需审核
-                    {{ creationMaterialSummary.pendingReview }} 项
-                  </dd>
-                </div>
-                <div>
-                  <dt>质量门</dt>
-                  <dd>
-                    缺失 {{ creationMaterialSummary.missing }} 项 · 冲突
-                    {{ creationMaterialSummary.conflicts }} 项
-                  </dd>
-                </div>
-              </dl>
-              <a-alert
-                v-if="!creationPlanCanGenerate"
-                type="warning"
-                show-icon
-                message="创作计划尚未就绪"
-                :description="
-                  [
-                    ...(creationPlanGaps.missing_variable_codes || []).map(
-                      (code) => `缺少字段 ${code}`
-                    ),
-                    ...(creationPlanGaps.missing_evidence_types || []).map(
-                      (code) => `缺少 Evidence ${code}`
-                    ),
-                    ...(creationPlanGaps.conflicting_variable_codes || []).map(
-                      (code) => `字段冲突 ${code}`
-                    ),
-                    ...(!creationPlanGaps.eligible_reference_ids?.length
-                      ? ['没有同类型可填充且已审核的爆款资产']
-                      : [])
-                  ].join('；')
-                "
-              />
-              <a-alert
-                v-else-if="creationPlanPreview?.requires_fact_extraction"
-                type="info"
-                show-icon
-                message="启动后先做原文事实抽取"
-                :description="`将只从你的输入原文逐字提取：${(creationPlanGaps.missing_variable_codes || []).join('、')}；不会让模型选择策略。`"
-              />
-              <a-button v-if="!creationPlanCanGenerate" @click="loadCreationPlanPreview"
-                ><RefreshCw :size="15" />重新预检</a-button
+            <a-spin v-if="usesDeterministicPlan && briefLocked" :spinning="creationPlanLoading">
+              <section v-if="creationPlan" class="creation-plan-preview">
+                <header>
+                  <strong>创作计划预览</strong><span>{{ creationPlan.rule_version_id }}</span>
+                </header>
+                <dl>
+                  <div>
+                    <dt>创作类型</dt>
+                    <dd>{{ creationPlanTypeName }}</dd>
+                  </div>
+                  <div>
+                    <dt>标题公式</dt>
+                    <dd>
+                      {{ creationPlan.title_formula?.code || '待补资料' }} ·
+                      {{ creationPlan.title_formula?.name || '—' }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>正文公式</dt>
+                    <dd>
+                      {{ creationPlan.body_formula?.code || '待补资料' }} ·
+                      {{ creationPlan.body_formula?.name || '—' }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>创作手法</dt>
+                    <dd>
+                      {{
+                        creationPlan.creation_methods
+                          ?.map((item) => `${item.code} · ${item.name}`)
+                          .join('、') || '—'
+                      }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>爆款参考</dt>
+                    <dd>
+                      {{
+                        creationPlan.reference?.title ||
+                        (creationPlanPreview?.requires_fact_extraction
+                          ? '事实抽取后按固定规则确定'
+                          : '没有同类型可填充资产')
+                      }}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>事实槽位</dt>
+                    <dd>{{ creationPlan.reference?.mapped_slots?.join('、') || '—' }}</dd>
+                  </div>
+                  <div>
+                    <dt>标准物料</dt>
+                    <dd>
+                      共 {{ creationMaterialSummary.total }} 项 · 当前就绪
+                      {{ creationMaterialSummary.ready }} 项 · 需审核
+                      {{ creationMaterialSummary.pendingReview }} 项
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>质量门</dt>
+                    <dd>
+                      缺失 {{ creationMaterialSummary.missing }} 项 · 冲突
+                      {{ creationMaterialSummary.conflicts }} 项
+                    </dd>
+                  </div>
+                </dl>
+                <a-alert
+                  v-if="!creationPlanCanGenerate"
+                  type="warning"
+                  show-icon
+                  message="创作计划尚未就绪"
+                  :description="
+                    [
+                      ...(creationPlanGaps.missing_variable_codes || []).map(
+                        (code) => `缺少字段 ${code}`
+                      ),
+                      ...(creationPlanGaps.missing_evidence_types || []).map(
+                        (code) => `缺少 Evidence ${code}`
+                      ),
+                      ...(creationPlanGaps.conflicting_variable_codes || []).map(
+                        (code) => `字段冲突 ${code}`
+                      ),
+                      ...(!creationPlanGaps.eligible_reference_ids?.length
+                        ? ['没有同类型可填充且已审核的爆款资产']
+                        : [])
+                    ].join('；')
+                  "
+                />
+                <a-alert
+                  v-else-if="creationPlanPreview?.requires_fact_extraction"
+                  type="info"
+                  show-icon
+                  message="启动后先做原文事实抽取"
+                  :description="`将只从你的输入原文逐字提取：${(creationPlanGaps.missing_variable_codes || []).join('、')}；不会让模型选择策略。`"
+                />
+                <a-button v-if="!creationPlanCanGenerate" @click="loadCreationPlanPreview"
+                  ><RefreshCw :size="15" />重新预检</a-button
+                >
+              </section>
+            </a-spin>
+            <footer class="creation-submit-bar">
+              <div v-if="!isQuickMode" class="creation-model">
+                <label for="creation-model">生成模型</label>
+                <a-select
+                  id="creation-model"
+                  v-model:value="modelSpec"
+                  :disabled="creationSubmitting"
+                  :options="generationModelOptions"
+                />
+              </div>
+              <span
+                class="creation-save-status"
+                :class="{ 'save-error': store.saveStatus === 'error' }"
+                role="status"
               >
-            </section>
-          </a-spin>
-          <footer class="creation-submit-bar">
-            <div v-if="!isQuickMode" class="creation-model">
-              <label for="creation-model">生成模型</label>
-              <a-select
-                id="creation-model"
-                v-model:value="modelSpec"
-                :disabled="creationSubmitting"
-                :options="generationModelOptions"
-              />
-            </div>
-            <span
-              class="creation-save-status"
-              :class="{ 'save-error': store.saveStatus === 'error' }"
-              role="status"
-            >
-              {{ briefLocked ? '简报已锁定' : saveStatusLabel }}
-            </span>
-            <a-tooltip title="保存草稿">
+                {{ briefLocked ? '简报已锁定' : saveStatusLabel }}
+              </span>
+              <a-tooltip title="保存草稿">
+                <a-button
+                  class="creation-save-button"
+                  aria-label="保存草稿"
+                  :disabled="
+                    creationSubmitting ||
+                    quoteTestCaseTypeSyncing ||
+                    briefLocked ||
+                    materialSelectorLoading
+                  "
+                  @click="saveCreationDraft"
+                  ><Save :size="17"
+                /></a-button>
+              </a-tooltip>
               <a-button
-                class="creation-save-button"
-                aria-label="保存草稿"
-                :disabled="
-                  creationSubmitting ||
-                  quoteTestCaseTypeSyncing ||
-                  briefLocked ||
-                  materialSelectorLoading
-                "
-                @click="saveCreationDraft"
-                ><Save :size="17"
-              /></a-button>
-            </a-tooltip>
-            <a-button
-              :disabled="quoteTestCaseTypeSyncing || creationSubmitting || creationPlanLoading"
-              @click="submitContentOnlyCreation"
-              ><Sparkles :size="17" />新生成</a-button
-            >
-          </footer>
+                :disabled="quoteTestCaseTypeSyncing || creationSubmitting || creationPlanLoading"
+                @click="submitContentOnlyCreation"
+                ><Sparkles :size="17" />新生成</a-button
+              >
+            </footer>
           </template>
         </section>
 
@@ -4859,114 +4964,118 @@ const returnToContentCreation = async () => {
           </button>
         </aside>
         <div class="gallery-modal-content">
-        <div v-if="showingCaseFolders" class="case-folder-browser">
-          <div class="case-folder-toolbar">
-            <CaseGalleryStyleFilter v-model="caseStyleDraft" placeholder="请选择设计风格" />
-            <input
-              v-model="caseAddressDraft"
-              placeholder="请输入楼盘地址"
-              @keyup.enter="searchCaseFolders"
-            />
-            <a-button type="primary" @click="searchCaseFolders">查询</a-button>
-            <a-button type="primary" @click="resetCaseFolderQuery">重置</a-button>
+          <div v-if="showingCaseFolders" class="case-folder-browser">
+            <div class="case-folder-toolbar">
+              <CaseGalleryStyleFilter v-model="caseStyleDraft" placeholder="请选择设计风格" />
+              <input
+                v-model="caseAddressDraft"
+                placeholder="请输入楼盘地址"
+                @keyup.enter="searchCaseFolders"
+              />
+              <a-button type="primary" @click="searchCaseFolders">查询</a-button>
+              <a-button type="primary" @click="resetCaseFolderQuery">重置</a-button>
+            </div>
+            <div v-if="visibleCaseFolders.length" class="case-folder-grid">
+              <button
+                v-for="gallery in visibleCaseFolders"
+                :key="gallery.id"
+                type="button"
+                class="case-folder-card"
+                :title="gallery.name"
+                @click="openGallery(gallery.id)"
+              >
+                <span class="case-folder-icon"><Folder :size="20" /></span>
+                <span class="case-folder-copy">
+                  <strong>{{ gallery.name }}</strong>
+                  <small>{{ gallery.count || 0 }}张图片素材</small>
+                </span>
+              </button>
+            </div>
+            <a-empty v-else description="没有匹配的案例文件夹" />
           </div>
-          <div v-if="visibleCaseFolders.length" class="case-folder-grid">
+          <div v-else class="gallery-modal-images">
             <button
-              v-for="gallery in visibleCaseFolders"
-              :key="gallery.id"
+              v-if="
+                activeMaterialGalleryParent && isEnterpriseCaseGallery(activeMaterialGalleryParent)
+              "
               type="button"
-              class="case-folder-card"
-              :title="gallery.name"
-              @click="openGallery(gallery.id)"
+              class="gallery-modal-back"
+              @click="selectMaterialRoot(activeMaterialGalleryParent.id)"
             >
-              <span class="case-folder-icon"><Folder :size="20" /></span>
-              <span class="case-folder-copy">
-                <strong>{{ gallery.name }}</strong>
-                <small>{{ gallery.count || 0 }}张图片素材</small>
-              </span>
+              <ArrowLeft :size="15" />返回案例文件夹
             </button>
+            <div class="gallery-modal-heading">
+              <p>
+                {{
+                  compositionSlotIndex === null
+                    ? '选择图片后统一确认，第一张为封面原图。'
+                    : '可多选图片，从当前位置开始依次填入空位。'
+                }}
+              </p>
+              <span
+                >已选 {{ pendingImageItems.length }} 张 · 最多 {{ pendingImageLimit }} 张 · 共
+                {{ galleryImages.length }} 张</span
+              >
+            </div>
+            <div v-if="galleryImagesLoading" class="material-loading-row">
+              <LoaderCircle class="spin" :size="20" />正在加载当前图库
+            </div>
+            <div v-else-if="galleryImages.length" class="gallery-modal-grid">
+              <button
+                v-for="item in galleryImages"
+                :key="item.id"
+                type="button"
+                class="image-choice"
+                :class="{
+                  selected: pendingImageItems.some((selected) => selected.id === item.id),
+                  used: isGalleryImageUsed(item)
+                }"
+                :disabled="isGalleryImageUsed(item)"
+                :aria-pressed="pendingImageItems.some((selected) => selected.id === item.id)"
+                :aria-disabled="isGalleryImageUsed(item)"
+                @click="togglePendingImage(item)"
+              >
+                <span class="choice-preview">
+                  <img
+                    v-if="materialImageUrls[item.id]"
+                    :src="materialImageUrls[item.id]"
+                    :alt="item.name"
+                  />
+                  <Image v-else :size="22" />
+                  <span v-if="isGalleryImageUsed(item)" class="image-used-badge">已使用</span>
+                  <CheckCircle2
+                    v-else-if="pendingImageItems.some((selected) => selected.id === item.id)"
+                    class="choice-check"
+                    :size="20"
+                  />
+                </span>
+                <strong :title="item.name">{{ item.name }}</strong>
+              </button>
+            </div>
+            <a-empty v-else description="当前文件夹暂无可用图片" />
           </div>
-          <a-empty v-else description="没有匹配的案例文件夹" />
-        </div>
-        <div v-else class="gallery-modal-images">
-        <button
-          v-if="activeMaterialGalleryParent && isEnterpriseCaseGallery(activeMaterialGalleryParent)"
-          type="button"
-          class="gallery-modal-back"
-          @click="selectMaterialRoot(activeMaterialGalleryParent.id)"
-        >
-          <ArrowLeft :size="15" />返回案例文件夹
-        </button>
-        <div class="gallery-modal-heading">
-          <p>
-            {{
-              compositionSlotIndex === null
-                ? '选择图片后统一确认，第一张为封面原图。'
-                : '可多选图片，从当前位置开始依次填入空位。'
-            }}
-          </p>
-          <span
-            >已选 {{ pendingImageItems.length }} 张 · 最多 {{ pendingImageLimit }} 张 · 共
-            {{ galleryImages.length }} 张</span
-          >
-        </div>
-        <div v-if="galleryImagesLoading" class="material-loading-row">
-          <LoaderCircle class="spin" :size="20" />正在加载当前图库
-        </div>
-        <div v-else-if="galleryImages.length" class="gallery-modal-grid">
-          <button
-            v-for="item in galleryImages"
-            :key="item.id"
-            type="button"
-            class="image-choice"
-            :class="{
-              selected: pendingImageItems.some((selected) => selected.id === item.id),
-              used: isGalleryImageUsed(item)
-            }"
-            :disabled="isGalleryImageUsed(item)"
-            :aria-pressed="pendingImageItems.some((selected) => selected.id === item.id)"
-            :aria-disabled="isGalleryImageUsed(item)"
-            @click="togglePendingImage(item)"
-          >
-            <span class="choice-preview">
-              <img
-                v-if="materialImageUrls[item.id]"
-                :src="materialImageUrls[item.id]"
-                :alt="item.name"
-              />
-              <Image v-else :size="22" />
-              <span v-if="isGalleryImageUsed(item)" class="image-used-badge">已使用</span>
-              <CheckCircle2
-                v-else-if="pendingImageItems.some((selected) => selected.id === item.id)"
-                class="choice-check"
-                :size="20"
-              />
-            </span>
-            <strong :title="item.name">{{ item.name }}</strong>
-          </button>
-        </div>
-        <a-empty v-else description="当前文件夹暂无可用图片" />
-        </div>
-        <div class="gallery-modal-actions">
-          <a-button
-            v-if="pendingImageItems.length"
-            type="link"
-            danger
-            @click="pendingImageItems = []"
-          >
-            清除选择
-          </a-button>
-          <span />
-          <a-button @click="galleryModalOpen = false">取消</a-button>
-          <a-button
-            type="primary"
-            :loading="galleryImagesLoading"
-            :disabled="pendingGalleryImageUsed"
-            @click="confirmGalleryImages"
-          >
-            确认选择<span v-if="pendingImageItems.length">（{{ pendingImageItems.length }}）</span>
-          </a-button>
-        </div>
+          <div class="gallery-modal-actions">
+            <a-button
+              v-if="pendingImageItems.length"
+              type="link"
+              danger
+              @click="pendingImageItems = []"
+            >
+              清除选择
+            </a-button>
+            <span />
+            <a-button @click="galleryModalOpen = false">取消</a-button>
+            <a-button
+              type="primary"
+              :loading="galleryImagesLoading"
+              :disabled="pendingGalleryImageUsed"
+              @click="confirmGalleryImages"
+            >
+              确认选择<span v-if="pendingImageItems.length"
+                >（{{ pendingImageItems.length }}）</span
+              >
+            </a-button>
+          </div>
         </div>
       </div>
     </a-modal>

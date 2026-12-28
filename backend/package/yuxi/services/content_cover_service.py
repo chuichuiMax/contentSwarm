@@ -2064,9 +2064,14 @@ async def create_cover_generate_job(db: AsyncSession, user: User, payload: Cover
         )
     if str((payload.parameters or {}).get("cover_kind") or "") == "video":
         from yuxi.content_cover.image2_client import Image2Client
-        from yuxi.video.service import lock_video_cover_copy, video_cover_font_limits, video_cover_text_safe_zone
+        from yuxi.video.service import (
+            lock_video_cover_copy,
+            normalize_video_cover_prompt,
+            video_cover_font_limits,
+            video_cover_text_safe_zone,
+        )
 
-        prompt = lock_video_cover_copy(prompt, title=title, subtitle=subtitle)
+        prompt = lock_video_cover_copy(normalize_video_cover_prompt(prompt), title=title, subtitle=subtitle)
         prompt = (
             f"{prompt}\n\n"
             f"{video_cover_text_safe_zone(generated_size=Image2Client._provider_size(payload.size), output_size=payload.size)}\n"

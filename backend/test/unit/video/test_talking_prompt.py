@@ -7,6 +7,7 @@ from yuxi.video.subtitles import subtitle_windows_from_weights
 from yuxi.video.talking import (
     _talking_subtitle,
     ending_hold_text,
+    require_own_voice_text_limit,
     script_timing,
     portrait_voice_label,
     shot_weights,
@@ -14,6 +15,9 @@ from yuxi.video.talking import (
     storyboard_subtitle_cues,
     talking_narration_limit,
     talking_script_limit,
+    talking_style_script_rule,
+    talking_style_text,
+    with_talking_style_prompt,
 )
 from yuxi.video.talking_prompts import (
     PRESENCE_LIKENESS,
@@ -31,6 +35,26 @@ def test_storyboard_limit_is_1800():
     assert talking_script_limit(15, 1) == 1800
     assert talking_script_limit(15, 2) == 1800
     assert talking_narration_limit(15) == 120
+
+
+def test_own_voice_narration_limit_fits_cloned_speech():
+    assert talking_narration_limit(12) == 96
+    assert talking_narration_limit(12, own_voice=True) == 40
+    assert talking_narration_limit(15, own_voice=True) == 52
+    assert talking_narration_limit(25, own_voice=True) == 92
+
+
+def test_own_voice_text_over_limit_is_rejected():
+    require_own_voice_text_limit("客餐厅光线很好，住起来轻松。", 12)
+    long_text = (
+        "客餐厅以轻奢法式风格呈现，水晶吊灯与绿植共筑优雅氛围。"
+        "过渡区黑金大理石台面成为视觉焦点，精致而不张扬。"
+        "开放式布局搭配弧形吊顶与金属元素，通透且高级。"
+    )
+    with pytest.raises(HTTPException) as exc:
+        require_own_voice_text_limit(long_text, 12)
+    assert "40" in str(exc.value.detail)
+    assert "缩短后再生成" in str(exc.value.detail)
 
 
 def test_voiceover_prompt_fills_duration_and_storyboard():
@@ -73,6 +97,8 @@ def test_likeness_prompt_uses_portrait_voice_and_every_shot():
     assert "嘴唇动作与中文台词精准同步" in prompt
     assert "画外旁白" in prompt
     assert "纯空间空镜" in prompt
+    assert "身体不能穿过家具、墙面或台面" in prompt
+    assert "不要从沙发上走过" in prompt
     assert "古琴" not in prompt
     assert storyboard in prompt
 
@@ -80,8 +106,17 @@ def test_likeness_prompt_uses_portrait_voice_and_every_shot():
 def test_likeness_copy_introduces_the_house_and_voiceover_has_no_host():
     assert "亲口介绍房屋" in SEED_NARRATION[PRESENCE_LIKENESS]
     assert "不要写画外音" in SEED_NARRATION[PRESENCE_LIKENESS]
+    assert "推开这扇门" in SEED_NARRATION[PRESENCE_LIKENESS]
+    assert "推开这扇门" in SEED_NARRATION[PRESENCE_VOICEOVER]
     assert "每一个镜头都由这个人" in SEED_SCRIPT[PRESENCE_LIKENESS]
     assert "不要没有人的空镜" in SEED_SCRIPT[PRESENCE_LIKENESS]
+    assert "绕开沙发、茶几、桌椅和柜子" in SEED_SCRIPT[PRESENCE_LIKENESS]
+    assert "不要从家具或墙里穿过去" in SEED_SCRIPT[PRESENCE_LIKENESS]
+    assert "身体不能穿过家具、墙面或台面" in SEED_VIDEO[PRESENCE_LIKENESS]
+    assert "不要从沙发上走过" in SEED_VIDEO[PRESENCE_LIKENESS]
+    assert "讲解语速稍快、连贯" in SEED_VIDEO[PRESENCE_LIKENESS]
+    assert "绕开沙发" not in SEED_SCRIPT[PRESENCE_VOICEOVER]
+    assert "身体不能穿过家具" not in SEED_VIDEO[PRESENCE_VOICEOVER]
     assert "不要写讲解人出镜" in SEED_NARRATION[PRESENCE_VOICEOVER]
     assert "没有出镜人" in SEED_SCRIPT[PRESENCE_VOICEOVER]
 
@@ -141,8 +176,11 @@ def test_space_subtitles_replace_storyboard_lines():
     assert voice["weights"] == [3.0, 6.0]
     plain = _talking_subtitle(script, ["客厅", "主卧"], use_likeness=False, enabled=False)
     assert plain["lines"] == []
-    with pytest.raises(HTTPException):
-        _talking_subtitle(script, ["客厅", ""], use_likeness=False, enabled=True)
+    skipped = _talking_subtitle(script, ["客厅", ""], use_likeness=False, enabled=True)
+    assert skipped["enabled"] is False
+    assert skipped["requested"] is True
+    assert skipped["skip_reason"] == "有案例图没有识别出空间，未加字幕"
+    assert skipped["lines"] == []
 
 
 def test_same_space_name_stays_one_subtitle():
@@ -193,6 +231,36 @@ def test_storyboard_lines_share_time_by_shot_length():
     assert cues == [("带你看这套房子", 3.0), ("弧形沙发最出彩", 7.0)]
     assert subtitle_windows_from_weights([3, 7], 10) == [(0.0, 3.0), (3.0, 10.0)]
     assert storyboard_subtitle_cues("只有旁白没有台词") == []
+
+
+def test_talking_style_text_keeps_tag_prompt_sentences():
+    text = talking_style_text(
+        [
+            {"prompt_text": "镜头缓慢推近主体，保持画面稳定。"},
+            {"prompt_text": "节奏舒缓，镜头停留更久。"},
+            {"prompt_text": "镜头缓慢推近主体，保持画面稳定。"},
+            {"prompt_text": ""},
+        ]
+    )
+    assert text == "镜头缓慢推近主体，保持画面稳定。\n节奏舒缓，镜头停留更久。"
+
+
+def test_talking_style_goes_into_storyboard_and_video_prompt():
+    style = "镜头平稳横向移动，展示空间关系。\n以自然光为主，明暗过渡柔和。"
+    rule = talking_style_script_rule(style)
+    assert "每一镜的画面按下面风格写" in rule
+    assert "台词仍只介绍房屋" in rule
+    assert "不要切得太碎" in rule
+    assert "人物绕开家具，不要穿模" in rule
+    assert style in rule
+    prompt = with_talking_style_prompt("生成一条12秒口播。\n{分镜}", style)
+    assert prompt.startswith("生成一条12秒口播。")
+    assert "全片画面按下面风格拍摄" in prompt
+    assert "空间、材质和家具仍以参考图为准" in prompt
+    assert "身体不能穿过沙发、茶几或墙" in prompt
+    assert style in prompt
+    assert with_talking_style_prompt("原提示词", "") == "原提示词"
+    assert talking_style_script_rule("") == ""
 
 
 def test_likeness_video_prompt_requires_voice_token():

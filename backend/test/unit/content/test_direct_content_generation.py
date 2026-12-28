@@ -853,6 +853,7 @@ def test_cta_comment_keyword_follows_content_type():
     assert generation.cta_comment_keyword("CT01", "") == "案例"
     assert generation.cta_comment_keyword("CT06", "工艺施工展示") == "工艺"
     assert generation.cta_comment_keyword("", "开工") == "开工"
+    assert generation.cta_comment_keyword("CT08", "") == "开工"
     body = "想要同款思路的，评论区留言「江南」，客厅的几处做法我整理给你对照📋"
     assert generation.rewrite_cta_comment_keyword(body, "案例") == (
         "想要同款思路的，评论区留言「案例」，客厅的几处做法我整理给你对照📋"
@@ -1144,6 +1145,16 @@ def test_bound_content_type_knowledge_uses_the_selected_type():
         ],
     )
     assert names == ["工地工艺库"]
+
+    start_work_names = bound_content_type_knowledge_names(
+        "",
+        "开工",
+        [
+            {"name": "开工爆款库", "viral_content_type": "CT08"},
+            {"name": "工地工艺库", "viral_content_type": "CT06"},
+        ],
+    )
+    assert start_work_names == ["开工爆款库"]
 
 
 @pytest.mark.unit
@@ -1442,7 +1453,8 @@ async def test_case_share_generation_keeps_only_style_region_and_fixed_tags(monk
     prompt = content if isinstance(content, str) else "".join(part.get("text", "") for part in content if isinstance(part, dict))
     assert "只写一个大众化装修风格名称" in prompt
     assert "不要写线性灯、电视墙石材" in prompt
-    assert "这是装修案例分享" in prompt
+    assert "写居住感受和空间氛围，像人住进去后的体感" not in prompt
+    assert "即使用户生成提示词要求结合具体设计元素" in prompt
     assert "不要写工序、验收、收口节点、进场核对" in prompt
     assert "留言「案例」" in prompt
     assert "不要逐件描写构件拼法、灯具数量、桌面触感" in prompt

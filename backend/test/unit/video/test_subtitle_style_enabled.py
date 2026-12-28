@@ -45,6 +45,7 @@ async def test_update_settings_can_disable_one_subtitle_style(monkeypatch):
         subtitle_style_enabled={},
         audio_points=0,
         cover_points=8,
+        own_voice_enabled=True,
         token_per_point=1458,
         cover_model_name="qwen-image-3.0",
         cover_workspace_id="",
@@ -80,6 +81,77 @@ async def test_update_settings_can_disable_one_subtitle_style(monkeypatch):
     assert setting.subtitle_style_enabled["white-black"] is True
     yellow = next(item for item in saved["subtitle_styles"] if item["id"] == "yellow-black")
     assert yellow["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_update_settings_can_toggle_own_voice(monkeypatch):
+    setting = SimpleNamespace(own_voice_enabled=True, updated_at=None)
+
+    async def _setting(_db):
+        return setting
+
+    async def _catalog(_db, include_disabled=False):
+        del include_disabled
+        return {"own_voice_enabled": setting.own_voice_enabled}
+
+    class _Db:
+        async def flush(self):
+            return None
+
+    monkeypatch.setattr(service, "_setting", _setting)
+    monkeypatch.setattr(service, "get_catalog", _catalog)
+    saved = await service.update_settings(_Db(), {"own_voice_enabled": False})
+    assert setting.own_voice_enabled is False
+    assert saved["own_voice_enabled"] is False
+
+
+def test_settings_update_schema_keeps_own_voice_enabled():
+    from server.routers.video_router import VideoSettingsUpdate
+
+    payload = VideoSettingsUpdate(own_voice_enabled=False).model_dump(exclude_unset=True)
+    assert payload == {"own_voice_enabled": False}
+
+
+@pytest.mark.asyncio
+async def test_update_settings_can_toggle_subtitle_switch(monkeypatch):
+    setting = SimpleNamespace(subtitle_switch_enabled=False, updated_at=None)
+
+    async def _setting(_db):
+        return setting
+
+    async def _catalog(_db, include_disabled=False):
+        del include_disabled
+        return {"subtitle_switch_enabled": setting.subtitle_switch_enabled}
+
+    class _Db:
+        async def flush(self):
+            return None
+
+    monkeypatch.setattr(service, "_setting", _setting)
+    monkeypatch.setattr(service, "get_catalog", _catalog)
+    saved = await service.update_settings(_Db(), {"subtitle_switch_enabled": True})
+    assert setting.subtitle_switch_enabled is True
+    assert saved["subtitle_switch_enabled"] is True
+
+
+def test_settings_update_schema_keeps_subtitle_switch_enabled():
+    from server.routers.video_router import VideoSettingsUpdate
+
+    payload = VideoSettingsUpdate(subtitle_switch_enabled=True).model_dump(exclude_unset=True)
+    assert payload == {"subtitle_switch_enabled": True}
+
+
+def test_require_subtitle_switch_rejects_when_config_is_off():
+    setting = SimpleNamespace(subtitle_switch_enabled=False)
+    with pytest.raises(HTTPException) as caught:
+        service.require_subtitle_switch(setting, {"subtitle_enabled": True})
+    assert caught.value.status_code == 400
+    assert caught.value.detail == "视频字幕未开启"
+    service.require_subtitle_switch(setting, {"subtitle_enabled": False})
+    service.require_subtitle_switch(
+        SimpleNamespace(subtitle_switch_enabled=True),
+        {"subtitle_enabled": True},
+    )
 
 
 @pytest.mark.asyncio

@@ -36,10 +36,12 @@ def test_map_nrlx_to_ct_code_uses_default_mapping():
     assert map_nrlx_to_ct_code("NRLX0001", "工艺施工展示") == "CT06"
     assert map_nrlx_to_ct_code("NRLX0005", "装修案例分享") == "CT01"
     assert map_nrlx_to_ct_code("NRLX0007", "人设自荐") == "CT07"
+    assert map_nrlx_to_ct_code("NRLX0008", "开工") == "CT08"
 
 
 def test_map_nrlx_to_ct_code_falls_back_to_name():
     assert map_nrlx_to_ct_code("NRLX0099", "报价清单") == "CT02"
+    assert map_nrlx_to_ct_code("NRLX0099", "开工") == "CT08"
 
 
 def test_map_nrlx_to_ct_code_rejects_unknown_type():

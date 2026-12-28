@@ -22,10 +22,11 @@ content_process_standards = APIRouter(
 async def list_content_process_standards(
     keyword: str | None = Query(default=None),
     name: str | None = Query(default=None),
+    project_stage: str | None = Query(default=None),
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await list_process_standards(db, keyword, name)
+    return await list_process_standards(db, keyword, name, project_stage)
 
 
 @content_process_standards.post("")

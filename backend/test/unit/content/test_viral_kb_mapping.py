@@ -10,14 +10,14 @@ from yuxi.knowledge.base import KnowledgeBase
 from yuxi.services.content_viral_assets import require_viral_kb_type
 
 
-@pytest.mark.parametrize("value", [None, *[f"CT{i:02d}" for i in range(1, 8)]])
+@pytest.mark.parametrize("value", [None, *[f"CT{i:02d}" for i in range(1, 9)]])
 def test_single_creation_type_is_persistable(value):
     params = KnowledgeBase.normalize_additional_params({"viral_content_type": value, "auto_generate_questions": False})
     assert params["viral_content_type"] == value
     assert params["auto_generate_questions"] is False
 
 
-@pytest.mark.parametrize("value", ["", "CT08", "工种总价", ["CT03", "CT04"], {"type": "CT04"}, 4])
+@pytest.mark.parametrize("value", ["", "CT09", "工种总价", ["CT03", "CT04"], {"type": "CT04"}, 4])
 def test_invalid_or_multiple_creation_types_are_rejected(value):
     with pytest.raises(ValueError, match="一个有效创作类型"):
         KnowledgeBase.normalize_additional_params({"viral_content_type": value})

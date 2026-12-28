@@ -29,6 +29,7 @@ from server.routers.creative_style_router import creative_styles
 from server.routers.variable_router import content_variables
 from server.routers.business_variable_router import content_business_variables
 from server.routers.process_standard_router import content_process_standards
+from server.routers.project_stage_router import content_project_stages
 from server.routers.target_audience_router import content_target_audiences
 from server.routers.resident_population_router import content_resident_populations
 from server.routers.mp_router import mp
@@ -80,6 +81,7 @@ router.include_router(content_resident_populations)  # /api/content-resident-pop
 router.include_router(content_variables)  # /api/content-variables/* 业务参数配置
 router.include_router(content_business_variables)  # /api/content-business-variables/* 业务变量配置
 router.include_router(content_process_standards)  # /api/content-process-standards/* 工艺类型列表
+router.include_router(content_project_stages)  # /api/content-project-stages/* 项目阶段配置
 router.include_router(material_library)  # /api/material-library/* 素材库
 router.include_router(material_audiences)  # /api/material-audiences/* 企业图库受众
 router.include_router(material_integration)  # /api/integrations/material-library/* 素材库对外只读

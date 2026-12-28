@@ -431,7 +431,8 @@ def is_craft_content(content_type_code: str, content_type_name: str) -> bool:
 
 def is_start_work_content(content_type_code: str, content_type_name: str) -> bool:
     name = str(content_type_name or "").strip()
-    return name in START_WORK_CONTENT_NAMES or name.startswith("开工")
+    code = str(content_type_code or "").strip()
+    return name in START_WORK_CONTENT_NAMES or name.startswith("开工") or code == "CT08"
 
 
 def cta_comment_keyword(content_type_code: str, content_type_name: str) -> str:
@@ -694,7 +695,6 @@ def _direct_generation_prompt(
             "标签只写入 topics，不要写进正文，不要带 # 号。\n"
         )
         case_share_body_rule = (
-            "这是装修案例分享：写居住感受和空间氛围，像人住进去后的体感。"
             "即使用户生成提示词要求结合具体设计元素、颜色材质或逐一展开画面，也只保留整体印象；"
             "硬装最多点到一两处（例如暖调墙面、木作墙），不要逐件描写构件拼法、灯具数量、桌面触感、摆件细节。"
             "不要写成看图清单或室内杂志细部描写。"

@@ -55,7 +55,9 @@ class VideoModel(Base):
     def resolved_point_rates(self) -> dict[str, float]:
         from yuxi.video.pricing import resolve_point_rates
 
-        return resolve_point_rates(self.model_name or "", self.point_rates if isinstance(self.point_rates, dict) else {})
+        return resolve_point_rates(
+            self.model_name or "", self.point_rates if isinstance(self.point_rates, dict) else {}
+        )
 
 
 class VideoSetting(Base):
@@ -68,6 +70,8 @@ class VideoSetting(Base):
     subtitle_style_enabled = Column(JSON, nullable=False, default=dict)
     audio_points = Column(Float, nullable=False, default=0)
     cover_points = Column(Float, nullable=False, default=8)
+    own_voice_enabled = Column(Boolean, nullable=False, default=True)
+    subtitle_switch_enabled = Column(Boolean, nullable=False, default=False)
     token_per_point = Column(Float, nullable=False, default=1458)
     cover_model_name = Column(String(80), nullable=False, default="qwen-image-3.0")
     cover_workspace_id = Column(String(128), nullable=False, default="")
@@ -92,6 +96,25 @@ class VideoTag(Base):
             "group_code": self.group_code,
             "name": self.name,
             "prompt_text": self.prompt_text or "",
+            "enabled": bool(self.enabled),
+            "sort_order": self.sort_order,
+        }
+
+
+class VideoTagCombo(Base):
+    __tablename__ = "video_tag_combos"
+
+    id = Column(String(64), primary_key=True)
+    name = Column(String(80), nullable=False)
+    tag_ids = Column(JSON, nullable=False, default=list)
+    enabled = Column(Boolean, nullable=False, default=True)
+    sort_order = Column(Integer, nullable=False, default=0)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "tag_ids": list(self.tag_ids or []),
             "enabled": bool(self.enabled),
             "sort_order": self.sort_order,
         }
@@ -141,6 +164,30 @@ class VideoAudio(Base):
             "tag_ids": list(self.tag_ids or []),
             "owner_uid": self.owner_uid or "",
             "enabled": bool(self.enabled),
+            "created_at": format_utc_datetime(self.created_at),
+        }
+
+
+class VideoUserVoice(Base):
+    """用户上传并复刻过的本人声纹。下次口播可直接选用。"""
+
+    __tablename__ = "video_user_voices"
+
+    id = Column(String(64), primary_key=True)
+    owner_uid = Column(String(64), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    bucket_name = Column(String(120), nullable=False)
+    object_name = Column(Text, nullable=False)
+    voice_id = Column(String(160), nullable=False)
+    target_model = Column(String(80), nullable=False)
+    duration_seconds = Column(Float, nullable=False, default=0)
+    created_at = Column(DateTime, default=utc_now_naive)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "duration_seconds": float(self.duration_seconds or 0),
             "created_at": format_utc_datetime(self.created_at),
         }
 
@@ -251,11 +298,15 @@ class VideoJob(Base):
             "script": request.get("script") or "",
             "requirements": request.get("requirements") or "",
             "use_likeness": bool(request.get("use_likeness")),
+            "use_own_voice": bool(request.get("use_own_voice")),
             "portrait": request.get("portrait") or None,
             "case_images": request.get("case_images") or [],
             "spaces": request.get("spaces") or [],
             "subtitle": request.get("subtitle"),
             "tags": request.get("tags") or [],
+            "combo_id": request.get("combo_id") or "",
+            "combo_name": request.get("combo_name") or "",
+            "tag_ids": request.get("tag_ids") or [],
             "options": request.get("options") or {},
             "image_ids": request.get("image_ids") or [],
             "images": request.get("images") or [],

@@ -21,6 +21,7 @@ from yuxi.storage.postgres.models_content import ContentCoverAsset
 from yuxi.storage.postgres.models_video import VideoAudio, VideoJob, VideoModel, VideoSetting
 from yuxi.utils import logger
 from yuxi.utils.datetime_utils import utc_now_naive
+from yuxi.video.cover_overflow import VideoCoverOverflowError, next_video_cover_fonts_after_overflow
 from yuxi.video.cover_overflow import VideoCoverOverflowError
 from yuxi.video.qwen_image_client import QwenImageError, edit_image
 from yuxi.video.subtitles import burn_subtitle_video
@@ -472,6 +473,51 @@ async def _mux_audio(video_bytes: bytes, audio_id: str) -> tuple[bytes, bool]:
         _, stderr = await process.communicate()
         if process.returncode != 0 or not output_path.exists():
             logger.warning("video audio mux skipped: %s", stderr.decode("utf-8", errors="ignore")[-400:])
+            return video_bytes, False
+        return output_path.read_bytes(), True
+
+
+async def _mux_narration(video_bytes: bytes, narration_audio: dict) -> tuple[bytes, bool]:
+    bucket_name = str(narration_audio.get("bucket_name") or "")
+    object_name = str(narration_audio.get("object_name") or "")
+    if not bucket_name or not object_name:
+        return video_bytes, False
+    storage = get_minio_client()
+    audio_bytes = await storage.adownload_file(bucket_name, object_name)
+    with tempfile.TemporaryDirectory() as folder:
+        video_path = Path(folder) / "video.mp4"
+        audio_path = Path(folder) / "narration.wav"
+        output_path = Path(folder) / "out.mp4"
+        video_path.write_bytes(video_bytes)
+        audio_path.write_bytes(audio_bytes)
+        command = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(video_path),
+            "-i",
+            str(audio_path),
+            "-filter_complex",
+            "[1:a]apad[a]",
+            "-map",
+            "0:v:0",
+            "-map",
+            "[a]",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-shortest",
+            "-movflags",
+            "+faststart",
+            str(output_path),
+        ]
+        process = await asyncio.create_subprocess_exec(
+            *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        _, stderr = await process.communicate()
+        if process.returncode != 0 or not output_path.exists():
+            logger.warning("talking own voice mux failed: %s", stderr.decode("utf-8", errors="ignore")[-400:])
             return video_bytes, False
         return output_path.read_bytes(), True
 

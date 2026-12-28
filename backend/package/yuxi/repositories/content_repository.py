@@ -756,6 +756,8 @@ class ContentRepository:
         page: int,
         page_size: int,
         status: str | None = None,
+        statuses: list[str] | None = None,
+        current_stage: str | None = None,
         generated_only: bool = False,
         service_entry: str | None = None,
         owner_uid: str | None = None,
@@ -767,8 +769,12 @@ class ContentRepository:
             filters.append(ContentTask.tenant_id == str(user.department_id))
         elif user.role != "superadmin":
             filters.append(ContentTask.created_by == str(user.uid))
-        if status:
+        if statuses:
+            filters.append(ContentTask.status.in_(statuses))
+        elif status:
             filters.append(ContentTask.status == status)
+        if current_stage:
+            filters.append(ContentTask.current_stage == current_stage)
         if generated_only:
             filters.append(select(ContentArtifact.id).where(ContentArtifact.task_id == ContentTask.id).exists())
         if service_entry:

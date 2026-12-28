@@ -12,7 +12,9 @@ export const CONTENT_TYPE_NAME_TO_CODE = {
   装修知识科普: 'CT06',
   知识科普: 'CT06',
   人设自荐: 'CT07',
-  装修人设自荐: 'CT07'
+  装修人设自荐: 'CT07',
+  开工: 'CT08',
+  开工记录: 'CT08'
 }
 
 export const CREATION_TYPE_NAMES = {
@@ -22,7 +24,8 @@ export const CREATION_TYPE_NAMES = {
   CT04: '装修省钱攻略',
   CT05: '施工报价',
   CT06: '工艺施工展示',
-  CT07: '人设自荐'
+  CT07: '人设自荐',
+  CT08: '开工'
 }
 
 export const CREATION_TYPE_OPTIONS = Object.entries(CREATION_TYPE_NAMES).map(([value, label]) => ({

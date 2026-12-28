@@ -118,7 +118,7 @@ def title_rule_instructions() -> str:
     if not descriptions:
         return ""
     descriptions.append(
-        "标题必须是读得通、顺口的完整句子，动作对象不能省略；写身体感受时要写清部位；"
+        "标题必须是读得通、顺口的完整句子，动作对象不能省略；"
         "不要写「做完整面木饰面」这类拗口堆砌"
     )
     return "文案限制：" + "；".join(descriptions) + "。"

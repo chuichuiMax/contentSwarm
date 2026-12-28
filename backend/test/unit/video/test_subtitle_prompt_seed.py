@@ -63,7 +63,7 @@ def test_compose_video_prompt_appends_only_when_switch_is_set():
     assert "字幕文字" not in off
     on = compose_video_prompt("保持空间", subtitle_enabled=True, subtitle_text="客厅采光很好", render_prompt=render)
     assert on.startswith("保持空间")
-    assert "不要出现任何文字、字幕或标题" in on
+    assert "不要出现任何文字、字幕、标题或水印" in on
     assert "字幕文字" not in on
     assert "不得改字、漏字" not in on
     assert recognize not in on

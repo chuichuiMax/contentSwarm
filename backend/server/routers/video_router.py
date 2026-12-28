@@ -9,6 +9,7 @@ from yuxi.utils import logger
 from yuxi.video import service
 from yuxi.video import talking
 from yuxi.video import talking_prompts
+from yuxi.video import own_voice
 
 video = APIRouter(prefix="/video", tags=["video"])
 mp_video = APIRouter(prefix="/mp/video", tags=["mp-video"])
@@ -21,6 +22,8 @@ class VideoSettingsUpdate(BaseModel):
     subtitle_style_enabled: dict[str, bool] | None = None
     audio_points: float | None = None
     cover_points: float | None = None
+    own_voice_enabled: bool | None = None
+    subtitle_switch_enabled: bool | None = None
     token_per_point: float | None = None
     cover_model_name: str | None = None
     cover_workspace_id: str | None = None
@@ -48,6 +51,13 @@ class VideoTagUpdate(BaseModel):
     sort_order: int = 0
 
 
+class VideoTagComboUpdate(BaseModel):
+    name: str
+    tag_ids: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    sort_order: int = 0
+
+
 class VideoAudioUpdate(BaseModel):
     name: str | None = None
     tag_names: list[str] | None = None
@@ -70,6 +80,7 @@ class VideoCreateRequest(BaseModel):
     image_ids: list[str] = Field(default_factory=list)
     image_roles: dict[str, str] = Field(default_factory=dict)
     tag_ids: list[str] = Field(default_factory=list)
+    combo_id: str = ""
     duration: str | None = None
     aspect: str | None = None
     clarity: str | None = None
@@ -98,13 +109,16 @@ class TalkingNarrationRequest(BaseModel):
     duration: str | int = 15
     requirements: str = ""
     use_likeness: bool = False
+    use_own_voice: bool = False
 
 
 class TalkingScriptRequest(BaseModel):
     narration: str = ""
     use_likeness: bool = False
+    use_own_voice: bool = False
     duration: str | int = 15
     image_count: int = 1
+    tag_ids: list[str] = Field(default_factory=list)
 
 
 class TalkingJobRequest(BaseModel):
@@ -123,6 +137,9 @@ class TalkingJobRequest(BaseModel):
     cover_title: str = ""
     cover_subtitle: str = ""
     cover_image_id: str = ""
+    use_own_voice: bool = False
+    own_voice_id: str = ""
+    tag_ids: list[str] = Field(default_factory=list)
 
 
 class TalkingPromptUpdate(BaseModel):
@@ -239,6 +256,38 @@ async def update_tag(
 ):
     del current_user
     return await service.save_tag(db, payload.model_dump(), tag_id)
+
+
+@video.post("/config/tag-combos")
+async def create_tag_combo(
+    payload: VideoTagComboUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    return await service.save_tag_combo(db, payload.model_dump())
+
+
+@video.put("/config/tag-combos/{combo_id}")
+async def update_tag_combo(
+    combo_id: str,
+    payload: VideoTagComboUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    return await service.save_tag_combo(db, payload.model_dump(), combo_id)
+
+
+@video.delete("/config/tag-combos/{combo_id}")
+async def remove_tag_combo(
+    combo_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_admin_user),
+):
+    del current_user
+    await service.delete_tag_combo(db, combo_id)
+    return {"ok": True}
 
 
 @video.post("/config/options")
@@ -378,6 +427,42 @@ def _talking_owner(current_user: User) -> str | None:
     return None if current_user.role in {"admin", "superadmin"} else current_user.uid
 
 
+@video.get("/talking/voices")
+async def talking_voices(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    return {"items": await own_voice.list_user_voices(db, owner_uid=current_user.uid)}
+
+
+@video.post("/talking/voices")
+async def upload_talking_voice(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    data = await file.read()
+    item = await own_voice.save_user_voice(
+        db,
+        owner_uid=current_user.uid,
+        data=data,
+        filename=file.filename or "voice.mp3",
+    )
+    await db.commit()
+    return item
+
+
+@video.delete("/talking/voices/{voice_id}")
+async def delete_talking_voice(
+    voice_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    await own_voice.delete_user_voice(db, owner_uid=current_user.uid, voice_pk=voice_id)
+    await db.commit()
+    return {"ok": True}
+
+
 @video.post("/talking/narration")
 async def talking_narration(
     payload: TalkingNarrationRequest,
@@ -493,13 +578,45 @@ async def create_jobs(
 async def jobs(
     status: str | None = None,
     kind: str = "production",
+    page: int = 1,
+    page_size: int = 20,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_required_user),
 ):
     owner = None if current_user.role in {"admin", "superadmin"} else current_user.uid
     if kind not in {"production", "talking", "all"}:
         kind = "production"
-    return {"jobs": await service.list_jobs(db, owner_uid=owner, status=status, kind=kind)}
+    page = max(1, page)
+    page_size = min(50, max(1, page_size))
+    rows = await service.list_jobs(
+        db,
+        owner_uid=owner,
+        status=status,
+        kind=kind,
+        limit=page_size + 1,
+        offset=(page - 1) * page_size,
+        card=True,
+    )
+    return {
+        "jobs": rows[:page_size],
+        "page": page,
+        "page_size": page_size,
+        "has_more": len(rows) > page_size,
+    }
+
+
+@video.get("/jobs/{job_id}")
+async def job_detail(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_required_user),
+):
+    return await service.get_job(
+        db,
+        job_id,
+        actor_uid=current_user.uid,
+        is_admin=current_user.role in {"admin", "superadmin"},
+    )
 
 
 @video.post("/jobs/{job_id}/regenerate")
@@ -648,6 +765,39 @@ async def mp_create_jobs(
             except Exception:
                 logger.exception("mp video cover failure mark failed: %s", job["id"])
     return {"jobs": jobs}
+
+
+@mp_video.get("/talking/voices")
+async def mp_talking_voices(db: AsyncSession = Depends(get_db), user: User = Depends(_mp_user)):
+    return {"items": await own_voice.list_user_voices(db, owner_uid=user.uid)}
+
+
+@mp_video.post("/talking/voices")
+async def mp_upload_talking_voice(
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_mp_user),
+):
+    data = await file.read()
+    item = await own_voice.save_user_voice(
+        db,
+        owner_uid=user.uid,
+        data=data,
+        filename=file.filename or "voice.mp3",
+    )
+    await db.commit()
+    return item
+
+
+@mp_video.delete("/talking/voices/{voice_id}")
+async def mp_delete_talking_voice(
+    voice_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(_mp_user),
+):
+    await own_voice.delete_user_voice(db, owner_uid=user.uid, voice_pk=voice_id)
+    await db.commit()
+    return {"ok": True}
 
 
 @mp_video.post("/talking/jobs")

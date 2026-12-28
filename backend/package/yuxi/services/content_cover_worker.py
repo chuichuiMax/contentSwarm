@@ -273,6 +273,20 @@ async def _store_outputs(job: ContentCoverJob, outputs: list[bytes]) -> list[str
                     title=_output_title_overlay(job),
                     site_header=_site_header_overlay(job),
                 )
+                parameters = (job.request_json or {}).get("parameters") or {}
+                if (
+                    str(parameters.get("cover_kind") or "") == "video"
+                    or str(parameters.get("video_job_id") or "").strip()
+                ):
+                    from yuxi.video.cover_overflow import (
+                        VideoCoverOverflowError,
+                        assert_video_cover_text_inside_safe_zone,
+                    )
+
+                    try:
+                        await asyncio.to_thread(assert_video_cover_text_inside_safe_zone, normalized)
+                    except VideoCoverOverflowError as exc:
+                        raise CoverRenderError(str(exc)) from exc
                 asset_id = f"cca_{uuid.uuid4().hex}"
                 object_name = f"content-covers/{job.owner_uid}/{job.id}/output-{index + 1}.png"
                 uploaded = await get_minio_client().aupload_file(
@@ -688,6 +702,67 @@ async def _finalize_style_reference(
         unmapped="blank",
     )
     return await render_and_check(clean_image, reference_analysis, copy_plan, clean_image, "reference_layout")
+
+
+async def _refit_video_cover_outputs(
+    job: ContentCoverJob,
+    outputs: list[bytes],
+    image2_config: Image2Config | None,
+) -> list[bytes]:
+    request = dict(job.request_json or {})
+    parameters = request.get("parameters") or {}
+    if str(parameters.get("cover_kind") or "") != "video" and not str(parameters.get("video_job_id") or "").strip():
+        return outputs
+    if not outputs:
+        return outputs
+    from yuxi.video.cover_overflow import VideoCoverOverflowError, next_video_cover_fonts_after_overflow
+    from yuxi.video.service import replace_video_cover_font_limits, video_cover_font_sizes
+
+    title = str(request.get("title") or "").strip()
+    subtitle = str(request.get("subtitle") or "").strip()
+    title_px, subtitle_px = video_cover_font_sizes(title=title, subtitle=subtitle)
+    if title_px < 40 or subtitle_px < 40:
+        raise CoverRenderError("封面文字按比例缩小后仍小于 40 号，无法生成")
+    requested_size = COVER_SIZES.get(request.get("size") or "")
+    target_size = (requested_size["width"], requested_size["height"]) if requested_size is not None else None
+    current = outputs
+    for _attempt in range(3):
+        normalized, _width, _height = _normalize_output(
+            current[0],
+            target_size=target_size,
+            title=_output_title_overlay(job),
+            site_header=_site_header_overlay(job),
+        )
+        try:
+            shrunk = await asyncio.to_thread(
+                next_video_cover_fonts_after_overflow,
+                normalized,
+                title=title,
+                subtitle=subtitle,
+                title_px=title_px,
+                subtitle_px=subtitle_px,
+            )
+        except VideoCoverOverflowError as exc:
+            raise CoverRenderError(str(exc)) from exc
+        if shrunk is None:
+            return current
+        title_px, subtitle_px = shrunk
+        request["prompt"] = (
+            replace_video_cover_font_limits(
+                str(request.get("prompt") or ""),
+                title=title,
+                subtitle=subtitle,
+                title_px=title_px,
+                subtitle_px=subtitle_px,
+            )
+            + "\n\n上一张封面的文字越出了安全区。请按上面的字号重画，"
+            + "并把标题和副标题整体移到安全区以内，四边留出空隙，不要贴边。"
+        )
+        job.request_json = request
+        current = await _run_image2(job, image2_config)
+        if not current:
+            raise CoverRenderError("封面文字按比例缩小后仍超出安全区")
+    raise CoverRenderError("封面文字按比例缩小后仍超出安全区")
 
 
 async def _run_image2(job: ContentCoverJob, image2_config: Image2Config | None = None) -> list[bytes]:
@@ -1111,6 +1186,7 @@ async def process_content_cover_job(ctx: dict, job_id: str) -> None:
             image2_config = await _load_image2_config(job.owner_uid)
             async with image2_concurrency_limiter.slot(IMAGE2_SHARED_OWNER_UID, image2_config.max_concurrent):
                 outputs = await _run_image2(job, image2_config)
+                outputs = await _refit_video_cover_outputs(job, outputs, image2_config)
         await _check_cancelled(job_id)
         await _set_job(job_id, status="saving", progress=92)
         await _check_cancelled(job_id)

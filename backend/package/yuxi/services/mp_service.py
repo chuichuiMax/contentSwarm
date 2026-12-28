@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from yuxi.content.catalog import CONTENT_TYPES
-from yuxi.content.generation import DEFAULT_DIRECT_GENERATION_PROMPT
+from yuxi.content.generation import DEFAULT_DIRECT_GENERATION_PROMPT, is_start_work_content
 from yuxi.content.mp_studio_direct import (
     MP_DECORATION_DIRECT_UI,
     build_mp_decoration_direct_defaults,
@@ -80,9 +80,11 @@ from yuxi.services.material_library_service import (
 )
 from yuxi.services.mp_works_logic import visible_work_items
 from yuxi.services.process_standard_service import (
+    list_enabled_process_catalog,
     list_enabled_process_names_by_type,
     list_enabled_process_type_names,
 )
+from yuxi.services.project_stage_service import list_project_stage_names
 from yuxi.services.resident_population_service import list_enabled_resident_population_names
 from yuxi.services.run_queue_service import get_redis_client, list_run_stream_events
 from yuxi.services.target_audience_service import list_enabled_target_audience_names
@@ -101,6 +103,8 @@ def _mp_thumbnail_presign_days() -> int:
         return max(1, min(7, int(os.getenv("MP_THUMBNAIL_PRESIGN_DAYS", "1"))))
     except ValueError:
         return 1
+
+
 from yuxi.storage.minio.client import StorageError, get_minio_client
 from yuxi.storage.postgres.models_business import Department, User
 from yuxi.storage.postgres.models_content import ContentArtifact, ContentEmployee, ContentMpFavorite, ContentTask
@@ -118,15 +122,52 @@ NRLX_TO_CT = {
     "NRLX0005": "CT01",
     "NRLX0006": "CT06",
     "NRLX0007": "CT07",
+    "NRLX0008": "CT08",
 }
 NAME_TO_CT = CONTENT_TYPE_NAME_TO_DIRECTION
 FRAME_AREA_PRICING: tuple[dict[str, Any], ...] = (
-    {"value": "50-70㎡", "label": "50-70㎡", "min": 50, "max": 70, "quotes": {"基础": "4-5万", "木制品": "2-3万", "主材": "2-3万"}},
-    {"value": "90-110㎡", "label": "90-110㎡", "min": 90, "max": 110, "quotes": {"基础": "7-8万", "木制品": "3-4万", "主材": "4-5万"}},
-    {"value": "110-130㎡", "label": "110-130㎡", "min": 110, "max": 130, "quotes": {"基础": "9-11万", "木制品": "4-5万", "主材": "5-6万"}},
-    {"value": "130-150㎡", "label": "130-150㎡", "min": 130, "max": 150, "quotes": {"基础": "11-12万", "木制品": "5-6万", "主材": "6-7万"}},
-    {"value": "150-200㎡", "label": "150-200㎡", "min": 150, "max": 200, "quotes": {"基础": "15-18万", "木制品": "6-8万", "主材": "7-8万"}},
-    {"value": "200-300㎡", "label": "200-300㎡", "min": 200, "max": 300, "quotes": {"基础": "20-30万", "木制品": "9-11万", "主材": "8-10万"}},
+    {
+        "value": "50-70㎡",
+        "label": "50-70㎡",
+        "min": 50,
+        "max": 70,
+        "quotes": {"基础": "4-5万", "木制品": "2-3万", "主材": "2-3万"},
+    },
+    {
+        "value": "90-110㎡",
+        "label": "90-110㎡",
+        "min": 90,
+        "max": 110,
+        "quotes": {"基础": "7-8万", "木制品": "3-4万", "主材": "4-5万"},
+    },
+    {
+        "value": "110-130㎡",
+        "label": "110-130㎡",
+        "min": 110,
+        "max": 130,
+        "quotes": {"基础": "9-11万", "木制品": "4-5万", "主材": "5-6万"},
+    },
+    {
+        "value": "130-150㎡",
+        "label": "130-150㎡",
+        "min": 130,
+        "max": 150,
+        "quotes": {"基础": "11-12万", "木制品": "5-6万", "主材": "6-7万"},
+    },
+    {
+        "value": "150-200㎡",
+        "label": "150-200㎡",
+        "min": 150,
+        "max": 200,
+        "quotes": {"基础": "15-18万", "木制品": "6-8万", "主材": "7-8万"},
+    },
+    {
+        "value": "200-300㎡",
+        "label": "200-300㎡",
+        "min": 200,
+        "max": 300,
+        "quotes": {"基础": "20-30万", "木制品": "9-11万", "主材": "8-10万"},
+    },
     {
         "value": "300㎡以上",
         "label": "300㎡以上",
@@ -466,9 +507,7 @@ def match_frame_area_pricing(frame_area: str) -> dict[str, Any] | None:
         return None
     number = float(matched.group(1))
     hits = [
-        item
-        for item in FRAME_AREA_PRICING
-        if number >= item["min"] and (item["max"] is None or number <= item["max"])
+        item for item in FRAME_AREA_PRICING if number >= item["min"] and (item["max"] is None or number <= item["max"])
     ]
     if not hits:
         return None
@@ -1154,16 +1193,12 @@ async def get_form_schema(
     requires_content_type = service_entry == "装修家居"
     decoration = requires_content_type
     target_audiences = (
-        await _form_schema_section_safe(
-            "target_audiences", lambda: list_enabled_target_audience_names(db), []
-        )
+        await _form_schema_section_safe("target_audiences", lambda: list_enabled_target_audience_names(db), [])
         if decoration
         else []
     )
     resident_populations = (
-        await _form_schema_section_safe(
-            "resident_populations", lambda: list_enabled_resident_population_names(db), []
-        )
+        await _form_schema_section_safe("resident_populations", lambda: list_enabled_resident_population_names(db), [])
         if decoration
         else []
     )
@@ -1173,17 +1208,26 @@ async def get_form_schema(
         else []
     )
     process_names_by_type = (
-        await _form_schema_section_safe(
-            "process_names_by_type", lambda: list_enabled_process_names_by_type(db), {}
-        )
+        await _form_schema_section_safe("process_names_by_type", lambda: list_enabled_process_names_by_type(db), {})
         if decoration
         else {}
+    )
+    process_catalog = (
+        await _form_schema_section_safe("process_catalog", lambda: list_enabled_process_catalog(db), [])
+        if decoration
+        else []
+    )
+    project_stages = (
+        await _form_schema_section_safe("project_stages", lambda: list_project_stage_names(db), [])
+        if decoration
+        else []
     )
     select_options = catalog_select_options(
         target_audiences=target_audiences,
         resident_populations=resident_populations,
         process_types=process_types,
         process_names_by_type=process_names_by_type,
+        project_stages=project_stages,
     )
     if requires_content_type:
         for content_type in types:
@@ -1207,9 +1251,7 @@ async def get_form_schema(
             select_options=select_options,
         )
     covers = (
-        await _form_schema_section_safe(
-            "cover_templates", lambda: _list_enabled_cover_template_payloads(db), []
-        )
+        await _form_schema_section_safe("cover_templates", lambda: _list_enabled_cover_template_payloads(db), [])
         if decoration
         else []
     )
@@ -1245,11 +1287,12 @@ async def get_form_schema(
         if service_entry == "装修家居"
         else [],
         "design_styles": list(DESIGN_STYLES) if service_entry == "装修家居" else [],
-        "project_stages": (list(FIELD_SELECT_OPTIONS["项目阶段"]) if service_entry == "装修家居" else []),
+        "project_stages": project_stages,
         "target_audiences": target_audiences,
         "resident_populations": resident_populations,
         "process_types": process_types,
         "process_names_by_type": process_names_by_type,
+        "process_catalog": process_catalog,
         "regions": list(REGIONS),
         "region_tree": [{"city": city, "districts": list(districts)} for city, districts in REGION_TREE],
         "cover_templates": covers,
@@ -1614,6 +1657,7 @@ async def compile_brief(db: AsyncSession, ctx: MpContext, payload: MpCompileBrie
     )
     process_types = await list_enabled_process_type_names(db) if payload.service_entry == "装修家居" else []
     process_names_by_type = await list_enabled_process_names_by_type(db) if payload.service_entry == "装修家居" else {}
+    project_stages = await list_project_stage_names(db) if payload.service_entry == "装修家居" else []
     form_fields = configured_business_variable_fields(
         (await list_business_variables(db))["business_variables"],
         service_entry=payload.service_entry,
@@ -1624,6 +1668,7 @@ async def compile_brief(db: AsyncSession, ctx: MpContext, payload: MpCompileBrie
             resident_populations=resident_populations,
             process_types=process_types,
             process_names_by_type=process_names_by_type,
+            project_stages=project_stages,
         ),
     )
     for field in form_fields:
@@ -1753,7 +1798,7 @@ async def compile_brief(db: AsyncSession, ctx: MpContext, payload: MpCompileBrie
             task_id,
             ContentDirectGenerateCreate(
                 request_id=str(uuid.uuid4()),
-                viral_asset_id=viral_asset_id,
+                viral_asset_id=viral_asset_id or None,
                 generation_prompt=str(merged_form_values.get("generation_prompt") or DEFAULT_DIRECT_GENERATION_PROMPT),
                 user_request=str(merged_form_values.get("user_request") or ""),
                 creative_style=merged_form_values.get("creative_style"),
@@ -1781,17 +1826,20 @@ async def get_task(db: AsyncSession, ctx: MpContext, task_id: str) -> dict[str, 
 async def start_run(db: AsyncSession, ctx: MpContext, task_id: str, payload: MpRunCreatePayload) -> dict[str, Any]:
     request_id = payload.request_id or str(uuid.uuid4())
     task_result = await get_content_task(db, ctx.user, task_id)
-    brief = task_result["task"].get("brief") or {}
+    task = task_result["task"]
+    brief = task.get("brief") or {}
     form_values = brief.get("form_values") or {}
     viral_asset_id = str(form_values.get("viral_asset_id") or "").strip()
-    if viral_asset_id:
+    content_type_code = str(task.get("content_type_code") or "")
+    content_type_name = str(form_values.get("mp_content_type_name") or "")
+    if viral_asset_id or is_start_work_content(content_type_code, content_type_name):
         direct = await create_direct_content_run(
             db,
             ctx.user,
             task_id,
             ContentDirectGenerateCreate(
                 request_id=request_id,
-                viral_asset_id=viral_asset_id,
+                viral_asset_id=viral_asset_id or None,
                 model_spec=payload.model_spec,
                 user_request=str(brief.get("user_request") or form_values.get("user_request") or ""),
                 generation_prompt=str(form_values.get("generation_prompt") or DEFAULT_DIRECT_GENERATION_PROMPT),

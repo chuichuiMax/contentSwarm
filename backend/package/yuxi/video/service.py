@@ -18,6 +18,9 @@ from yuxi.storage.postgres.models_business import Department, User
 from yuxi.services.material_watermark import gallery_watermark_covers
 from yuxi.storage.postgres.models_content import ContentCoverAsset, ContentCoverJob, ContentMaterialCategory
 from yuxi.video.watermark import NO_SOURCE_WATERMARK
+from yuxi.services.material_watermark import gallery_watermark_covers
+from yuxi.storage.postgres.models_content import ContentCoverAsset, ContentMaterialCategory
+from yuxi.video.watermark import NO_SOURCE_WATERMARK
 from yuxi.storage.postgres.models_video import (
     VideoAudio,
     VideoJob,
@@ -295,6 +298,48 @@ async def ensure_video_schema(db: AsyncSession) -> None:
 
 
 async def ensure_video_defaults(db: AsyncSession) -> None:
+    await db.execute(text("ALTER TABLE IF EXISTS video_audios ADD COLUMN IF NOT EXISTS owner_uid VARCHAR(64)"))
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_points DOUBLE PRECISION NOT NULL DEFAULT 8"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings "
+            "ADD COLUMN IF NOT EXISTS own_voice_enabled BOOLEAN NOT NULL DEFAULT TRUE"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings "
+            "ADD COLUMN IF NOT EXISTS subtitle_switch_enabled BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_model_name VARCHAR(80) NOT NULL DEFAULT 'qwen-image-3.0'"
+        )
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_workspace_id VARCHAR(128) NOT NULL DEFAULT ''"
+        )
+    )
+    await db.execute(
+        text("ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_api_key TEXT NOT NULL DEFAULT ''")
+    )
+    await db.execute(
+        text(
+            "ALTER TABLE IF EXISTS video_settings ADD COLUMN IF NOT EXISTS cover_region VARCHAR(32) NOT NULL DEFAULT 'cn-beijing'"
+        )
+    )
+    await db.execute(
+        text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS base_url VARCHAR(512) NOT NULL DEFAULT ''")
+    )
+    await db.execute(
+        text("ALTER TABLE IF EXISTS video_models ADD COLUMN IF NOT EXISTS point_rates JSON NOT NULL DEFAULT '{}'")
+    )
     subtitle_column = await db.execute(
         text(
             "SELECT 1 FROM information_schema.columns "
@@ -432,6 +477,57 @@ async def _ensure_duration_options(db: AsyncSession) -> None:
     visual_tags = (
         (await db.execute(select(VideoTag).where(VideoTag.group_code.in_(VISUAL_TAG_GROUP_CODES)))).scalars().all()
     )
+    await db.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS video_tag_combos ("
+            "id VARCHAR(64) PRIMARY KEY, "
+            "name VARCHAR(80) NOT NULL, "
+            "tag_ids JSON NOT NULL DEFAULT '[]', "
+            "enabled BOOLEAN NOT NULL DEFAULT TRUE, "
+            "sort_order INTEGER NOT NULL DEFAULT 0)"
+        )
+    )
+    await db.flush()
+    visual_tags = (
+        (await db.execute(select(VideoTag).where(VideoTag.group_code.in_(VISUAL_TAG_GROUP_CODES)))).scalars().all()
+    )
+    existing_combos = (await db.execute(select(VideoTagCombo))).scalars().all()
+    seed_names = {name for name, _spec in SEED_TAG_COMBOS}
+    if existing_combos and all(combo.name in OLD_SEED_COMBO_NAMES for combo in existing_combos):
+        for combo in existing_combos:
+            await db.delete(combo)
+        await db.flush()
+        existing_combos = []
+    if not existing_combos:
+        for index, (name, spec) in enumerate(SEED_TAG_COMBOS, start=1):
+            tag_ids = seed_combo_tag_ids(visual_tags, spec)
+            if not combo_covers_visual_groups(visual_tags, tag_ids):
+                continue
+            db.add(
+                VideoTagCombo(
+                    id=_new_id("vcombo"),
+                    name=name,
+                    tag_ids=tag_ids,
+                    enabled=True,
+                    sort_order=index,
+                )
+            )
+    elif seed_names.isdisjoint({combo.name for combo in existing_combos}):
+        next_order = max((combo.sort_order or 0) for combo in existing_combos) + 1
+        for name, spec in SEED_TAG_COMBOS:
+            tag_ids = seed_combo_tag_ids(visual_tags, spec)
+            if not combo_covers_visual_groups(visual_tags, tag_ids):
+                continue
+            db.add(
+                VideoTagCombo(
+                    id=_new_id("vcombo"),
+                    name=name,
+                    tag_ids=tag_ids,
+                    enabled=True,
+                    sort_order=next_order,
+                )
+            )
+            next_order += 1
     existing_combos = (await db.execute(select(VideoTagCombo))).scalars().all()
     seed_names = {name for name, _spec in SEED_TAG_COMBOS}
     if existing_combos and all(combo.name in OLD_SEED_COMBO_NAMES for combo in existing_combos):
@@ -823,8 +919,8 @@ def video_cover_font_limits(
         f"主标题单行按 {title_units:.1f} 个汉字宽计算，字号按 {title_px}px 绘制，最大不超过 140px；"
         f"副标题按 {subtitle_units:.1f} 个汉字宽计算，字号按 {subtitle_px}px 绘制。\n"
         "文字超出安全区时，按超出比例缩小字号，不要直接缩到 40 号。"
-        "出图后如果文字超出安全区，仍保留这次画好的封面，不要因此放弃出图。"
-        "文字本身放得进安全区、只是位置偏出时，也缩小字号并把整行移到安全区内侧。"
+        "按比例算出的字号大于或等于 40 号时，按该字号绘制并显示。"
+        "文字本身放得进安全区、只是位置偏出时，保持字号，把整行移到安全区内侧。"
         "上文若要求字号大、固定参考字号或把文字铺满一侧，与本段冲突时以本段字号为准。"
         "排版从安全区内侧起排，不得再把文字挪到贴边位置。"
     )
@@ -1770,7 +1866,6 @@ def job_card_payload(item: dict) -> dict:
             "object_name": cover.get("object_name"),
             "playback_url": cover.get("playback_url"),
             "error_message": cover.get("error_message"),
-            "model": cover.get("model") or "",
         }
     return {
         "id": item.get("id"),
@@ -1787,7 +1882,6 @@ def job_card_payload(item: dict) -> dict:
         "use_own_voice": bool(item.get("use_own_voice")),
         "with_audio": bool(item.get("with_audio")),
         "options": item.get("options") or {},
-        "model_name": item.get("model_name") or "",
         "subtitle": {"enabled": bool(subtitle.get("enabled"))},
         "created_at": item.get("created_at"),
         "updated_at": item.get("updated_at"),
@@ -2161,66 +2255,13 @@ def _decorate_job(
     return item
 
 
-async def fill_video_cover_models(db: AsyncSession, items: list[dict]) -> None:
-    """给列表和详情补上封面实际使用的模型 ID。只读已有任务和资产，不改历史记录。"""
-    missing: list[dict] = []
-    cover_job_ids: set[str] = set()
-    asset_ids: set[str] = set()
-    for item in items:
-        cover = ((item.get("result") or {}).get("cover") or {}) if isinstance(item.get("result"), dict) else {}
-        if str(cover.get("model") or "").strip():
-            continue
-        job_id = str(cover.get("job_id") or "").strip()
-        asset_id = str(cover.get("asset_id") or "").strip()
-        if not job_id and not asset_id:
-            continue
-        missing.append(item)
-        if job_id:
-            cover_job_ids.add(job_id)
-        if asset_id:
-            asset_ids.add(asset_id)
-    if not missing:
-        return
-    job_models: dict[str, str] = {}
-    if cover_job_ids:
-        rows = (
-            await db.execute(
-                select(ContentCoverJob.id, ContentCoverJob.model).where(ContentCoverJob.id.in_(cover_job_ids))
-            )
-        ).all()
-        job_models = {job_id: str(model or "").strip() for job_id, model in rows if str(model or "").strip()}
-    asset_models: dict[str, str] = {}
-    if asset_ids:
-        assets = (
-            (await db.execute(select(ContentCoverAsset).where(ContentCoverAsset.id.in_(asset_ids)))).scalars().all()
-        )
-        asset_models = {
-            asset.id: str((asset.metadata_json or {}).get("model") or "").strip()
-            for asset in assets
-            if str((asset.metadata_json or {}).get("model") or "").strip()
-        }
-    for item in missing:
-        result = dict(item.get("result") or {})
-        cover = dict(result.get("cover") or {})
-        model = job_models.get(str(cover.get("job_id") or "").strip()) or asset_models.get(
-            str(cover.get("asset_id") or "").strip()
-        )
-        if not model:
-            continue
-        cover["model"] = model
-        result["cover"] = cover
-        item["result"] = result
-
-
 async def get_job(db: AsyncSession, job_id: str, *, actor_uid: str, is_admin: bool) -> dict:
     row = await db.get(VideoJob, job_id)
     if row is None or (not is_admin and row.owner_uid != actor_uid):
         raise HTTPException(status_code=404, detail="视频任务不存在")
     creators = await _job_creators(db, {row.owner_uid})
     combos = (await db.execute(select(VideoTagCombo))).scalars().all()
-    item = _decorate_job(row, creators, card=False, combos=combos)
-    await fill_video_cover_models(db, [item])
-    return item
+    return _decorate_job(row, creators, card=False, combos=combos)
 
 
 async def list_jobs(
@@ -2248,15 +2289,7 @@ async def list_jobs(
     rows = (await db.execute(query)).scalars().all()
     creators = await _job_creators(db, {row.owner_uid for row in rows})
     combos = (await db.execute(select(VideoTagCombo))).scalars().all()
-    items = [_decorate_job(row, creators, card=False, combos=combos) for row in rows]
-    await fill_video_cover_models(db, items)
-    if not card:
-        return items
-    packed = []
-    for item in items:
-        item["poster_url"] = card_poster_url(item)
-        packed.append(job_card_payload(item))
-    return packed
+    return [_decorate_job(row, creators, card=card, combos=combos) for row in rows]
 
 
 def _reusable_cover_result(cover: dict[str, Any] | None) -> dict[str, Any] | None:

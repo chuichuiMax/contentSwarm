@@ -29,6 +29,18 @@ def test_process_standard_update_allows_partial_fields():
     assert payload.model_dump(exclude_unset=True) == {"enabled": False}
 
 
+def test_normalize_project_stages_keeps_canonical_order_and_rejects_unknown():
+    from fastapi import HTTPException
+
+    from yuxi.services.process_standard_service import normalize_project_stages
+
+    available = ["拆改阶段", "水电阶段", "泥木阶段", "油漆阶段", "竣工交付"]
+    assert normalize_project_stages(["油漆阶段", "水电阶段", "水电阶段"], available) == ["水电阶段", "油漆阶段"]
+    with pytest.raises(HTTPException) as exc_info:
+        normalize_project_stages(["开工阶段"], available)
+    assert exc_info.value.status_code == 422
+
+
 def test_default_process_standards_match_import_catalog():
     assert len(DEFAULT_PROCESS_STANDARDS) == 69
     names = {name for name, _, _ in DEFAULT_PROCESS_STANDARDS}
@@ -82,6 +94,7 @@ async def test_ensure_default_process_standards_seeds_all_when_empty(monkeypatch
     assert created[0]["name"] == "安全用电系统"
     assert created[0]["detail"] == "HYB-强电箱安全配置系统"
     assert created[0]["created_by"] == "system"
+    assert created[0]["project_stages"] == []
 
 
 @pytest.mark.asyncio
@@ -91,9 +104,10 @@ async def test_list_process_standards_filters_by_name(monkeypatch):
     from yuxi.services import process_standard_service as service
 
     class FakeRepo:
-        async def list_items(self, *, keyword=None, name=None):
+        async def list_items(self, *, keyword=None, name=None, project_stage=None):
             assert name == "暖通舒适系统"
             assert keyword is None
+            assert project_stage is None
             return [
                 SimpleNamespace(
                     to_dict=lambda: {
@@ -111,12 +125,18 @@ async def test_list_process_standards_filters_by_name(monkeypatch):
     async def fake_ensure(_db):
         return None
 
+    async def fake_stage_names(_db):
+        return ["拆改阶段", "水电阶段"]
+
     monkeypatch.setattr(service, "ensure_default_process_standards", fake_ensure)
+    monkeypatch.setattr(service, "ensure_default_project_stages", fake_ensure)
+    monkeypatch.setattr(service, "list_project_stage_names", fake_stage_names)
     monkeypatch.setattr(service, "ProcessStandardRepository", lambda _db: FakeRepo())
 
     result = await service.list_process_standards(object(), name="暖通舒适系统")
     assert result["total"] == 1
     assert result["names"] == ["安全用电系统", "暖通舒适系统"]
+    assert result["project_stage_options"] == ["拆改阶段", "水电阶段"]
     assert result["process_standards"][0]["name"] == "暖通舒适系统"
 
 
@@ -157,6 +177,47 @@ async def test_list_enabled_process_names_by_type(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_list_enabled_process_catalog_hides_items_without_stages(monkeypatch):
+    from types import SimpleNamespace
+
+    from yuxi.services import process_standard_service as service
+
+    class FakeRepo:
+        async def list_enabled_catalog(self):
+            return [
+                SimpleNamespace(
+                    name="安全用电系统",
+                    detail="HYB-强弱电布管特色工艺",
+                    project_stages=["水电阶段", "竣工交付"],
+                ),
+                SimpleNamespace(
+                    name="安全用电系统",
+                    detail="HYB-灯具防触电工艺",
+                    project_stages=[],
+                ),
+            ]
+
+    async def fake_ensure(_db):
+        return None
+
+    async def fake_stage_names(_db):
+        return ["拆改阶段", "水电阶段", "泥木阶段", "油漆阶段", "竣工交付"]
+
+    monkeypatch.setattr(service, "ensure_default_process_standards", fake_ensure)
+    monkeypatch.setattr(service, "list_project_stage_names", fake_stage_names)
+    monkeypatch.setattr(service, "ProcessStandardRepository", lambda _db: FakeRepo())
+
+    result = await service.list_enabled_process_catalog(object())
+    assert result == [
+        {
+            "name": "安全用电系统",
+            "detail": "HYB-强弱电布管特色工艺",
+            "project_stages": ["水电阶段", "竣工交付"],
+        }
+    ]
+
+
+@pytest.mark.asyncio
 async def test_create_process_standard_rejects_duplicate(monkeypatch):
     from types import SimpleNamespace
 
@@ -174,7 +235,11 @@ async def test_create_process_standard_rejects_duplicate(monkeypatch):
     async def fake_ensure(_db):
         return None
 
+    async def fake_stage_names(_db):
+        return ["拆改阶段", "水电阶段", "泥木阶段", "油漆阶段", "竣工交付"]
+
     monkeypatch.setattr(service, "ensure_default_process_standards", fake_ensure)
+    monkeypatch.setattr(service, "list_project_stage_names", fake_stage_names)
     monkeypatch.setattr(service, "ProcessStandardRepository", lambda _db: FakeRepo())
 
     with pytest.raises(HTTPException) as exc_info:

@@ -37,6 +37,7 @@ def test_creative_style_options_follow_the_style_sheet():
         "极简美学设计型",
     ]
     assert [item["label"] for item in creative_style_options("CT07", "人设自荐")] == ["理性设计师"]
+    assert creative_style_options("CT08", "开工") == []
     assert [item["label"] for item in creative_style_options("CT03", "装修避坑分享")] == [
         "项目经理掏心窝",
         "本地信任型",
@@ -107,6 +108,28 @@ def test_build_content_request_payload_matches_studio_shape():
     assert "工号" not in persona_fact
 
 
+def test_build_content_request_payload_maps_start_work_to_ct08():
+    employee = SimpleNamespace(
+        name="张三",
+        employee_code="E001",
+        login_account="13900000000",
+        gender="male",
+        age=32,
+        role="项目经理",
+        current_branch="长沙店",
+        current_department="设计部",
+    )
+    payload = build_content_request_payload(
+        employee=employee,
+        user=SimpleNamespace(uid="u1", username="张三", phone_number="13900000000", role="项目经理", department_id=None),
+        content_type_name="开工",
+        content_type_id="start-work-id",
+        content_type_code="NRLX0008",
+        business_variables={"楼盘信息": "邦泰观宸", "所在区域": "长沙"},
+    )
+    assert payload["contentType"]["contentTypeCode"] == "CT08"
+
+
 def test_build_content_request_payload_case_share_title_in_facts():
     employee = SimpleNamespace(
         name="张三",
@@ -173,6 +196,59 @@ async def test_build_mp_decoration_direct_defaults(monkeypatch):
     assert result["generation_prompt"] == DEFAULT_DIRECT_GENERATION_PROMPT
     assert result["creative_style"]["name"] == "本地信任型"
     assert result["user_request"].startswith("{")
+
+
+@pytest.mark.asyncio
+async def test_build_mp_decoration_direct_defaults_start_work_without_viral(monkeypatch):
+    from yuxi.content import mp_studio_direct as module
+
+    async def fake_styles(_db, *, content_type_id=None, enabled_only=False, **_kwargs):
+        assert content_type_id == "start-work-id"
+        assert enabled_only is True
+        return {
+            "creative_styles": [
+                {
+                    "name": "楼盘&户型信息 +新房开工",
+                    "description": "",
+                    "prompt": "按开工现场写",
+                }
+            ]
+        }
+
+    async def no_viral(*_args, **_kwargs):
+        raise LookupError("no ready viral assets")
+
+    monkeypatch.setattr(module, "list_creative_styles", fake_styles)
+    monkeypatch.setattr(module, "pick_random_ready_viral_asset_id", no_viral)
+    monkeypatch.setattr(
+        "yuxi.services.target_audience_tag_service.enrich_studio_user_request_json",
+        AsyncMock(side_effect=lambda _uid, text: text),
+    )
+    employee = SimpleNamespace(
+        name="李四",
+        employee_code="E002",
+        login_account="13900000001",
+        gender="female",
+        age=28,
+        role="设计师",
+        current_branch="",
+        current_department="",
+    )
+    user = SimpleNamespace(uid="u2", username="李四", phone_number="13900000001", role="设计师", department_id=None)
+    result = await module.build_mp_decoration_direct_defaults(
+        object(),
+        employee,
+        user,
+        content_type_name="开工",
+        content_type_id="start-work-id",
+        content_type_code="CT08",
+        business_variables={"楼盘信息": "邦泰观宸", "外框面积": "122㎡"},
+    )
+    assert result["viral_asset_id"] == ""
+    assert result["creative_style"]["name"] == "楼盘&户型信息 +新房开工"
+    assert result["creative_style"]["instruction"] == "楼盘&户型信息 +新房开工"
+    assert result["generation_prompt"] == "按开工现场写"
+    assert '"contentTypeCode": "CT08"' in result["user_request"]
 
 
 def test_build_mp_review_notes_direct_defaults_uses_owner_knowledge():

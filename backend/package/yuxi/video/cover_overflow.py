@@ -8,6 +8,7 @@ from typing import Any
 from PIL import Image
 
 VIDEO_COVER_SAFE_INSET = 0.12
+VIDEO_COVER_MIN_FONT = 40
 VIDEO_COVER_OVERFLOW_MIN_FONT = 16
 _POSITION_OVERFLOW_SCALE = 0.9
 _MIN_CONFIDENCE = 0.5
@@ -209,6 +210,8 @@ def next_video_cover_fonts_after_overflow(
     if scaled is None:
         raise VideoCoverOverflowError(f"封面文字超出安全区：{shown}")
     next_title, next_subtitle = scaled
+    if next_title < VIDEO_COVER_MIN_FONT or next_subtitle < VIDEO_COVER_MIN_FONT:
+        raise VideoCoverOverflowError(f"封面文字按比例缩小后仍小于 40 号：{shown}")
     next_title = max(VIDEO_COVER_OVERFLOW_MIN_FONT, next_title)
     next_subtitle = max(VIDEO_COVER_OVERFLOW_MIN_FONT, next_subtitle)
     if next_title >= title_px and next_subtitle >= subtitle_px:
