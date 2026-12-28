@@ -894,8 +894,7 @@ async def mp_upload_unit_gallery_image(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     public_path = public_storage_site_path(media_url)
-    absolute = estate_media_absolute_url(public_path, request_public_base_url(request))
-    return {"success": True, "image_url": absolute, "url": absolute, "mediaType": media_type}
+    return {"success": True, "image_url": public_path, "url": public_path, "mediaType": media_type}
 
 
 _MP_PLAN_FILE_MAX_BYTES = 300 * 1024 * 1024
