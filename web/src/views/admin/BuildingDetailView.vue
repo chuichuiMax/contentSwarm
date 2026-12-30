@@ -24,6 +24,7 @@ import {
 } from '@/utils/planFiles'
 import { useUserStore } from '@/stores/user'
 import BuildingSweepPanel from '@/views/admin/BuildingSweepPanel.vue'
+import BuildingAerialPanel from '@/views/admin/BuildingAerialPanel.vue'
 import { albumCategoryByName, albumTabsFromPhotoAlbum } from '@/utils/buildingPhotoAlbum'
 import {
   BUILDING_NEWS_TYPE_OPTIONS,
@@ -41,7 +42,7 @@ import {
   earlyStagePlanActorFromUserStore
 } from '@/utils/earlyStagePlanAccess'
 
-const DETAIL_TABS = ['楼盘详情', '户型', '楼盘动态', '楼盘相册', EARLY_STAGE_PRODUCT_TAB, '房源动态']
+const DETAIL_TABS = ['楼盘详情', '户型', '楼盘动态', '楼盘相册', EARLY_STAGE_PRODUCT_TAB, '房源动态', '航拍']
 const FLOOR_PLAN_ROOM_OPTIONS = ['一居', '二居', '三居', '四居', '五居', '六居']
 
 const route = useRoute()
@@ -1199,6 +1200,13 @@ onMounted(async () => {
       </section>
 
       <BuildingSweepPanel v-else-if="activeTab === '房源动态'" :building="building" />
+
+      <BuildingAerialPanel
+        v-else-if="activeTab === '航拍'"
+        :building-id="buildingId"
+        :can-manage="canUploadEstateContent"
+        @refresh="loadBuilding"
+      />
     </div>
 
     <a-modal

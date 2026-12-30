@@ -1,8 +1,23 @@
 # 未发布
 
+- 楼盘航拍视频上传：Nginx 为 `/api/estate-buildings/*/aerial-videos/upload` 单独配置 **550MB** `client_max_body_size` 与长超时，避免 200MB 级视频在网关层 **413**（应用层仍为 500MB）。
+
+- **数据概览**新增汇总卡片与员工列「毛坯图上传数」（户型素材库 `materialType=毛坯图`，按上传人统计 admin platform bundle）和「航拍下载量」（下载成功写入 `content_analytics_events`，支持日期区间与 Excel 导出）；PC 航拍面板与小程序下载后上报 `POST .../aerial-videos/{id}/download`。
+
+- 楼盘管理 **航拍** Tab：PC 上传航拍视频（MP4/WebM/MOV，**≤500MB**），上传区仅保留虚线点击区（无原生「选择文件」按钮）；文件**必须写入 OSS** public（`videos/estate-aerial/`）并镜像 MinIO 供 `/public/` 访问。小程序 **航拍** Tab 查看/下载：落盘文件名优先接口 `fileName`；**超过 200MB** 时微信 `downloadFile` 不可用，提示复制链接或在 PC 下载（`aerialVideoExceedsMpDownloadLimit`）（如 `358fb5c77cb81149ea34d1045c1ca331.mp4`，`saveAerialVideoToDevice`）；修复点击 Tab 仍显示楼盘动态（模板 formatter 未注册 + `scroll-view` 强制 `:key` 刷新）（`ai-acquireCustomers` 需发版）。
+- 管理平台 bundle 性能：`GET …/admin-platform/bundle` 默认 **`scope=light`**（不下发 `unitGalleryImages`/`unitGalleryLinks` 及百科/楼盘冗余集）；支持 **`If-None-Match` / 304** 与响应 `etag`；可选 `buildingId` 按盘裁剪动态/方案/扫楼等。PC `adminPlatformBundleSync`、小程序 `syncAdminPlatformBundle` 走轻量拉取、单例防并行，且仅在轻量字段有差异时 `PUT`（图册仍走 `unit-gallery-images?folderId`）。**后端需部署**；`ai-acquireCustomers` 需发版。
+- 数据运维：生产 bundle 删除 **保利天瑞**（`F2710198886`）刘琦「楼栋内配套进度」楼盘动态（`buildingNews` id **42**）；admin 条保留。
+- 数据运维：长沙 **邦泰观宸**（`F2710200214`）售价 `price_per_sqm` 更新为 **21000** 元/㎡（测试+生产）。
+- 小程序户型图库上传：修复接口返回 `https://站点/public/...` 绝对地址时仍报「未写入公有存储」— `pathnameFromAbsoluteUrl` + `unitGalleryUploadStoredUrl` 统一落盘为 `/public/…`（`ai-acquireCustomers` 需发版）。
+- 楼盘列表排序：长沙 **保利天瑞、绿城·悦海棠、嘉信·央玺、邦泰观宸、嘉宇璟琇大泽湖、龙湖·观萃、城投揽江院子** 固定置顶（按此顺序；匹配忽略间隔号「·」）；**绿城锦海棠** 不置顶；其余楼盘仍按分部地区、业务户数、重点楼盘、售价等原规则（`estate_building_region_sort.changsha_pinned_building_sort_key`）。
+- 户型图库（毛坯/效果/平面图）：**图片上传上限由 5MB 调整为 20MB**（后端 `UNIT_GALLERY_IMAGE_MAX_BYTES`；PC `unitGalleryUploadRules.js`；小程序 `admin-platform-unit-galleries.mjs`，`ai-acquireCustomers` 需发版）。
+- 户型图库分享：修复小程序勾选图片仍提示「未写入公有图库」— 旧 MinIO/OSS 直链（如 `http://内网:9000/images/用户/…`）统一归一为 `/public/images/…`；合并本地/服务端列表时优先保留可分享路径；点分享前强制拉取服务端列表；百科创建分享放宽校验旧版 `/public/images/mp_*` 等公有路径（`public_storage_site_path`、小程序 `unitGalleryShareImagePath`、`ai-acquireCustomers` 需发版）。
+- 楼盘管理列表排序：在分部地区、重点楼盘、售价既有规则之上，**设计+在建+竣工户数合计大于 0** 的楼盘优先展示（`estate_building_region_sort.business_data_sort_key`）。
 - 小程序鸿扬百科列表：图库/文档入口由文件夹宫格改为**白底列表卡片**（主标题为图库名称 + 右侧箭头，样式对齐房源楼栋列表；`encyclopedia-file-list.vue`，`ai-acquireCustomers` 需发版）。
 - 鸿扬百科图库：文件夹内长图缩略改为 **3:4 竖向视窗 + 顶部对齐裁切**（原约 140px/120px 固定高度），长海报可露出更多顶部内容；PC 与小程序图库页一致。
 - 小程序前期产品图：修复仍走私有 OSS 直链（`estate-plans/*` AccessDenied）；`estate-public-image` 与 PC 一致改为 `apiBase + /public/estate-plans/…` 反代，楼盘详情页缩略图/预览先经 `planSharePublicPath` 规范化（`ai-acquireCustomers` 需发版）。
+- 小程序户型图库上传：`chooseMedia` 使用合法 `maxDuration`（60s），失败时先 `chooseVideo` 再 `chooseImage`；iOS 相册视频按 `fileType`/`duration` 识别类型（`mediaKindFromChooseMediaFile`）（`ai-acquireCustomers` 需发版）。
+
 - 户型图库（毛坯图 / 效果图 / 平面图）：视频上传上限由 80MB 调整为 **200MB**（后端 `UNIT_GALLERY_VIDEO_MAX_BYTES`；PC `unitGalleryUploadRules.js` + `BuildingUnitFolderView` 选文件校验；小程序对齐 `docs/mp-reference/building-unit-galleries/utils/unitGalleryUploadRules.mjs`，`ai-acquireCustomers` 需发版）。
 - 楼盘公开图（户型/相册/动态/前期产品/户型素材）：PC `estatePublicImage.js` 统一走站点 `/public/` 反代（修复私有 OSS 桶浏览器直连 AccessDenied）；`GET /api/system/info` 仍返回 `storage.oss_public_base_url` 供其它场景；**小程序** `GET /api/mp/estate-buildings` / 详情出站将户型、相册图改为 **`https://站点/public/...` 绝对地址**（避免前端用 `OSS_PUBLIC_BASE_URL` 拼私有桶 `AccessDenied`）；**户型案例图库** `GET /api/mp/admin-platform/unit-gallery-images`、上传返回同源绝对 URL；**楼盘动态 / 前期产品** `GET /api/mp/admin-platform/bundle` 内 `buildingNewsMedia`、`plans[].fileUrl/files`、动态/图库/前期产品上传接口同上；PC 接口仍为相对 `/public/...`；参考 `docs/mp-reference/estate-public-image/`。
 - 小程序设计师资料页分享按钮改为与案例图库同源蓝色圆形 FAB（纸飞机图标 +「分享」；`designer-profile.vue`；`ai-acquireCustomers` 需发版）。

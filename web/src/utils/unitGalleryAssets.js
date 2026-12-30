@@ -103,15 +103,20 @@ export function normalizeUnitGalleryStoredUrl(url) {
       for (const marker of [
         '/images/estate-unit-gallery/',
         '/videos/estate-unit-gallery/',
-        '/files/estate-unit-gallery/'
+        '/files/estate-unit-gallery/',
+        '/images/estate-',
+        '/videos/estate-',
+        '/files/estate-'
       ]) {
         const idx = pathname.indexOf(marker)
         if (idx >= 0) return `/public${pathname.slice(idx)}`
       }
+      if (/^\/(images|videos|files)\//.test(pathname)) return `/public${pathname}`
     }
   } catch {
     return raw
   }
+  if (/^(images|videos|files)\//.test(raw)) return `/public/${raw.replace(/^\/+/, '')}`
   if (/^(images|videos|files)\/estate-unit-gallery\//.test(raw)) return `/public/${raw}`
   if (raw.startsWith('public/')) return `/${raw}`
   return raw

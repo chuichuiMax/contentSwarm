@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from typing import Literal
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -10,6 +12,7 @@ from yuxi.services.admin_platform_bundle_service import (
     ensure_admin_platform_bundle_table,
     get_admin_platform_bundle,
     put_admin_platform_bundle,
+    resolve_admin_platform_bundle_get,
     list_unit_gallery_images_from_bundle,
     list_unit_gallery_links_from_bundle,
     list_unit_galleries_from_bundle,
@@ -39,6 +42,14 @@ from yuxi.services.estate_building_service import (
     list_estate_buildings,
     plan_upload_target,
     replace_estate_building_floor_plans,
+)
+from yuxi.services.estate_aerial_video_service import (
+    EstateAerialVideoCreate,
+    create_estate_aerial_video,
+    delete_estate_aerial_video,
+    list_estate_aerial_videos,
+    record_estate_aerial_video_download,
+    upload_estate_aerial_video_file,
 )
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.repositories.employee_repository import EmployeeRepository
@@ -204,6 +215,84 @@ async def delete_floor_plan_route(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+@estate_buildings.get("/{building_id}/aerial-videos")
+async def list_aerial_videos_route(
+    building_id: str,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    assert_estate_building_allowed(access, building_id)
+    videos = await list_estate_aerial_videos(db, building_id)
+    return {"videos": videos}
+
+
+@estate_buildings.post("/{building_id}/aerial-videos/upload")
+async def upload_aerial_video_file_route(
+    building_id: str,
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
+    try:
+        await get_estate_building(db, building_id)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="楼盘不存在") from exc
+        raise
+    try:
+        return await upload_estate_aerial_video_file(file)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@estate_buildings.post("/{building_id}/aerial-videos")
+async def create_aerial_video_route(
+    building_id: str,
+    body: EstateAerialVideoCreate,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
+    employee = await resolve_employee_for_user(db, current_user)
+    uploader = str((employee.name if employee else "") or current_user.username or "").strip()
+    return await create_estate_aerial_video(db, building_id, body, uploader=uploader)
+
+
+@estate_buildings.post("/{building_id}/aerial-videos/{video_id}/download")
+async def record_aerial_video_download_route(
+    building_id: str,
+    video_id: str,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    assert_estate_building_allowed(access, building_id)
+    await record_estate_aerial_video_download(
+        db,
+        uid=str(current_user.uid),
+        building_id=building_id,
+        video_id=video_id,
+    )
+    await db.commit()
+    return {"ok": True}
+
+
+@estate_buildings.delete("/{building_id}/aerial-videos/{video_id}")
+async def delete_aerial_video_route(
+    building_id: str,
+    video_id: str,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    access = await _roster_access(db, current_user)
+    _require_roster_mutation(access, building_id)
+    return await delete_estate_aerial_video(db, building_id, video_id)
+
+
 @estate_buildings.post("/{building_id}/floor-plans/upload")
 async def upload_floor_plan_image_route(
     building_id: str,
@@ -249,12 +338,26 @@ async def list_unit_galleries_route(
 
 @estate_buildings.get("/admin-platform/bundle")
 async def get_admin_platform_bundle_route(
+    request: Request,
+    response: Response,
+    scope: Literal["full", "light"] = Query(default="light"),
+    building_id: str | None = Query(default=None, alias="buildingId"),
     current_user: User = Depends(get_required_user),
     db: AsyncSession = Depends(get_db),
 ):
     del current_user
     await ensure_admin_platform_bundle_table(db)
-    return await get_admin_platform_bundle(db)
+    payload = await get_admin_platform_bundle(db)
+    body, status, headers = resolve_admin_platform_bundle_get(
+        payload,
+        scope=scope,
+        building_id=building_id,
+        if_none_match=request.headers.get("if-none-match"),
+    )
+    if status == 304:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return body
 
 
 @estate_buildings.put("/admin-platform/bundle")

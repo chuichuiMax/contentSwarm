@@ -40,10 +40,18 @@ test('column settings can be reordered', () => {
   assert.equal(TRAFFIC_COLUMN_DEFAULTS[0].key, 'index')
 })
 
-test('five metric columns enable sorting by default', () => {
+test('metric columns enable sorting by default', () => {
   assert.deepEqual(
     normalizeColumnSettings(null).filter((column) => column.sortable).map((column) => column.key),
-    ['decoration_count', 'review_notes_count', 'personal_generated_count', 'enterprise_generated_count', 'case_share_count']
+    [
+      'decoration_count',
+      'review_notes_count',
+      'personal_generated_count',
+      'enterprise_generated_count',
+      'case_share_count',
+      'unit_rough_upload_count',
+      'aerial_download_count'
+    ]
   )
 })
 

@@ -45,6 +45,8 @@ def test_traffic_summary_includes_case_shares():
             "personal_generated_count": 3,
             "enterprise_generated_count": 4,
             "case_share_count": 5,
+            "unit_rough_upload_count": 1,
+            "aerial_download_count": 2,
         },
         {
             "decoration_count": 10,
@@ -52,6 +54,8 @@ def test_traffic_summary_includes_case_shares():
             "personal_generated_count": 1,
             "enterprise_generated_count": 0,
             "case_share_count": 2,
+            "unit_rough_upload_count": 3,
+            "aerial_download_count": 0,
         },
     ]
     assert _traffic_summary(rows) == {
@@ -60,6 +64,8 @@ def test_traffic_summary_includes_case_shares():
         "personal_generated": 4,
         "enterprise_generated": 4,
         "case_shares": 7,
+        "unit_rough_uploads": 4,
+        "aerial_downloads": 2,
     }
 
 

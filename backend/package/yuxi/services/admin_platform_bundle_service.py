@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
+
+from yuxi.utils.datetime_utils import SHANGHAI_TZ
 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +28,27 @@ LIST_DATASETS = (
     "plans",
 )
 TOMBSTONE_KEY = "deletedRowIds"
+
+BUNDLE_SCOPE_LIGHT_OMIT = frozenset(
+    {
+        "unitGalleryImages",
+        "unitGalleryLinks",
+        "wiki",
+        "wikiFiles",
+        "wikiFavorites",
+        "buildings",
+    }
+)
+
+_LIST_DATASETS_BY_BUILDING_ID = frozenset(
+    {
+        "buildingNews",
+        "buildingSweeps",
+        "buildingSweepBlocks",
+        "unitGalleries",
+        "plans",
+    }
+)
 
 
 def _door_key(row: dict) -> tuple[str, str]:
@@ -211,6 +235,79 @@ class AdminPlatformBundleBody(BaseModel):
     bundle: dict[str, Any] = Field(default_factory=dict)
 
 
+def admin_platform_bundle_etag(
+    updated_at: str | None,
+    scope: str = "full",
+    building_id: str | None = None,
+) -> str:
+    raw = f"{updated_at or ''}|{scope}|{building_id or ''}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def _filter_list_rows_for_building(rows: Any, building_id: str) -> list:
+    if not isinstance(rows, list):
+        return []
+    bid = str(building_id or "").strip()
+    if not bid:
+        return list(rows)
+    kept: list = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("buildingId") or "").strip() == bid:
+            kept.append(row)
+    return kept
+
+
+def slice_admin_platform_bundle(
+    bundle: dict[str, Any],
+    *,
+    scope: str = "full",
+    building_id: str | None = None,
+) -> dict[str, Any]:
+    """按 scope 裁剪 GET 体积；图册大图/链接走独立 folder API。"""
+    if not isinstance(bundle, dict):
+        return {}
+    out = dict(bundle)
+    if scope == "light":
+        for key in BUNDLE_SCOPE_LIGHT_OMIT:
+            out.pop(key, None)
+    bid = str(building_id or "").strip()
+    if bid:
+        for key in _LIST_DATASETS_BY_BUILDING_ID:
+            out[key] = _filter_list_rows_for_building(out.get(key), bid)
+        news_rows = out.get("buildingNews")
+        if isinstance(news_rows, list):
+            news_ids = {str(row.get("id")) for row in news_rows if isinstance(row, dict) and row.get("id") not in (None, "")}
+            media = out.get("buildingNewsMedia")
+            if isinstance(media, dict) and news_ids:
+                out["buildingNewsMedia"] = {
+                    key: value for key, value in media.items() if str(key) in news_ids
+                }
+    return out
+
+
+def resolve_admin_platform_bundle_get(
+    payload: dict[str, Any],
+    *,
+    scope: str = "light",
+    building_id: str | None = None,
+    if_none_match: str | None = None,
+) -> tuple[dict[str, Any] | None, int, dict[str, str]]:
+    etag = admin_platform_bundle_etag(payload.get("updatedAt"), scope, building_id)
+    headers = {"ETag": etag}
+    client_etag = str(if_none_match or "").strip()
+    if client_etag and client_etag == etag:
+        return None, 304, headers
+    bundle_source = payload.get("bundle") if isinstance(payload.get("bundle"), dict) else {}
+    body = {
+        "bundle": slice_admin_platform_bundle(bundle_source, scope=scope, building_id=building_id),
+        "updatedAt": payload.get("updatedAt"),
+        "etag": etag,
+    }
+    return body, 200, headers
+
+
 async def get_admin_platform_bundle(db: AsyncSession) -> dict[str, Any]:
     row = await db.get(AdminPlatformBundle, BUNDLE_ROW_ID)
     if row is None or not row.payload:
@@ -371,6 +468,83 @@ async def update_unit_gallery_link_in_bundle(
     payload["unitGalleryLinks"] = links
     await put_admin_platform_bundle(db, payload, updated_by=updated_by or "")
     return {"link": current}
+
+
+UNIT_GALLERY_ROUGH_MATERIAL = "毛坯图"
+
+
+def _unit_gallery_uploaded_at_utc_naive(value: Any) -> datetime | None:
+    s = str(value or "").strip()
+    if not s:
+        return None
+    m = _LOOSE_DT.match(s)
+    if not m:
+        return None
+    year, month, day, hour, minute, second = m.groups()
+    try:
+        local = datetime(
+            int(year),
+            int(month),
+            int(day),
+            int(hour or "0"),
+            int(minute or "0"),
+            int(second or "0"),
+            tzinfo=SHANGHAI_TZ,
+        )
+        return local.astimezone(UTC).replace(tzinfo=None)
+    except ValueError:
+        return None
+
+
+def _traffic_event_in_range(
+    moment: datetime | None,
+    *,
+    created_from: datetime | None,
+    created_before: datetime | None,
+) -> bool:
+    if created_from is None and created_before is None:
+        return True
+    if moment is None:
+        return False
+    if created_from is not None and moment < created_from:
+        return False
+    if created_before is not None and moment >= created_before:
+        return False
+    return True
+
+
+def count_unit_gallery_rough_uploads_by_owner(
+    bundle: dict[str, Any],
+    owner_uid_to_aliases: dict[str, set[str]],
+    *,
+    created_from: datetime | None = None,
+    created_before: datetime | None = None,
+) -> dict[str, int]:
+    tombstones = bundle.get(TOMBSTONE_KEY) if isinstance(bundle.get(TOMBSTONE_KEY), dict) else {}
+    blocked = set(tombstones.get("unitGalleryImages") or [])
+    rows = bundle.get("unitGalleryImages") if isinstance(bundle.get("unitGalleryImages"), list) else []
+    counts = {owner_uid: 0 for owner_uid in owner_uid_to_aliases}
+    alias_to_owner: dict[str, str] = {}
+    for owner_uid, aliases in owner_uid_to_aliases.items():
+        for alias in aliases:
+            if alias and alias not in alias_to_owner:
+                alias_to_owner[alias] = owner_uid
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        row_id = str(row.get("id") or "")
+        if row_id and row_id in blocked:
+            continue
+        if str(row.get("materialType") or "").strip() != UNIT_GALLERY_ROUGH_MATERIAL:
+            continue
+        uploaded_at = _unit_gallery_uploaded_at_utc_naive(row.get("uploadedAt"))
+        if not _traffic_event_in_range(uploaded_at, created_from=created_from, created_before=created_before):
+            continue
+        uploader = str(row.get("uploader") or "").strip().casefold()
+        owner_uid = alias_to_owner.get(uploader)
+        if owner_uid:
+            counts[owner_uid] += 1
+    return counts
 
 
 async def list_unit_gallery_links_from_bundle(db: AsyncSession, folder_id: str) -> list[dict[str, Any]]:

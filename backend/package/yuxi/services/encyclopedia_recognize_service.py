@@ -1075,7 +1075,16 @@ def _is_shareable_unit_gallery_asset(url: str, suffixes: tuple[str, ...]) -> boo
     )
     if any(path.startswith(prefix) for prefix in prefixes):
         return True
-    if path.startswith("https://") and "estate-unit-gallery" in path:
+    if path.startswith(("https://", "http://")) and "estate-unit-gallery" in path:
+        return True
+    # 旧版户型图库：MinIO /public/images/{uid}/、/public/images/mp_* 等（与 Nginx 同源）
+    if path.startswith("/public/images/") and path.lower().endswith(suffixes):
+        if "/encyclopedia/" in path or path.startswith("/public/images/admin/"):
+            return False
+        return True
+    if path.startswith("/public/videos/") and path.lower().endswith(suffixes):
+        if "/encyclopedia/" in path:
+            return False
         return True
     return False
 

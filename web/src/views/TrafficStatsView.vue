@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { FileText, GripVertical, Image, Images, Search, Settings, Share2, Star } from 'lucide-vue-next'
+import { FileText, GripVertical, Image, Images, Plane, Search, Settings, Share2, Star, Upload } from 'lucide-vue-next'
 
 import { employeeApi } from '@/apis/employee_api'
 import PageHeader from '@/components/shared/PageHeader.vue'
@@ -20,7 +20,9 @@ const COUNT_COLUMN_KEYS = new Set([
   'review_notes_count',
   'personal_generated_count',
   'enterprise_generated_count',
-  'case_share_count'
+  'case_share_count',
+  'unit_rough_upload_count',
+  'aerial_download_count'
 ])
 
 const router = useRouter()
@@ -39,7 +41,9 @@ const summary = ref({
   review_notes: 0,
   personal_generated: 0,
   enterprise_generated: 0,
-  case_shares: 0
+  case_shares: 0,
+  unit_rough_uploads: 0,
+  aerial_downloads: 0
 })
 function readStoredColumns() {
   try {
@@ -62,7 +66,9 @@ const cards = computed(() => [
   { key: 'review_notes', label: '好评笔记', value: summary.value.review_notes, unit: '篇', hint: '已生成的好评笔记', icon: FileText },
   { key: 'personal_generated', label: '生图（个人素材）', value: summary.value.personal_generated, unit: '张', hint: '个人 AI 生图图库', icon: Image },
   { key: 'enterprise_generated', label: '生图（企业共享）', value: summary.value.enterprise_generated, unit: '张', hint: '扩充公共图库', icon: Images },
-  { key: 'case_shares', label: '案例分享', value: summary.value.case_shares, unit: '次', hint: '案例分享的越多成交的越多', icon: Share2 }
+  { key: 'case_shares', label: '案例分享', value: summary.value.case_shares, unit: '次', hint: '案例分享的越多成交的越多', icon: Share2 },
+  { key: 'unit_rough_uploads', label: '毛坯图上传数', value: summary.value.unit_rough_uploads, unit: '个', hint: '户型素材库毛坯图上传', icon: Upload },
+  { key: 'aerial_downloads', label: '航拍下载量', value: summary.value.aerial_downloads, unit: '次', hint: '小程序与 PC 航拍视频下载', icon: Plane }
 ])
 
 const dateParams = computed(() => (
@@ -82,6 +88,8 @@ const columnSorters = {
   personal_generated_count: (left, right) => (left.personal_generated_count ?? 0) - (right.personal_generated_count ?? 0),
   enterprise_generated_count: (left, right) => (left.enterprise_generated_count ?? 0) - (right.enterprise_generated_count ?? 0),
   case_share_count: (left, right) => (left.case_share_count ?? 0) - (right.case_share_count ?? 0),
+  unit_rough_upload_count: (left, right) => (left.unit_rough_upload_count ?? 0) - (right.unit_rough_upload_count ?? 0),
+  aerial_download_count: (left, right) => (left.aerial_download_count ?? 0) - (right.aerial_download_count ?? 0),
   current_branch: (left, right) => compareText(left.current_branch, right.current_branch),
   current_department: (left, right) => compareText(left.current_department, right.current_department)
 }
@@ -321,6 +329,8 @@ onMounted(load)
           <a-button v-else-if="column.key === 'case_share_count'" type="link" @click="openCaseShares(record)">
             {{ record.case_share_count }}
           </a-button>
+          <template v-else-if="column.key === 'unit_rough_upload_count'">{{ record.unit_rough_upload_count }}</template>
+          <template v-else-if="column.key === 'aerial_download_count'">{{ record.aerial_download_count }}</template>
           <template v-else>{{ record[column.dataIndex] }}</template>
         </template>
       </a-table>
@@ -383,7 +393,7 @@ onMounted(load)
 <style scoped lang="less">
 .traffic-page { min-height: 100%; padding: 8px 20px 24px; background: var(--gray-0); }
 .page-hint { margin: 8px 0 16px; color: var(--color-text-tertiary); }
-.summary-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-bottom: 18px; }
+.summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 16px; margin-bottom: 18px; }
 .summary-card { display: flex; justify-content: space-between; gap: 12px; padding: 16px 18px; border: 1px solid var(--gray-150); border-radius: 8px; background: var(--gray-0); }
 .summary-card strong { color: var(--color-text); font-size: 14px; }
 .summary-card p { display: flex; align-items: baseline; gap: 4px; margin: 8px 0 4px; }
@@ -394,6 +404,8 @@ onMounted(load)
 .summary-icon[data-kind='personal_generated'] { background: var(--color-info-50); color: var(--color-info-700); }
 .summary-icon[data-kind='enterprise_generated'] { background: var(--gray-100); color: var(--color-success-700, var(--main-700)); }
 .summary-icon[data-kind='case_shares'] { background: var(--main-50); color: var(--main-700); }
+.summary-icon[data-kind='unit_rough_uploads'] { background: var(--color-warning-50); color: var(--color-warning-700); }
+.summary-icon[data-kind='aerial_downloads'] { background: var(--color-info-50); color: var(--color-info-700); }
 .traffic-panel { padding: 16px; border: 1px solid var(--gray-150); border-radius: 8px; }
 .column-settings { position: fixed; right: 28px; bottom: 24px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
 .column-settings-toggle { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid var(--gray-200); border-radius: 18px; background: var(--gray-0); color: var(--color-text-secondary); box-shadow: 0 4px 16px rgb(15 23 42 / 8%); }

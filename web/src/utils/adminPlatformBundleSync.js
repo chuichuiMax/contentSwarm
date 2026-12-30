@@ -5,6 +5,8 @@ import { dedupeBuildingSweepBlocks } from '@/utils/buildingSweepBlocks'
 import { planRowTombstoned } from '@/utils/planFiles'
 
 const BUNDLE_URL = '/api/estate-buildings/admin-platform/bundle'
+const BUNDLE_ETAG_KEY = 'cs-admin-platform-bundle-etag-v1'
+const DEFAULT_BUNDLE_SCOPE = 'light'
 
 let pendingTimer = null
 let pendingEnsure = null
@@ -116,6 +118,32 @@ function mergeBundles(local, remote) {
   return merged
 }
 
+function readBundleEtag() {
+  try {
+    return sessionStorage.getItem(BUNDLE_ETAG_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function writeBundleEtag(etag) {
+  const value = etag == null ? '' : String(etag).trim()
+  if (!value) return
+  try {
+    sessionStorage.setItem(BUNDLE_ETAG_KEY, value)
+  } catch {
+    /* ignore */
+  }
+}
+
+function bundleSubset(bundle, keys) {
+  const out = {}
+  for (const name of keys) {
+    if (Object.prototype.hasOwnProperty.call(bundle, name)) out[name] = bundle[name]
+  }
+  return out
+}
+
 function pushBundle(bundle) {
   return apiPut(BUNDLE_URL, { bundle })
 }
@@ -152,11 +180,25 @@ export function ensureAdminPlatformBundle() {
   return pendingEnsure
 }
 
+async function fetchLightBundle() {
+  const etag = readBundleEtag()
+  const url = `${BUNDLE_URL}?scope=${encodeURIComponent(DEFAULT_BUNDLE_SCOPE)}`
+  const data = await apiGet(url, {
+    headers: etag ? { 'If-None-Match': etag } : {}
+  })
+  if (data?.notModified) return { notModified: true }
+  if (data?.etag) writeBundleEtag(data.etag)
+  return data
+}
+
 async function reconcile() {
   let remote = {}
+  let remoteKeys = []
   try {
-    const data = await apiGet(BUNDLE_URL)
+    const data = await fetchLightBundle()
+    if (data?.notModified) return
     remote = savedBundle(data?.bundle)
+    remoteKeys = Object.keys(remote)
   } catch {
     return
   }
@@ -164,5 +206,7 @@ async function reconcile() {
   const local = exportAdminPlatformBundle()
   const merged = savedBundle(mergeBundles(local, remote))
   adminPlatformStore.replaceDatasets(merged)
-  if (JSON.stringify(merged) !== JSON.stringify(remote)) await pushBundle(merged)
+  const remoteComparable = bundleSubset(remote, remoteKeys)
+  const mergedComparable = bundleSubset(merged, remoteKeys)
+  if (JSON.stringify(mergedComparable) !== JSON.stringify(remoteComparable)) await pushBundle(merged)
 }

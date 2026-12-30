@@ -29,6 +29,8 @@ async def test_overview_sorting_and_person_drilldown_persist_through_filters_exp
             "personal_generated_count": (index * 7) % 25,
             "enterprise_generated_count": (index * 11) % 25,
             "case_share_count": index,
+            "unit_rough_upload_count": index % 5,
+            "aerial_download_count": index % 3,
         }
         for index in range(25)
     ]
@@ -66,6 +68,8 @@ async def test_overview_sorting_and_person_drilldown_persist_through_filters_exp
                     "personal_generated": 300,
                     "enterprise_generated": 300,
                     "case_shares": 300,
+                    "unit_rough_uploads": 60,
+                    "aerial_downloads": 36,
                 },
             }
         elif url.path == "/api/case-shares/summary":

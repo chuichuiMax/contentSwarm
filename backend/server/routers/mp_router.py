@@ -25,11 +25,16 @@ from yuxi.services.admin_platform_bundle_service import (
     ensure_admin_platform_bundle_table,
     get_admin_platform_bundle,
     put_admin_platform_bundle,
+    resolve_admin_platform_bundle_get,
     list_unit_gallery_images_from_bundle,
     list_unit_gallery_links_from_bundle,
     list_unit_galleries_from_bundle,
     append_unit_gallery_link_to_bundle,
     update_unit_gallery_link_in_bundle,
+)
+from yuxi.services.estate_aerial_video_service import (
+    list_estate_aerial_videos,
+    record_estate_aerial_video_download,
 )
 from yuxi.services.estate_building_region_sort import region_key_from_branch
 from yuxi.services.estate_building_service import (
@@ -819,6 +824,45 @@ async def mp_update_unit_gallery_link(
         raise HTTPException(status_code=status, detail=msg) from exc
 
 
+@mp.get("/estate-buildings/{building_id}/aerial-videos")
+async def mp_list_aerial_videos(
+    request: Request,
+    building_id: str,
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    del _ctx
+    videos = await list_estate_aerial_videos(db, building_id)
+    base = request_public_base_url(request)
+    prepared = []
+    for row in videos:
+        if not isinstance(row, dict):
+            continue
+        ent = dict(row)
+        url = ent.get("url")
+        if isinstance(url, str) and url.strip():
+            ent["url"] = estate_media_absolute_url(url, base)
+        prepared.append(ent)
+    return {"videos": prepared}
+
+
+@mp.post("/estate-buildings/{building_id}/aerial-videos/{video_id}/download")
+async def mp_record_aerial_video_download(
+    building_id: str,
+    video_id: str,
+    ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    await record_estate_aerial_video_download(
+        db,
+        uid=str(ctx.user.uid),
+        building_id=building_id,
+        video_id=video_id,
+    )
+    await db.commit()
+    return {"ok": True}
+
+
 @mp.get("/estate-buildings/{building_id}/unit-galleries")
 async def mp_list_unit_galleries(
     building_id: str,
@@ -835,13 +879,28 @@ async def mp_list_unit_galleries(
 @mp.get("/admin-platform/bundle")
 async def mp_get_admin_platform_bundle(
     request: Request,
+    response: Response,
+    scope: Literal["full", "light"] = Query(default="light"),
+    building_id: str | None = Query(default=None, alias="buildingId"),
     _ctx: MpContext = Depends(get_mp_context),
     db: AsyncSession = Depends(get_db),
 ):
     """与 PC 浏览器 localStorage 同源的管理平台数据集（动态、方案、扫楼等）。"""
+    del _ctx
     await ensure_admin_platform_bundle_table(db)
     payload = await get_admin_platform_bundle(db)
-    return prepare_admin_platform_bundle_response_for_mp(payload, request_public_base_url(request))
+    body, status, headers = resolve_admin_platform_bundle_get(
+        payload,
+        scope=scope,
+        building_id=building_id,
+        if_none_match=request.headers.get("if-none-match"),
+    )
+    if status == 304:
+        return Response(status_code=304, headers=headers)
+    prepared = prepare_admin_platform_bundle_response_for_mp(body, request_public_base_url(request))
+    prepared["etag"] = body.get("etag")
+    response.headers.update(headers)
+    return prepared
 
 
 @mp.put("/admin-platform/bundle")

@@ -10,6 +10,8 @@ export const TRAFFIC_COLUMN_DEFAULTS = [
   { key: 'personal_generated_count', title: '生图（个人素材）', visible: true, width: 'auto', sortable: true, fixed: false },
   { key: 'enterprise_generated_count', title: '生图（企业共享）', visible: true, width: 'auto', sortable: true, fixed: false },
   { key: 'case_share_count', title: '案例分享', visible: true, width: 'auto', sortable: true, fixed: false },
+  { key: 'unit_rough_upload_count', title: '毛坯图上传数', visible: true, width: 'auto', sortable: true, fixed: false },
+  { key: 'aerial_download_count', title: '航拍下载量', visible: true, width: 'auto', sortable: true, fixed: false },
   { key: 'current_branch', title: '所属门店', visible: true, width: 'auto', sortable: false, fixed: false },
   { key: 'current_department', title: '所属部门', visible: true, width: 'auto', sortable: false, fixed: false }
 ]

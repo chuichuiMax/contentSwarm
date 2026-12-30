@@ -40,6 +40,10 @@ export async function apiRequest(url, options = {}, requiresAuth = true, respons
     // 发送请求
     const response = await fetch(apiUrl(url), requestOptions)
 
+    if (response.status === 304) {
+      return { notModified: true, etag: response.headers.get('ETag') || response.headers.get('etag') || '' }
+    }
+
     // 处理API返回的错误
     if (!response.ok) {
       // 尝试解析错误信息

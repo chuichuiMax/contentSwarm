@@ -78,5 +78,25 @@ export const estateBuildingApi = {
   deleteFloorPlan: (buildingId, planId) =>
     apiDelete(
       `/api/estate-buildings/${encodeURIComponent(buildingId)}/floor-plans/${encodeURIComponent(planId)}`
+    ),
+  listAerialVideos: (buildingId) =>
+    apiGet(`/api/estate-buildings/${encodeURIComponent(buildingId)}/aerial-videos`),
+  uploadAerialVideo: (buildingId, file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return apiPost(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/aerial-videos/upload`,
+      form
+    )
+  },
+  createAerialVideo: (buildingId, payload) =>
+    apiPost(`/api/estate-buildings/${encodeURIComponent(buildingId)}/aerial-videos`, payload),
+  deleteAerialVideo: (buildingId, videoId) =>
+    apiDelete(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/aerial-videos/${encodeURIComponent(videoId)}`
+    ),
+  recordAerialVideoDownload: (buildingId, videoId) =>
+    apiPost(
+      `/api/estate-buildings/${encodeURIComponent(buildingId)}/aerial-videos/${encodeURIComponent(videoId)}/download`
     )
 }

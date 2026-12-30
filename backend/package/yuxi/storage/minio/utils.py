@@ -47,8 +47,9 @@ async def upload_image_to_minio(
     return await aupload_file_to_minio("public", object_name, file_content)
 
 
-UNIT_GALLERY_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+UNIT_GALLERY_IMAGE_MAX_BYTES = 20 * 1024 * 1024
 UNIT_GALLERY_VIDEO_MAX_BYTES = 200 * 1024 * 1024
+ESTATE_AERIAL_VIDEO_MAX_BYTES = 500 * 1024 * 1024
 BUILDING_NEWS_VIDEO_MAX_BYTES = 80 * 1024 * 1024
 UNIT_GALLERY_DOC_MAX_BYTES = 500 * 1024 * 1024
 _UNIT_GALLERY_IMAGE_EXT = frozenset({"jpg", "jpeg", "png", "webp", "gif", "heic", "heif"})
@@ -123,6 +124,7 @@ def _public_storage_site_path_once(url: str) -> str:
         for marker in (
             "/images/estate-unit-gallery/",
             "/videos/estate-unit-gallery/",
+            "/videos/estate-aerial/",
             "/files/estate-unit-gallery/",
             "/images/estate-",
             "/videos/estate-",
@@ -133,6 +135,8 @@ def _public_storage_site_path_once(url: str) -> str:
             idx = path.find(marker)
             if idx >= 0:
                 return f"/public{path[idx:]}"
+        if path.startswith(("/images/", "/videos/", "/files/")):
+            return f"/public{path}"
         return raw
     key = raw.lstrip("/")
     if key.startswith("public/"):
@@ -175,7 +179,7 @@ async def upload_unit_gallery_media_to_minio(upload: UploadFile) -> tuple[str, s
         too_large = "视频大小不能超过 200MB"
     elif kind == "image":
         max_size = UNIT_GALLERY_IMAGE_MAX_BYTES
-        too_large = "图片大小不能超过 5MB"
+        too_large = "图片大小不能超过 20MB"
     else:
         max_size = UNIT_GALLERY_DOC_MAX_BYTES
         too_large = "文件大小不能超过 500MB"
@@ -203,6 +207,33 @@ async def upload_unit_gallery_media_to_minio(upload: UploadFile) -> tuple[str, s
     return public_storage_site_path(object_key), kind
 
 
+async def upload_estate_aerial_video_to_minio(upload: UploadFile) -> tuple[str, int]:
+    """楼盘航拍视频：写入 OSS public（并镜像 MinIO 供站点 /public/ 反代），最大 500MB。"""
+    from yuxi.storage.oss.client import OssStorageClient, is_oss_storage_enabled
+
+    if not is_oss_storage_enabled():
+        raise ValueError("航拍视频须上传至 OSS，请确认对象存储已启用")
+
+    ext = _unit_gallery_file_extension(upload.filename)
+    if ext not in _UNIT_GALLERY_VIDEO_EXT:
+        raise ValueError("仅支持 MP4、WebM、MOV 等视频格式")
+    file_content = await read_upload_with_limit(
+        upload,
+        max_size_bytes=ESTATE_AERIAL_VIDEO_MAX_BYTES,
+        too_large_message="航拍视频不能超过 500MB",
+    )
+    object_key = f"videos/estate-aerial/{uuid.uuid4()}.{ext}"
+    guessed, _ = mimetypes.guess_type(object_key)
+    content_type = (upload.content_type or guessed or "video/mp4").split(";", 1)[0]
+
+    oss = OssStorageClient()
+    await oss.aupload_file("public", object_key, file_content, content_type=content_type)
+    await oss.amake_object_public_read(oss.bucket, object_key)
+    await get_minio_client().aupload_file("public", object_key, file_content, content_type=content_type)
+
+    return public_storage_site_path(object_key), len(file_content)
+
+
 async def upload_building_news_media_to_minio(upload: UploadFile) -> tuple[str, str]:
     """楼盘动态配图：OSS/MinIO public，供小程序与 PC bundle 共用。"""
     from yuxi.storage.oss.client import OssStorageClient, is_oss_storage_enabled
@@ -215,7 +246,7 @@ async def upload_building_news_media_to_minio(upload: UploadFile) -> tuple[str, 
         too_large = "视频大小不能超过 80MB"
     else:
         max_size = UNIT_GALLERY_IMAGE_MAX_BYTES
-        too_large = "图片大小不能超过 5MB"
+        too_large = "图片大小不能超过 20MB"
     file_content = await read_upload_with_limit(
         upload,
         max_size_bytes=max_size,

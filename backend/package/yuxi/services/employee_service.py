@@ -438,7 +438,20 @@ def _traffic_summary(rows: list[dict[str, Any]]) -> dict[str, int]:
         "personal_generated": sum(row["personal_generated_count"] for row in rows),
         "enterprise_generated": sum(row["enterprise_generated_count"] for row in rows),
         "case_shares": sum(row["case_share_count"] for row in rows),
+        "unit_rough_uploads": sum(row["unit_rough_upload_count"] for row in rows),
+        "aerial_downloads": sum(row["aerial_download_count"] for row in rows),
     }
+
+
+def _traffic_uploader_aliases(row: dict[str, Any], *, platform_username: str | None = None) -> set[str]:
+    aliases: set[str] = set()
+    for key in ("name", "login_account"):
+        value = str(row.get(key) or "").strip()
+        if value:
+            aliases.add(value.casefold())
+    if platform_username and str(platform_username).strip():
+        aliases.add(str(platform_username).strip().casefold())
+    return aliases
 
 
 async def list_traffic_stats(
@@ -470,6 +483,34 @@ async def list_traffic_stats(
     case_share_counts = await materials.count_case_shares_by_owner(
         owner_uids, created_from=created_from, created_before=created_before
     )
+    from yuxi.services.admin_platform_bundle_service import (
+        count_unit_gallery_rough_uploads_by_owner,
+        get_admin_platform_bundle,
+    )
+    from yuxi.services.estate_aerial_video_service import ESTATE_AERIAL_VIDEO_DOWNLOAD_EVENT
+
+    aerial_download_counts = await content_repo.count_analytics_events_by_uid(
+        ESTATE_AERIAL_VIDEO_DOWNLOAD_EVENT,
+        owner_uids,
+        created_from=created_from,
+        created_before=created_before,
+    )
+    platform_users = (
+        await db.execute(select(User).where(User.uid.in_(owner_uids), User.is_deleted == 0))
+    ).scalars().all()
+    usernames_by_uid = {str(user.uid): str(user.username or "") for user in platform_users}
+    bundle_payload = await get_admin_platform_bundle(db)
+    bundle = bundle_payload.get("bundle") if isinstance(bundle_payload.get("bundle"), dict) else {}
+    owner_uid_to_aliases = {
+        owner_uid: _traffic_uploader_aliases(row, platform_username=usernames_by_uid.get(owner_uid))
+        for row, owner_uid in zip(rows, owner_uids, strict=True)
+    }
+    unit_rough_counts = count_unit_gallery_rough_uploads_by_owner(
+        bundle,
+        owner_uid_to_aliases,
+        created_from=created_from,
+        created_before=created_before,
+    )
     for row, owner_uid in zip(rows, owner_uids, strict=True):
         content = content_counts.get(owner_uid, {})
         row["case_share_uid"] = owner_uid
@@ -478,6 +519,8 @@ async def list_traffic_stats(
         row["personal_generated_count"] = personal_counts.get(owner_uid, 0)
         row["enterprise_generated_count"] = enterprise_counts.get(owner_uid, 0)
         row["case_share_count"] = case_share_counts.get(owner_uid, 0)
+        row["unit_rough_upload_count"] = unit_rough_counts.get(owner_uid, 0)
+        row["aerial_download_count"] = aerial_download_counts.get(owner_uid, 0)
     branches = sorted({row.get("current_branch") or "" for row in rows if row.get("current_branch")})
     departments = sorted({row.get("current_department") or "" for row in rows if row.get("current_department")})
     filtered = filter_traffic_employees(rows, keyword=keyword, branch=branch, department=department)
@@ -516,6 +559,8 @@ async def export_traffic_stats(
             "生图（个人素材）",
             "生图（企业共享）",
             "案例分享",
+            "毛坯图上传数",
+            "航拍下载量",
             "所属门店",
             "所属部门",
         ]
@@ -532,6 +577,8 @@ async def export_traffic_stats(
                 employee["personal_generated_count"],
                 employee["enterprise_generated_count"],
                 employee["case_share_count"],
+                employee["unit_rough_upload_count"],
+                employee["aerial_download_count"],
                 employee.get("current_branch") or "",
                 employee.get("current_department") or "",
             ]

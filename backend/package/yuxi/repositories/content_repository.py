@@ -1608,3 +1608,25 @@ class ContentRepository:
             )
         )
         await self.db.flush()
+
+    async def count_analytics_events_by_uid(
+        self,
+        event_name: str,
+        uids: list[str],
+        *,
+        created_from: datetime | None = None,
+        created_before: datetime | None = None,
+    ) -> dict[str, int]:
+        if not uids:
+            return {}
+        filters = [ContentAnalyticsEvent.event_name == event_name, ContentAnalyticsEvent.uid.in_(uids)]
+        if created_from is not None:
+            filters.append(ContentAnalyticsEvent.created_at >= created_from)
+        if created_before is not None:
+            filters.append(ContentAnalyticsEvent.created_at < created_before)
+        rows = await self.db.execute(
+            select(ContentAnalyticsEvent.uid, func.count(ContentAnalyticsEvent.id))
+            .where(*filters)
+            .group_by(ContentAnalyticsEvent.uid)
+        )
+        return {uid: int(count) for uid, count in rows.all()}
