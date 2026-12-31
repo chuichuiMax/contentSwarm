@@ -315,6 +315,24 @@ async def get_admin_platform_bundle(db: AsyncSession) -> dict[str, Any]:
     return {"bundle": row.payload, "updatedAt": row.updated_at.isoformat() if row.updated_at else None}
 
 
+async def get_unit_gallery_image_from_bundle(db: AsyncSession, image_id: str) -> dict[str, Any] | None:
+    """按 ``unitGalleryImages[].id`` 查找单条户型图库素材。"""
+    from yuxi.storage.minio.utils import public_storage_site_path
+
+    iid = str(image_id or "").strip()
+    if not iid:
+        return None
+    data = await get_admin_platform_bundle(db)
+    bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
+    rows = bundle.get("unitGalleryImages") if isinstance(bundle.get("unitGalleryImages"), list) else []
+    for row in rows:
+        if not isinstance(row, dict) or str(row.get("id") or "") != iid:
+            continue
+        url = public_storage_site_path(str(row.get("url") or ""))
+        return {**row, "url": url} if url else dict(row)
+    return None
+
+
 async def list_unit_gallery_images_from_bundle(db: AsyncSession, folder_id: str) -> list[dict[str, Any]]:
     """户型图库图片：与 PC localStorage / 小程序 uni.storage 同源（admin_platform_bundles）。"""
     from yuxi.storage.minio.utils import public_storage_site_path
@@ -556,6 +574,45 @@ async def list_unit_gallery_links_from_bundle(db: AsyncSession, folder_id: str) 
     if not fid:
         return []
     return [row for row in rows if isinstance(row, dict) and str(row.get("folderId") or "") == fid]
+
+
+def _unit_gallery_folder_belongs_to_building(folder_id: str, building_id: str) -> bool:
+    fid = str(folder_id or "").strip()
+    bid = str(building_id or "").strip()
+    if not fid or not bid:
+        return False
+    return fid.startswith(f"ug-{bid}-")
+
+
+async def unit_gallery_material_index_for_building(db: AsyncSession, building_id: str) -> dict[str, list[str]]:
+    """按图册文件夹汇总已有素材类型（图片 + 漫游外链），供户型列表标签高亮。"""
+    bid = str(building_id or "").strip()
+    if not bid:
+        return {}
+    folders = await list_unit_galleries_from_bundle(db, bid)
+    folder_ids = {str(row.get("id") or "").strip() for row in folders if str(row.get("id") or "").strip()}
+    data = await get_admin_platform_bundle(db)
+    bundle = data.get("bundle") if isinstance(data.get("bundle"), dict) else {}
+    images = bundle.get("unitGalleryImages") if isinstance(bundle.get("unitGalleryImages"), list) else []
+    links = bundle.get("unitGalleryLinks") if isinstance(bundle.get("unitGalleryLinks"), list) else []
+    index: dict[str, set[str]] = {}
+
+    def note(folder_id: object, material_type: object) -> None:
+        fid = str(folder_id or "").strip()
+        mat = str(material_type or "").strip()
+        if not fid or not mat:
+            return
+        if fid not in folder_ids and not _unit_gallery_folder_belongs_to_building(fid, bid):
+            return
+        index.setdefault(fid, set()).add(mat)
+
+    for row in images:
+        if isinstance(row, dict):
+            note(row.get("folderId"), row.get("materialType"))
+    for row in links:
+        if isinstance(row, dict):
+            note(row.get("folderId"), row.get("materialType"))
+    return {fid: sorted(mats) for fid, mats in sorted(index.items())}
 
 
 async def put_admin_platform_bundle(

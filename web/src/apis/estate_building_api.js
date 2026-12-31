@@ -30,6 +30,10 @@ export const estateBuildingApi = {
   listBuildings: (params) => apiGet(`/api/estate-buildings${encodeQuery(params)}`),
   getRosterAccess: () => apiGet('/api/estate-buildings/roster-access'),
   getBuilding: (itemId) => apiGet(`/api/estate-buildings/${encodeURIComponent(itemId)}`),
+  getBuildingSection: (itemId, section) =>
+    apiGet(
+      `/api/estate-buildings/${encodeURIComponent(itemId)}/sections/${encodeURIComponent(section)}`
+    ),
   listBuildingProjects: (buildingId, params) =>
     apiGet(`/api/estate-buildings/${buildingId}/projects${encodeQuery(params)}`),
   getDesignerInfo: (params) => apiGet(`/api/estate-buildings/designer-info${encodeQuery(params)}`),

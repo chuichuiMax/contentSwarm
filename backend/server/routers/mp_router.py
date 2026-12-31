@@ -46,9 +46,15 @@ from yuxi.services.estate_public_media import (
     estate_media_absolute_url,
     prepare_admin_platform_bundle_response_for_mp,
     prepare_estate_building_for_mp,
+    prepare_estate_building_section_for_mp,
     prepare_estate_buildings_payload_for_mp,
     prepare_unit_gallery_images_for_mp,
 )
+from yuxi.services.estate_building_section_service import (
+    get_estate_building_section,
+    normalize_estate_building_section,
+)
+from yuxi.services.estate_unit_gallery_thumb_service import read_unit_gallery_image_thumbnail
 from yuxi.services.estate_project_service import list_estate_building_projects
 from yuxi.services.hi_run_designer_service import fetch_designer_info_sync
 from yuxi.storage.minio import (
@@ -739,6 +745,28 @@ async def mp_list_unit_gallery_images(
     return {"images": prepare_unit_gallery_images_for_mp(images, public_base)}
 
 
+@mp.get("/admin-platform/unit-gallery-images/{image_id}/thumbnail")
+async def mp_unit_gallery_image_thumbnail(
+    image_id: str,
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """户型图库网格缩略图（WebP），点开预览仍用接口返回的 ``url`` 原图。"""
+    del _ctx
+    await ensure_admin_platform_bundle_table(db)
+    try:
+        data = await read_unit_gallery_image_thumbnail(db, image_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="图片不存在") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="原图文件缺失") from exc
+    return Response(
+        content=data,
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
+
+
 @mp.get("/admin-platform/unit-gallery-links")
 async def mp_list_unit_gallery_links(
     folder_id: str = Query(..., alias="folderId"),
@@ -1038,6 +1066,29 @@ async def mp_get_estate_building(
             request_public_base_url(request),
         )
     return payload
+
+
+@mp.get("/estate-buildings/{item_id}/sections/{section}")
+async def mp_get_estate_building_section(
+    item_id: str,
+    section: str,
+    request: Request,
+    _ctx: MpContext = Depends(get_mp_context),
+    db: AsyncSession = Depends(get_db),
+):
+    """按页签拆分楼盘数据；旧版仍用 ``GET .../{item_id}`` 全量接口。"""
+    del _ctx
+    normalized = normalize_estate_building_section(section)
+    if not normalized:
+        raise HTTPException(status_code=404, detail="未知页签")
+    try:
+        payload = await get_estate_building_section(db, item_id, section)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="楼盘不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    public_base = request_public_base_url(request)
+    return prepare_estate_building_section_for_mp(payload, normalized, public_base)
 
 
 @mp.get("/estate-buildings/{item_id}/projects")

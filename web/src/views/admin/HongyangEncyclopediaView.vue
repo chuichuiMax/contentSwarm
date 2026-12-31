@@ -20,7 +20,7 @@ const FILE_TYPE_OPTIONS = [
 ]
 const GALLERY_FILE_NAME = /\.(png|jpe?g|webp|mp4|mov|webm|pdf|xls|xlsx|docx?|pptx?|dwg|dxf)$/i
 const MAX_IMAGE_BYTES = 100 * 1024 * 1024
-const MAX_VIDEO_BYTES = 80 * 1024 * 1024
+const MAX_VIDEO_BYTES = 1024 * 1024 * 1024
 const MAX_DOC_BYTES = 300 * 1024 * 1024
 const MAX_GALLERY_ITEMS = 50
 const GALLERY_INPUT_ACCEPT =
@@ -269,7 +269,7 @@ function rememberImages(files) {
     accepted.push(file)
     if (accepted.length >= room) break
   }
-  if (skippedSize) message.warning('部分文件超过大小限制（图片 100MB、视频 80MB、文档 300MB）')
+  if (skippedSize) message.warning('部分文件超过大小限制（图片 100MB、视频 1GB、文档 300MB）')
   if (!accepted.length) {
     if (skippedType) message.warning('支持图片、视频、PDF、Excel、Word、PPT、CAD（dwg/dxf）')
     return
@@ -766,7 +766,7 @@ onMounted(loadFiles)
       >
         <Upload :size="22" />
         <span>{{ selectedImages.length ? `已选择 ${selectedImages.length} 个文件，共 ${formatSize(selectedImageBytes)}` : '点击或拖拽上传文件' }}</span>
-        <small>图片 / 视频 / PDF / Excel / Word / PPT / CAD；图片≤100MB、视频≤80MB、文档与 CAD≤300MB；每库最多 50 项</small>
+        <small>图片 / 视频 / PDF / Excel / Word / PPT / CAD；图片≤100MB、视频≤1GB、文档与 CAD≤300MB；每库最多 50 项</small>
         <button type="button" class="upload-folder-action" @click.stop="chooseImages">
           <Upload :size="14" />选择文件
         </button>

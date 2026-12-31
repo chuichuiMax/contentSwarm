@@ -471,6 +471,25 @@ async def list_building_projects_route(
     return await list_estate_building_projects(db, item_id, phase=phase)
 
 
+@estate_buildings.get("/{item_id}/sections/{section}")
+async def get_building_section(
+    item_id: str,
+    section: str,
+    current_user: User = Depends(get_required_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from yuxi.services.estate_building_section_service import get_estate_building_section
+
+    access = await _roster_access(db, current_user)
+    assert_estate_building_allowed(access, item_id)
+    try:
+        return await get_estate_building_section(db, item_id, section)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="楼盘不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @estate_buildings.get("/{item_id}")
 async def get_building(
     item_id: str,

@@ -33,7 +33,7 @@ import {
 import { UNIT_GALLERY_MATERIAL_TABS } from '@/constants/unitGalleryMaterialTabs'
 import {
   ensureUnitGalleryFolder,
-  folderHasMaterialType,
+  folderHasMaterialTypeForUnit,
   parseUnitGalleryPlanArea
 } from '@/utils/unitGalleryFolder'
 import { canManageEstateBuilding, loadEstateRosterAccess } from '@/utils/estateRosterAccess'
@@ -41,6 +41,16 @@ import {
   canDeleteEarlyStagePlan,
   earlyStagePlanActorFromUserStore
 } from '@/utils/earlyStagePlanAccess'
+import {
+  ESTATE_BUILDING_SECTION_DETAIL,
+  ESTATE_BUILDING_SECTION_EARLY_STAGE_PLANS,
+  ESTATE_BUILDING_SECTION_BUILDING_NEWS,
+  ESTATE_BUILDING_SECTION_FLOOR_PLANS,
+  ESTATE_BUILDING_SECTION_LISTING_DYNAMICS,
+  estateBuildingSectionSlugForTab,
+  mergeEstateBuildingSection,
+  persistEstateBuildingBundleSection
+} from '@/utils/estateBuildingSections'
 
 const DETAIL_TABS = ['楼盘详情', '户型', '楼盘动态', '楼盘相册', EARLY_STAGE_PRODUCT_TAB, '房源动态', '航拍']
 const FLOOR_PLAN_ROOM_OPTIONS = ['一居', '二居', '三居', '四居', '五居', '六居']
@@ -92,6 +102,9 @@ const teamManagerSaving = ref(false)
 const teamManagerName = ref('')
 const employeeSearchLoading = ref(false)
 const employeeOptions = ref([])
+
+const sectionLoaded = ref({})
+const buildingApiUsesSections = ref(true)
 
 const buildingId = computed(() => String(route.params.id || ''))
 
@@ -215,30 +228,108 @@ const filteredPlans = computed(() => {
   return list
 })
 
-async function loadBuilding() {
+function refreshBundleTabLists() {
+  newsList.value = adminPlatformStore.attachNewsMedia(
+    adminPlatformStore.newsForBuilding(buildingId.value)
+  )
+  planRows.value = adminPlatformStore.plansForBuilding(buildingId.value, building.value?.name)
+}
+
+async function loadBuildingFullFallback() {
+  const data = await estateBuildingApi.getBuilding(buildingId.value)
+  building.value = data?.building ?? null
+  floorPlans.value = Array.isArray(building.value?.floorPlans)
+    ? building.value.floorPlans.map((row) => ({ ...row }))
+    : []
+  await ensureAdminPlatformBundle()
+  refreshBundleTabLists()
+  buildingApiUsesSections.value = false
+  sectionLoaded.value = { legacy: true }
   try {
-    const data = await estateBuildingApi.getBuilding(buildingId.value)
+    const fpData = await estateBuildingApi.getBuildingSection(
+      buildingId.value,
+      ESTATE_BUILDING_SECTION_FLOOR_PLANS
+    )
+    unitGalleryMaterialByFolder.value =
+      fpData?.unitGalleryMaterialByFolder && typeof fpData.unitGalleryMaterialByFolder === 'object'
+        ? fpData.unitGalleryMaterialByFolder
+        : {}
+  } catch {
+    unitGalleryMaterialByFolder.value = {}
+  }
+}
+
+async function loadBuildingSection(section) {
+  if (!buildingId.value || sectionLoaded.value[section]) return
+  const data = await estateBuildingApi.getBuildingSection(buildingId.value, section)
+  if (section === ESTATE_BUILDING_SECTION_DETAIL) {
+    building.value = data?.building ?? building.value
+  } else if (section === ESTATE_BUILDING_SECTION_FLOOR_PLANS) {
+    floorPlans.value = Array.isArray(data?.floorPlans)
+      ? data.floorPlans.map((row) => ({ ...row }))
+      : []
+    unitGalleryMaterialByFolder.value =
+      data?.unitGalleryMaterialByFolder && typeof data.unitGalleryMaterialByFolder === 'object'
+        ? data.unitGalleryMaterialByFolder
+        : {}
+  } else if (section === 'photo-album') {
+    building.value = mergeEstateBuildingSection(building.value, section, data)
+  } else if (
+    section === ESTATE_BUILDING_SECTION_BUILDING_NEWS ||
+    section === ESTATE_BUILDING_SECTION_EARLY_STAGE_PLANS ||
+    section === ESTATE_BUILDING_SECTION_LISTING_DYNAMICS
+  ) {
+    persistEstateBuildingBundleSection(buildingId.value, section, data)
+    refreshBundleTabLists()
+  }
+  sectionLoaded.value = { ...sectionLoaded.value, [section]: true }
+}
+
+async function ensureTabSection(tab) {
+  const section = estateBuildingSectionSlugForTab(tab)
+  if (!section || section === ESTATE_BUILDING_SECTION_DETAIL) return
+  if (sectionLoaded.value[section]) {
+    refreshBundleTabLists()
+    return
+  }
+  try {
+    await loadBuildingSection(section)
+  } catch {
+    if (buildingApiUsesSections.value) {
+      await loadBuildingFullFallback()
+    }
+  }
+}
+
+async function loadBuilding() {
+  sectionLoaded.value = {}
+  buildingApiUsesSections.value = true
+  floorPlans.value = []
+  newsList.value = []
+  planRows.value = []
+  try {
+    const data = await estateBuildingApi.getBuildingSection(buildingId.value, ESTATE_BUILDING_SECTION_DETAIL)
     building.value = data?.building ?? null
+    sectionLoaded.value = { [ESTATE_BUILDING_SECTION_DETAIL]: true }
   } catch (err) {
-    message.error(err?.message || '加载楼盘失败')
-    building.value = null
+    try {
+      await loadBuildingFullFallback()
+    } catch (fallbackErr) {
+      message.error(fallbackErr?.message || err?.message || '加载楼盘失败')
+      building.value = null
+    }
   }
   if (!building.value) {
     message.error('未找到该楼盘')
     router.replace({ name: 'AdminPlatformBuildings' })
     return
   }
-  floorPlans.value = Array.isArray(building.value.floorPlans)
-    ? building.value.floorPlans.map((row) => ({ ...row }))
-    : []
-  await ensureAdminPlatformBundle()
-  newsList.value = adminPlatformStore.attachNewsMedia(adminPlatformStore.newsForBuilding(buildingId.value))
-  planRows.value = adminPlatformStore.plansForBuilding(buildingId.value, building.value.name)
   const tabRaw = route.query.tab
   const tab = typeof tabRaw === 'string' && tabRaw === '扫楼' ? '房源动态' : tabRaw
   if (typeof tab === 'string' && DETAIL_TABS.includes(tab)) {
     activeTab.value = tab
   }
+  await ensureTabSection(activeTab.value)
 }
 
 function goBack() {
@@ -264,12 +355,16 @@ function openUnitMaterials(unit, tab = '平面图') {
   })
 }
 
+const unitGalleryMaterialByFolder = ref({})
+
 function unitMaterialHasContent(unit, materialType) {
-  const unitKey = unit?.id != null ? String(unit.id) : ''
-  if (!unitKey) return false
-  const folder = adminPlatformStore.unitGalleriesForBuilding(buildingId.value, unitKey)[0]
-  if (!folder) return false
-  return folderHasMaterialType(adminPlatformStore, folder.id, materialType)
+  return folderHasMaterialTypeForUnit(
+    adminPlatformStore,
+    unitGalleryMaterialByFolder.value,
+    buildingId.value,
+    unit,
+    materialType
+  )
 }
 
 function unitCardHeadTitle(unit) {
@@ -851,6 +946,10 @@ function stateColor(state) {
 }
 
 watch(() => route.params.id, loadBuilding, { immediate: false })
+
+watch(activeTab, (tab) => {
+  ensureTabSection(tab)
+})
 
 onMounted(async () => {
   try {

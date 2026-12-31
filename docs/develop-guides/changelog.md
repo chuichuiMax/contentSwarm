@@ -1,5 +1,13 @@
 # 未发布
 
+- 楼盘户型列表素材标签（毛坯图/效果图/平面图/漫游）：`floor-plans` 分节附带 `unitGalleryMaterialByFolder`（服务端按 bundle 汇总图册素材类型），进入户型 Tab 即标红 `filled`，无需先进图库；PC `BuildingDetailView` 与小程序详情页一致（`ai-acquireCustomers` 需发版，api-dev 需热更）。
+
+- PC 鸿扬百科图库上传：单视频上限由 80MB 调整为 **1GB**（前后端校验；Nginx `/api/encyclopedia/files` 提升至 1100M，图片/文档上限不变）。
+
+- 楼盘详情按页签拆分接口：`GET /api/estate-buildings/{id}/sections/{section}` 与小程序同源 `GET /api/mp/estate-buildings/{id}/sections/{section}`（`detail` / `floor-plans` / `building-news` / `photo-album` / `early-stage-plans` / `listing-dynamics`）；**保留**原 `GET …/{id}` 全量响应供已上线小程序；PC `BuildingDetailView` 与小程序详情页改为首屏只拉 `detail`、切换页签再懒加载（`ai-acquireCustomers` 需发版，api-dev 需热更）。
+
+- 小程序户型图库（图册毛坯/效果/平面图网格）：列表改为 `GET /api/mp/admin-platform/unit-gallery-images/{id}/thumbnail` **WebP 缩略图**（与案例素材库一致），点开预览仍用 `url` 原图；`unit-gallery-images` 列表出站附带 `thumbnail_file_url`（`ai-acquireCustomers` 需发版，api-dev 需热更）。
+
 - 楼盘航拍视频上传：Nginx 为 `/api/estate-buildings/*/aerial-videos/upload` 单独配置 **550MB** `client_max_body_size` 与长超时，避免 200MB 级视频在网关层 **413**（应用层仍为 500MB）。
 
 - **数据概览**新增汇总卡片与员工列「毛坯图上传数」（户型素材库 `materialType=毛坯图`，按上传人统计 admin platform bundle）和「航拍下载量」（下载成功写入 `content_analytics_events`，支持日期区间与 Excel 导出）；PC 航拍面板与小程序下载后上报 `POST .../aerial-videos/{id}/download`。
